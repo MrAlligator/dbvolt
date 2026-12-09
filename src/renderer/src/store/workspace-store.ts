@@ -317,9 +317,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         api.tabs.listDrafts(),
       ]);
 
+      const meaningfulDrafts = drafts.filter(
+        (d) => d.sql.trim().length > 0 || Boolean(d.filePath) || d.isDirty
+      );
+
       let tabs: WorkspaceTab[];
-      if (drafts.length > 0) {
-        tabs = drafts.map((d) => {
+      if (meaningfulDrafts.length > 0) {
+        tabs = meaningfulDrafts.map((d) => {
           const hasValidConn = Boolean(
             d.connectionId && connections.some((c) => c.id === d.connectionId)
           );
@@ -343,7 +347,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           };
         });
       } else {
-        tabs = [createBlankTab(connections, undefined, 1)];
+        tabs = [];
       }
 
       set({
@@ -795,8 +799,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }
 
       const remaining = get().tabs.filter((t) => t.id !== tabId);
-      const nextTabs =
-        remaining.length > 0 ? remaining : [createBlankTab(get().connections, undefined, 1)];
+      const nextTabs = remaining;
       const currentActive = get().activeTabId;
       const nextActive =
         currentActive === tabId ? nextTabs[nextTabs.length - 1]?.id ?? null : currentActive;

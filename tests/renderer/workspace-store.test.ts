@@ -85,11 +85,28 @@ describe('workspace-store', () => {
     harness = createMockApi();
   });
 
+  it('starts with zero open tabs when no saved drafts exist, and stays empty when the last tab is closed', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    expect(store.getState().tabs).toHaveLength(0);
+    expect(store.getState().activeTabId).toBeNull();
+
+    const createdId = store.getState().openNewTab();
+    expect(store.getState().tabs).toHaveLength(1);
+    expect(store.getState().activeTabId).toBe(createdId);
+
+    const res = await store.getState().closeTab(createdId);
+    expect(res.closed).toBe(true);
+    expect(store.getState().tabs).toHaveLength(0);
+    expect(store.getState().activeTabId).toBeNull();
+  });
+
   it('defaults new tabs to rowLimit 5000 and sends highlighted selection with exact starting line offset', async () => {
     const store = createWorkspaceStore(harness.api);
     await store.getState().bootstrap();
 
-    const activeId = store.getState().activeTabId!;
+    const activeId = store.getState().openNewTab();
     const activeTab = store.getState().tabs.find((t) => t.id === activeId)!;
     expect(activeTab.rowLimit).toBe(5000);
 
@@ -121,7 +138,7 @@ describe('workspace-store', () => {
     const store = createWorkspaceStore(harness.api);
     await store.getState().bootstrap();
 
-    const tabId = store.getState().activeTabId!;
+    const tabId = store.getState().openNewTab();
     store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 1;');
     await store.getState().runActiveQuery();
 
@@ -141,7 +158,7 @@ describe('workspace-store', () => {
     const store = createWorkspaceStore(harness.api);
     await store.getState().bootstrap();
 
-    const tabId = store.getState().activeTabId!;
+    const tabId = store.getState().openNewTab();
     store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 2;');
     await store.getState().runActiveQuery();
 

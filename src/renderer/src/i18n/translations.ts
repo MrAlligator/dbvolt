@@ -58,6 +58,8 @@ export interface TranslationDictionary {
 
   // Tabs & Uncommitted Transaction Dialog
   txOpenBadge: string;
+  emptyWorkspaceTitle: string;
+  emptyWorkspaceSubtitle: string;
   uncommittedTxTitle: string;
   uncommittedTxCloseBody: string;
   uncommittedTxSwitchBody: string;
@@ -183,6 +185,9 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsSelect: 'Script as SELECT',
 
     txOpenBadge: 'TX OPEN',
+    emptyWorkspaceTitle: 'No query tabs open',
+    emptyWorkspaceSubtitle:
+      'Create a new query, open a .sql script, or double-click a table in Explorer.',
     uncommittedTxTitle: 'Uncommitted Transaction',
     uncommittedTxCloseBody:
       'This tab still holds an open transaction (BEGIN TRAN without COMMIT). Closing it will automatically execute ROLLBACK to release server locks.',
@@ -306,6 +311,9 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsSelect: 'Buat Skrip SELECT',
 
     txOpenBadge: 'TX AKTIF',
+    emptyWorkspaceTitle: 'Belum ada tab kueri terbuka',
+    emptyWorkspaceSubtitle:
+      'Buat kueri baru, buka file .sql, atau klik ganda tabel di Explorer.',
     uncommittedTxTitle: 'Transaksi Belum Di-Commit',
     uncommittedTxCloseBody:
       'Tab ini masih menahan transaksi terbuka (BEGIN TRAN tanpa COMMIT). Menutup tab akan menjalankan ROLLBACK otomatis agar kunci tabel dilepas.',

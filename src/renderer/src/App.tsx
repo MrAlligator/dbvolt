@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DatabaseZap, FilePlus2, FolderOpen } from 'lucide-react';
 import { ConnectionModal } from './components/ConnectionModal';
 import { ForeignKeyPopover } from './components/ForeignKeyPopover';
 import { ObjectExplorer } from './components/ObjectExplorer';
@@ -8,12 +9,20 @@ import { SettingsModal } from './components/SettingsModal';
 import { SqlEditor } from './components/SqlEditor';
 import { StackedResultsPane } from './components/StackedResultsPane';
 import { TopBar } from './components/TopBar';
+import { getTranslations } from './i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
 
 export function App(): React.JSX.Element {
   const initialized = useWorkspaceStore((s) => s.initialized);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
+  const hasOpenTabs = useWorkspaceStore((s) => s.tabs.length > 0);
+  const language = useWorkspaceStore((s) => s.language);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
+  const openSqlFromDisk = useWorkspaceStore((s) => s.openSqlFromDisk);
+  const openConnectionModal = useWorkspaceStore((s) => s.openConnectionModal);
+
+  const t = getTranslations(language);
 
   const [sidebarWidth, setSidebarWidth] = useState(258);
   const [editorRatio, setEditorRatio] = useState(0.46);
@@ -145,27 +154,89 @@ export function App(): React.JSX.Element {
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <QueryTabs />
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {hasOpenTabs ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div
+                style={{ height: `${Math.round(editorRatio * 100)}%` }}
+                className="min-h-0 shrink-0"
+              >
+                <SqlEditor />
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize Editor and Results Split"
+                onMouseDown={startVerticalResize}
+                className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <StackedResultsPane />
+              </div>
+            </div>
+          ) : (
             <div
-              style={{ height: `${Math.round(editorRatio * 100)}%` }}
-              className="min-h-0 shrink-0"
+              className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none"
+              style={{ backgroundColor: 'var(--bg-app)' }}
             >
-              <SqlEditor />
-            </div>
+              <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {t.emptyWorkspaceTitle}
+              </p>
+              <p
+                className="mt-1 max-w-sm text-xs leading-relaxed"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t.emptyWorkspaceSubtitle}
+              </p>
 
-            <div
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize Editor and Results Split"
-              onMouseDown={startVerticalResize}
-              className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-              style={{ backgroundColor: 'var(--border-hairline)' }}
-            />
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openNewTab()}
+                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                  <span>{t.newQuery}</span>
+                  <span className="ml-1 opacity-75 font-mono-tabular text-[11px]">Ctrl+T</span>
+                </button>
 
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <StackedResultsPane />
+                <button
+                  type="button"
+                  onClick={() => void openSqlFromDisk()}
+                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>{t.openScript}</span>
+                  <span className="ml-1 opacity-70 font-mono-tabular text-[11px]">Ctrl+O</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openConnectionModal(null)}
+                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <DatabaseZap className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>{t.newConnection}</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </main>
 
         <RecordInspector />
