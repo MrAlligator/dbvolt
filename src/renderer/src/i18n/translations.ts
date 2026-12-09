@@ -62,7 +62,25 @@ export interface TranslationDictionary {
   categoryViews: string;
   categoryProcedures: string;
   categoryFunctions: string;
+  categoryTriggers: string;
   emptyCategory: string;
+  treeDatabasesGroup: string;
+  treeAdministerGroup: string;
+  treeSystemInfoGroup: string;
+  treeSessionManager: string;
+  treeLockManager: string;
+  treeJobsEvents: string;
+  treeServerProperties: string;
+  treeEncodings: string;
+  treeCollations: string;
+  treeExtensionsPg: string;
+  treeAvailableExtensionsPg: string;
+  treeServerConfigsMssql: string;
+  treeStorageEnginesMysql: string;
+  treePluginsMysql: string;
+  treeCompileOptionsSqlite: string;
+  treeDatabaseOverview: string;
+  diagFilterPlaceholder: string;
   selectTop1000: string;
   scriptAsCreate: string;
   scriptAsInsert: string;
@@ -324,7 +342,25 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     categoryViews: 'Views',
     categoryProcedures: 'Procedures',
     categoryFunctions: 'Functions',
+    categoryTriggers: 'Triggers',
     emptyCategory: 'No objects',
+    treeDatabasesGroup: 'Databases',
+    treeAdministerGroup: 'Administer',
+    treeSystemInfoGroup: 'System Info',
+    treeSessionManager: 'Session Manager',
+    treeLockManager: 'Lock Manager',
+    treeJobsEvents: 'Jobs & Events',
+    treeServerProperties: 'Server Properties',
+    treeEncodings: 'Encodings',
+    treeCollations: 'Collations',
+    treeExtensionsPg: 'Database Extensions',
+    treeAvailableExtensionsPg: 'Available Extensions',
+    treeServerConfigsMssql: 'Server Configurations',
+    treeStorageEnginesMysql: 'Storage Engines',
+    treePluginsMysql: 'Installed Plugins',
+    treeCompileOptionsSqlite: 'Compile Options',
+    treeDatabaseOverview: 'Database Overview & Size',
+    diagFilterPlaceholder: 'Filter diagnostic rows...',
     selectTop1000: 'Select Top 1000 Rows',
     scriptAsCreate: 'Script as CREATE',
     scriptAsInsert: 'Script as INSERT',
@@ -591,7 +627,25 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     categoryViews: 'View',
     categoryProcedures: 'Prosedur',
     categoryFunctions: 'Fungsi',
+    categoryTriggers: 'Trigger',
     emptyCategory: 'Kosong',
+    treeDatabasesGroup: 'Database',
+    treeAdministerGroup: 'Administrasi',
+    treeSystemInfoGroup: 'Info Sistem',
+    treeSessionManager: 'Manajer Sesi',
+    treeLockManager: 'Manajer Kunci (Lock)',
+    treeJobsEvents: 'Jobs & Penjadwal',
+    treeServerProperties: 'Properti Server',
+    treeEncodings: 'Encoding & Charset',
+    treeCollations: 'Kolasi (Collations)',
+    treeExtensionsPg: 'Ekstensi Database',
+    treeAvailableExtensionsPg: 'Ekstensi Tersedia',
+    treeServerConfigsMssql: 'Konfigurasi Server',
+    treeStorageEnginesMysql: 'Storage Engine',
+    treePluginsMysql: 'Plugin Terpasang',
+    treeCompileOptionsSqlite: 'Opsi Kompilasi',
+    treeDatabaseOverview: 'Ringkasan & Ukuran Database',
+    diagFilterPlaceholder: 'Saring baris diagnostik...',
     selectTop1000: 'Tampilkan 1000 Baris Teratas',
     scriptAsCreate: 'Buat Skrip CREATE',
     scriptAsInsert: 'Buat Skrip INSERT',

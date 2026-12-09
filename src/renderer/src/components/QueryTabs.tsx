@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Activity,
   AlertTriangle,
   Braces,
   ChevronsRight,
@@ -74,15 +75,17 @@ export function QueryTabs(): React.JSX.Element {
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const isObjectTab = tab.tabType === 'object' && Boolean(tab.objectTarget);
+          const isDiagTab = tab.tabType === 'diagnostic' && Boolean(tab.diagnosticTarget);
           const conn = connections.find((c) => c.id === tab.connectionId);
           const iconColor = conn
             ? conn.color || DIALECT_ICON_COLOR[conn.dialect]
             : '#60a5fa';
-          const displayTitle = isObjectTab
-            ? tab.title
-            : tab.title.endsWith('.sql')
+          const displayTitle =
+            isObjectTab || isDiagTab
               ? tab.title
-              : `${tab.title}.sql`;
+              : tab.title.endsWith('.sql')
+                ? tab.title
+                : `${tab.title}.sql`;
 
           return (
             <div
@@ -104,7 +107,9 @@ export function QueryTabs(): React.JSX.Element {
                 />
               )}
 
-              {isObjectTab && tab.objectTarget ? (
+              {isDiagTab ? (
+                <Activity className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+              ) : isObjectTab && tab.objectTarget ? (
                 tab.objectTarget.objectKind === 'table' ? (
                   <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />
                 ) : tab.objectTarget.objectKind === 'view' ? (

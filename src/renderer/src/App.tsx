@@ -9,6 +9,7 @@ import { RecordInspector } from './components/RecordInspector';
 import { SettingsModal } from './components/SettingsModal';
 import { SqlEditor } from './components/SqlEditor';
 import { StackedResultsPane } from './components/StackedResultsPane';
+import { SystemDiagnosticPane } from './components/SystemDiagnosticPane';
 import { TopBar } from './components/TopBar';
 import { getTranslations } from './i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
@@ -180,6 +181,10 @@ export function App(): React.JSX.Element {
             activeTab?.tabType === 'object' ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <ObjectDetailPane tab={activeTab} />
+              </div>
+            ) : activeTab?.tabType === 'diagnostic' ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <SystemDiagnosticPane tab={activeTab} />
               </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

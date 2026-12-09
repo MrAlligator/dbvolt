@@ -1,4 +1,9 @@
 import {
+  buildDiagnosticQuery,
+  buildSchemaTriggersQuery,
+  type DiagnosticKind,
+} from '../../../shared/db-diagnostics';
+import {
   buildObjectCountQuery,
   buildObjectDataQuery,
   quoteIdent,
@@ -6,6 +11,7 @@ import {
 import type {
   ApplyMutationsRequest,
   ApplyMutationsResult,
+  BatchResultSet,
   ColumnMeta,
   DbDialect,
   DbVoltApi,
@@ -368,6 +374,84 @@ export async function fetchTableIndexesWithFallback(
     return infos;
   } catch {
     return [];
+  } finally {
+    await api.query.closeTabSession(tempTabId).catch(() => undefined);
+  }
+}
+
+export interface SchemaTriggerInfo {
+  name: string;
+  tableName: string;
+  status: string;
+  ddl: string;
+}
+
+export async function fetchSchemaTriggersWithFallback(
+  api: DbVoltApi,
+  dialect: DbDialect,
+  args: {
+    connectionId: string;
+    database: string;
+    schema: string;
+  }
+): Promise<SchemaTriggerInfo[]> {
+  const tempTabId = nextTransientTabId();
+  const sql = buildSchemaTriggersQuery(dialect, args.database, args.schema);
+  try {
+    const out = await api.query.execute({
+      tabId: tempTabId,
+      connectionId: args.connectionId,
+      database: args.database,
+      sql,
+      rowLimit: null,
+    });
+    const rows = out.resultSets[0]?.rows ?? [];
+    return rows.map((r) => ({
+      name: String(r[0] ?? ''),
+      tableName: String(r[1] ?? ''),
+      status: String(r[2] ?? ''),
+      ddl: String(r[3] ?? ''),
+    }));
+  } catch {
+    return [];
+  } finally {
+    await api.query.closeTabSession(tempTabId).catch(() => undefined);
+  }
+}
+
+export async function fetchDiagnosticResultWithFallback(
+  api: DbVoltApi,
+  dialect: DbDialect,
+  args: {
+    connectionId: string;
+    database: string;
+    kind: DiagnosticKind;
+  }
+): Promise<{ sql: string; resultSet: BatchResultSet | null; elapsedMs: number }> {
+  const tempTabId = nextTransientTabId();
+  const sql = buildDiagnosticQuery({
+    dialect,
+    kind: args.kind,
+    database: args.database,
+  });
+
+  try {
+    const out = await api.query.execute({
+      tabId: tempTabId,
+      connectionId: args.connectionId,
+      database: args.database || undefined,
+      sql,
+      rowLimit: 1000,
+    });
+    const errMsg = out.messages.find((m) => m.level === 'error');
+    if (errMsg) {
+      throw new Error(errMsg.text);
+    }
+    return {
+      sql,
+      resultSet: out.resultSets[0] ?? null,
+      elapsedMs: out.totalElapsedMs,
+    };
   } finally {
     await api.query.closeTabSession(tempTabId).catch(() => undefined);
   }

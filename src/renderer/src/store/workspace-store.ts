@@ -1,5 +1,6 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import type { DiagnosticKind } from '../../../shared/db-diagnostics';
 import type {
   BatchResultSet,
   CellValue,
@@ -30,10 +31,17 @@ export interface ObjectTabTarget {
   activeSection: ObjectDetailSection;
 }
 
+export interface DiagnosticTabTarget {
+  connectionId: string;
+  database: string;
+  kind: DiagnosticKind;
+}
+
 export interface WorkspaceTab {
   id: string;
-  tabType?: 'query' | 'object';
+  tabType?: 'query' | 'object' | 'diagnostic';
   objectTarget?: ObjectTabTarget;
+  diagnosticTarget?: DiagnosticTabTarget;
   title: string;
   connectionId: string | null;
   database: string | null;
@@ -144,6 +152,12 @@ export interface WorkspaceState {
   openObjectTab(
     target: Omit<ObjectTabTarget, 'activeSection'> & { activeSection?: ObjectDetailSection }
   ): string;
+  openDiagnosticTab(args: {
+    connectionId: string;
+    database: string;
+    kind: DiagnosticKind;
+    title: string;
+  }): string;
   setObjectTabSection(tabId: string, section: ObjectDetailSection): void;
   setObjectTabDirty(tabId: string, isDirty: boolean): void;
   setActiveTab(tabId: string): void;
@@ -314,7 +328,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
     const write = (): void => {
-      const queryTabs = tabs.filter((t) => t.tabType !== 'object');
+      const queryTabs = tabs.filter((t) => !t.tabType || t.tabType === 'query');
       const drafts: OpenTabDraft[] = queryTabs.map((t, idx) => ({
         id: t.id,
         title: t.title,
@@ -822,6 +836,50 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }));
     },
 
+    openDiagnosticTab(args): string {
+      const state = get();
+      const existing = state.tabs.find(
+        (t) =>
+          t.tabType === 'diagnostic' &&
+          t.diagnosticTarget &&
+          t.diagnosticTarget.connectionId === args.connectionId &&
+          t.diagnosticTarget.database === args.database &&
+          t.diagnosticTarget.kind === args.kind
+      );
+
+      if (existing) {
+        set({ activeTabId: existing.id, fkPeek: null });
+        return existing.id;
+      }
+
+      const tab: WorkspaceTab = {
+        id: nextTabId(),
+        tabType: 'diagnostic',
+        diagnosticTarget: {
+          connectionId: args.connectionId,
+          database: args.database,
+          kind: args.kind,
+        },
+        title: args.title,
+        connectionId: args.connectionId,
+        database: args.database || null,
+        sql: '',
+        filePath: null,
+        isDirty: false,
+        rowLimit: 1000,
+        selection: null,
+        isRunning: false,
+        hasOpenTransaction: false,
+        result: null,
+        activeSubView: 'results',
+        jumpToLine: null,
+      };
+
+      const nextTabs = [...state.tabs, tab];
+      set({ tabs: nextTabs, activeTabId: tab.id, fkPeek: null });
+      return tab.id;
+    },
+
     setActiveTab(tabId: string): void {
       set({ activeTabId: tabId, fkPeek: null });
     },
@@ -1018,7 +1076,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return { closed: false, requiresTransactionConfirm: true };
       }
 
-      if (tab.tabType !== 'object') {
+      if (!tab.tabType || tab.tabType === 'query') {
         try {
           await getApi().query.closeTabSession(tabId);
         } catch {
