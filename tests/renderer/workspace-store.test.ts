@@ -265,4 +265,66 @@ describe('workspace-store', () => {
     store.getState().resetFontScale();
     expect(store.getState().fontScale).toBe('default');
   });
+
+  it('opens and deduplicates Object Detail Tabs across tables and routines without persisting them as .sql drafts', async () => {
+    let persistedDrafts: unknown[] = [];
+    (harness.api.tabs.saveDrafts as ReturnType<typeof vi.fn>).mockImplementation(
+      async (drafts: unknown[]) => {
+        persistedDrafts = drafts;
+      }
+    );
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tblTabId = store.getState().openObjectTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      name: 'tbvSalesDetail',
+      objectKind: 'table',
+    });
+
+    const tblTab = store.getState().tabs.find((t) => t.id === tblTabId)!;
+    expect(tblTab.tabType).toBe('object');
+    expect(tblTab.title).toBe('tbvSalesDetail');
+    expect(tblTab.objectTarget?.activeSection).toBe('data');
+
+    // Opening a procedure defaults to 'definition'
+    const procTabId = store.getState().openObjectTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      name: 'sp_Reconcile',
+      objectKind: 'procedure',
+    });
+    expect(
+      store.getState().tabs.find((t) => t.id === procTabId)?.objectTarget?.activeSection
+    ).toBe('definition');
+
+    // Re-opening the same table focuses existing tab (no duplicate) and switches section if requested
+    const reopenedId = store.getState().openObjectTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      name: 'tbvSalesDetail',
+      objectKind: 'table',
+      activeSection: 'structure',
+    });
+    expect(reopenedId).toBe(tblTabId);
+    expect(store.getState().tabs).toHaveLength(2);
+    expect(store.getState().activeTabId).toBe(tblTabId);
+    expect(
+      store.getState().tabs.find((t) => t.id === tblTabId)?.objectTarget?.activeSection
+    ).toBe('structure');
+
+    store.getState().setObjectTabDirty(tblTabId, true);
+    expect(store.getState().tabs.find((t) => t.id === tblTabId)?.isDirty).toBe(true);
+
+    // Opening one regular .sql query tab persists ONLY the query tab to drafts
+    const queryId = store.getState().openNewTab({ sql: 'SELECT 1;' });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(persistedDrafts).toHaveLength(1);
+    expect((persistedDrafts[0] as { id: string }).id).toBe(queryId);
+  });
 });

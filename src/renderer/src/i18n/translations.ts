@@ -67,6 +67,62 @@ export interface TranslationDictionary {
   scriptAsCreate: string;
   scriptAsInsert: string;
   scriptAsSelect: string;
+  openObjectDetails: string;
+  editTableStructureMenu: string;
+
+  // Object Detail Tabs (DBX-style Data Grid, Structure Designer, Routine Editor & Preview Modal)
+  objSectionData: string;
+  objEditStructure: string;
+  objColumnsPicker: string;
+  objTableInfoDdl: string;
+  objDefinition: string;
+  objOpenInSqlTab: string;
+  objColumnsCountUnit: string;
+  objWherePlaceholder: string;
+  objOrderByPlaceholder: string;
+  objVirtualKey: string;
+  objVirtualKeyHint: string;
+  objRefresh: string;
+  objAddRow: string;
+  objDeleteRow: string;
+  objSetNull: string;
+  objDiscardChanges: string;
+  objPreviewAndApply: string;
+  objTotalRowsPrefix: string;
+  objCountTotalRows: string;
+  objCountingRows: string;
+  objExportBtn: string;
+  objExportCsv: string;
+  objExportJson: string;
+  objSelectAllCols: string;
+  objResetCols: string;
+  objSearchColumns: string;
+  objNoPkBanner: string;
+  objViewReadOnlyBanner: string;
+  objDirtyReloadConfirm: string;
+  objAddColumn: string;
+  objColNameHeader: string;
+  objColTypeHeader: string;
+  objColNullableHeader: string;
+  objColDefaultHeader: string;
+  objColKeyHeader: string;
+  objColExtraHeader: string;
+  objColActionsHeader: string;
+  objDropColumn: string;
+  objRestoreColumn: string;
+  objNewBadge: string;
+  objModifiedBadge: string;
+  objDropBadge: string;
+  objSqliteAlterHint: string;
+  objCopySql: string;
+  objCopiedSql: string;
+  objReloadDefinition: string;
+  objPreviewTitle: string;
+  objPreviewSubtitle: string;
+  objMysqlDdlWarning: string;
+  objExecuteChanges: string;
+  objExecutingChanges: string;
+  objChangesApplied: string;
 
   // Tabs & Uncommitted Transaction Dialog
   txOpenBadge: string;
@@ -235,6 +291,67 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsCreate: 'Script as CREATE',
     scriptAsInsert: 'Script as INSERT',
     scriptAsSelect: 'Script as SELECT',
+    openObjectDetails: 'Open Object Details',
+    editTableStructureMenu: 'Edit Table Structure',
+
+    objSectionData: 'Data',
+    objEditStructure: 'Edit Structure',
+    objColumnsPicker: 'Columns',
+    objTableInfoDdl: 'Table Info',
+    objDefinition: 'Definition',
+    objOpenInSqlTab: 'Open Query',
+    objColumnsCountUnit: 'Columns',
+    objWherePlaceholder: "e.g. status = 'active' AND id > 10",
+    objOrderByPlaceholder: 'e.g. id DESC',
+    objVirtualKey: 'Virtual Key',
+    objVirtualKeyHint: 'Select columns to uniquely identify rows when no Primary Key exists.',
+    objRefresh: 'Refresh',
+    objAddRow: 'Add Row',
+    objDeleteRow: 'Delete Row',
+    objSetNull: 'Set NULL',
+    objDiscardChanges: 'Discard',
+    objPreviewAndApply: 'Preview & Apply',
+    objTotalRowsPrefix: 'Total',
+    objCountTotalRows: 'count total rows',
+    objCountingRows: 'counting...',
+    objExportBtn: 'Export',
+    objExportCsv: 'Export Current Page (.csv)',
+    objExportJson: 'Export Current Page (.json)',
+    objSelectAllCols: 'Show All',
+    objResetCols: 'Reset',
+    objSearchColumns: 'Search columns...',
+    objNoPkBanner:
+      'Table has no Primary Key. Pick Virtual Key columns above to enable row updates and deletes.',
+    objViewReadOnlyBanner:
+      'View data is read-only. Switch to Definition to edit and save this view.',
+    objDirtyReloadConfirm:
+      'You have unapplied row edits. Discard pending changes and reload data?',
+    objAddColumn: 'Add Column',
+    objColNameHeader: 'Column Name',
+    objColTypeHeader: 'Data Type',
+    objColNullableHeader: 'Nullable',
+    objColDefaultHeader: 'Default Value',
+    objColKeyHeader: 'Key',
+    objColExtraHeader: 'Attributes',
+    objColActionsHeader: 'Action',
+    objDropColumn: 'Drop column',
+    objRestoreColumn: 'Restore column',
+    objNewBadge: 'NEW',
+    objModifiedBadge: 'MODIFIED',
+    objDropBadge: 'DROP',
+    objSqliteAlterHint:
+      'SQLite supports adding, renaming, and dropping columns. Changing existing column types or nullability in-place is disabled.',
+    objCopySql: 'Copy SQL',
+    objCopiedSql: 'Copied',
+    objReloadDefinition: 'Reload Server DDL',
+    objPreviewTitle: 'Preview SQL Changes',
+    objPreviewSubtitle:
+      'Review the exact SQL statements below before executing them on the database.',
+    objMysqlDdlWarning:
+      'MySQL executes DDL statements with implicit auto-commit. If CREATE fails after DROP, MySQL cannot roll back the DROP automatically.',
+    objExecuteChanges: 'Execute Changes',
+    objExecutingChanges: 'Executing...',
+    objChangesApplied: 'Changes applied',
 
     txOpenBadge: 'TX OPEN',
     emptyWorkspaceTitle: 'No query tabs open',
@@ -403,6 +520,68 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsCreate: 'Buat Skrip CREATE',
     scriptAsInsert: 'Buat Skrip INSERT',
     scriptAsSelect: 'Buat Skrip SELECT',
+    openObjectDetails: 'Buka Detail Objek',
+    editTableStructureMenu: 'Edit Struktur Tabel',
+
+    objSectionData: 'Data',
+    objEditStructure: 'Edit Struktur',
+    objColumnsPicker: 'Kolom',
+    objTableInfoDdl: 'Info Tabel',
+    objDefinition: 'Definisi SQL',
+    objOpenInSqlTab: 'Buka Kueri',
+    objColumnsCountUnit: 'Kolom',
+    objWherePlaceholder: "mis. status = 'aktif' AND id > 10",
+    objOrderByPlaceholder: 'mis. id DESC',
+    objVirtualKey: 'Virtual Key',
+    objVirtualKeyHint:
+      'Pilih kolom pembeda baris unik bila tabel tidak memiliki Primary Key.',
+    objRefresh: 'Segarkan',
+    objAddRow: 'Tambah Baris',
+    objDeleteRow: 'Hapus Baris',
+    objSetNull: 'Set NULL',
+    objDiscardChanges: 'Batalkan',
+    objPreviewAndApply: 'Pratinjau & Simpan',
+    objTotalRowsPrefix: 'Total',
+    objCountTotalRows: 'hitung total baris',
+    objCountingRows: 'menghitung...',
+    objExportBtn: 'Ekspor',
+    objExportCsv: 'Ekspor Halaman Ini (.csv)',
+    objExportJson: 'Ekspor Halaman Ini (.json)',
+    objSelectAllCols: 'Tampilkan Semua',
+    objResetCols: 'Reset',
+    objSearchColumns: 'Cari kolom...',
+    objNoPkBanner:
+      'Tabel tidak memiliki Primary Key. Pilih kolom Virtual Key di atas untuk mengaktifkan ubah & hapus baris.',
+    objViewReadOnlyBanner:
+      'Data View bersifat baca-saja. Buka Definisi SQL untuk mengubah dan menyimpan ulang View ini.',
+    objDirtyReloadConfirm:
+      'Masih ada perubahan baris yang belum disimpan. Buang perubahan dan muat ulang data?',
+    objAddColumn: 'Tambah Kolom',
+    objColNameHeader: 'Nama Kolom',
+    objColTypeHeader: 'Tipe Data',
+    objColNullableHeader: 'Nullable',
+    objColDefaultHeader: 'Nilai Default',
+    objColKeyHeader: 'Kunci',
+    objColExtraHeader: 'Atribut',
+    objColActionsHeader: 'Aksi',
+    objDropColumn: 'Hapus kolom',
+    objRestoreColumn: 'Batalkan hapus',
+    objNewBadge: 'BARU',
+    objModifiedBadge: 'DIUBAH',
+    objDropBadge: 'HAPUS',
+    objSqliteAlterHint:
+      'SQLite mendukung tambah, ganti nama, dan hapus kolom. Mengubah tipe atau nullable kolom lama secara langsung tidak didukung SQLite.',
+    objCopySql: 'Salin SQL',
+    objCopiedSql: 'Tersalin',
+    objReloadDefinition: 'Muat Ulang dari Server',
+    objPreviewTitle: 'Pratinjau Perubahan SQL',
+    objPreviewSubtitle:
+      'Periksa skrip SQL di bawah ini sebelum dijalankan ke server database.',
+    objMysqlDdlWarning:
+      'MySQL menjalankan perintah DDL secara auto-commit. Bila perintah CREATE gagal setelah DROP, MySQL tidak bisa melakukan rollback otomatis.',
+    objExecuteChanges: 'Jalankan Perubahan',
+    objExecutingChanges: 'Menjalankan...',
+    objChangesApplied: 'Perubahan tersimpan',
 
     txOpenBadge: 'TX AKTIF',
     emptyWorkspaceTitle: 'Belum ada tab kueri terbuka',

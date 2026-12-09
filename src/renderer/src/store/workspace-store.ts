@@ -19,8 +19,21 @@ import type {
   UiTheme,
 } from '../../../shared/types';
 
+export type ObjectDetailSection = 'data' | 'structure' | 'ddl' | 'columns' | 'definition';
+
+export interface ObjectTabTarget {
+  connectionId: string;
+  database: string;
+  schema: string;
+  name: string;
+  objectKind: SchemaObjectSummary['kind'];
+  activeSection: ObjectDetailSection;
+}
+
 export interface WorkspaceTab {
   id: string;
+  tabType?: 'query' | 'object';
+  objectTarget?: ObjectTabTarget;
   title: string;
   connectionId: string | null;
   database: string | null;
@@ -128,6 +141,11 @@ export interface WorkspaceState {
   ): Promise<DatabaseSchemaBundle | null>;
 
   openNewTab(init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>): string;
+  openObjectTab(
+    target: Omit<ObjectTabTarget, 'activeSection'> & { activeSection?: ObjectDetailSection }
+  ): string;
+  setObjectTabSection(tabId: string, section: ObjectDetailSection): void;
+  setObjectTabDirty(tabId: string, isDirty: boolean): void;
   setActiveTab(tabId: string): void;
   updateTabSql(tabId: string, sql: string): void;
   updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void;
@@ -203,6 +221,7 @@ function createBlankTab(
 
   return {
     id: nextTabId(),
+    tabType: 'query',
     title: init?.title ?? `Query ${indexHint}`,
     connectionId: connId,
     database: db,
@@ -295,7 +314,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
     const write = (): void => {
-      const drafts: OpenTabDraft[] = tabs.map((t, idx) => ({
+      const queryTabs = tabs.filter((t) => t.tabType !== 'object');
+      const drafts: OpenTabDraft[] = queryTabs.map((t, idx) => ({
         id: t.id,
         title: t.title,
         connectionId: t.connectionId,
@@ -374,6 +394,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           );
           return {
             id: d.id,
+            tabType: 'query' as const,
             title: d.title,
             connectionId: hasValidConn ? d.connectionId : connections[0]?.id ?? null,
             database: hasValidConn
@@ -710,6 +731,89 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       return tab.id;
     },
 
+    openObjectTab(target): string {
+      const state = get();
+      const defaultSection: ObjectDetailSection =
+        target.objectKind === 'procedure' || target.objectKind === 'function'
+          ? 'definition'
+          : 'data';
+
+      const existing = state.tabs.find(
+        (t) =>
+          t.tabType === 'object' &&
+          t.objectTarget &&
+          t.objectTarget.connectionId === target.connectionId &&
+          t.objectTarget.database === target.database &&
+          t.objectTarget.schema === target.schema &&
+          t.objectTarget.objectKind === target.objectKind &&
+          t.objectTarget.name === target.name
+      );
+
+      if (existing) {
+        const nextTabs = target.activeSection
+          ? state.tabs.map((t) =>
+              t.id === existing.id && t.objectTarget
+                ? {
+                    ...t,
+                    objectTarget: {
+                      ...t.objectTarget,
+                      activeSection: target.activeSection!,
+                    },
+                  }
+                : t
+            )
+          : state.tabs;
+        set({ tabs: nextTabs, activeTabId: existing.id, fkPeek: null });
+        return existing.id;
+      }
+
+      const tab: WorkspaceTab = {
+        id: nextTabId(),
+        tabType: 'object',
+        objectTarget: {
+          connectionId: target.connectionId,
+          database: target.database,
+          schema: target.schema,
+          name: target.name,
+          objectKind: target.objectKind,
+          activeSection: target.activeSection ?? defaultSection,
+        },
+        title: target.name,
+        connectionId: target.connectionId,
+        database: target.database,
+        sql: '',
+        filePath: null,
+        isDirty: false,
+        rowLimit: 1000,
+        selection: null,
+        isRunning: false,
+        hasOpenTransaction: false,
+        result: null,
+        activeSubView: 'results',
+        jumpToLine: null,
+      };
+
+      const nextTabs = [...state.tabs, tab];
+      set({ tabs: nextTabs, activeTabId: tab.id, fkPeek: null });
+      return tab.id;
+    },
+
+    setObjectTabSection(tabId: string, section: ObjectDetailSection): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId && t.objectTarget
+            ? { ...t, objectTarget: { ...t.objectTarget, activeSection: section } }
+            : t
+        ),
+      }));
+    },
+
+    setObjectTabDirty(tabId: string, isDirty: boolean): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, isDirty } : t)),
+      }));
+    },
+
     setActiveTab(tabId: string): void {
       set({ activeTabId: tabId, fkPeek: null });
     },
@@ -906,10 +1010,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return { closed: false, requiresTransactionConfirm: true };
       }
 
-      try {
-        await getApi().query.closeTabSession(tabId);
-      } catch {
-        // Ignore session teardown failure on dead socket so tab still closes cleanly
+      if (tab.tabType !== 'object') {
+        try {
+          await getApi().query.closeTabSession(tabId);
+        } catch {
+          // Ignore session teardown failure on dead socket so tab still closes cleanly
+        }
       }
 
       const remaining = get().tabs.filter((t) => t.id !== tabId);
