@@ -15,6 +15,7 @@ import type {
   ObjectRowCountRequest,
   OpenTabDraft,
   QueryExecutionRequest,
+  SavedQueryInput,
   SchemaObjectSummary,
   ScriptKind,
 } from '../shared/types';
@@ -100,6 +101,18 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.CONNECTIONS_PICK_SQLITE, async () => {
     return deps.pickSqliteFile();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SAVED_QUERIES_LIST, async () => {
+    return deps.store.listSavedQueries();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SAVED_QUERIES_SAVE, async (_evt, input: SavedQueryInput) => {
+    return deps.store.saveQuery(input);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SAVED_QUERIES_DELETE, async (_evt, id: string) => {
+    deps.store.deleteSavedQuery(id);
   });
 
   ipcMain.handle(IPC_CHANNELS.EXPLORER_LIST_DATABASES, async (_evt, connectionId: string) => {

@@ -204,4 +204,61 @@ describe('ConfigStore & CredentialVault', () => {
       store.close();
     }
   });
+
+  it('persists, updates, pins, lists, and deletes built-in Query Vault scripts and restores savedQueryId on tab drafts', () => {
+    const store = new ConfigStore(dbPath, createXorTestVault());
+    try {
+      const created = store.saveQuery({
+        title: 'Monthly Asset Audit',
+        collection: 'Reporting',
+        sql: 'SELECT * FROM dbo.assets;',
+        connectionId: 'conn-1',
+        database: 'asset_db',
+        pinned: true,
+      });
+
+      expect(created.id).toBeTruthy();
+      expect(created.title).toBe('Monthly Asset Audit');
+      expect(created.collection).toBe('Reporting');
+      expect(created.pinned).toBe(true);
+
+      const updated = store.saveQuery({
+        id: created.id,
+        title: 'Monthly Asset Audit v2',
+        collection: 'Reporting',
+        sql: 'SELECT TOP 50 * FROM dbo.assets;',
+        connectionId: 'conn-1',
+        database: 'asset_db',
+        pinned: false,
+      });
+      expect(updated.id).toBe(created.id);
+      expect(updated.title).toBe('Monthly Asset Audit v2');
+      expect(updated.pinned).toBe(false);
+
+      const listed = store.listSavedQueries();
+      expect(listed).toHaveLength(1);
+      expect(listed[0].sql).toBe('SELECT TOP 50 * FROM dbo.assets;');
+
+      store.saveTabDrafts([
+        {
+          id: 'tab-v1',
+          title: 'Monthly Asset Audit v2',
+          connectionId: 'conn-1',
+          database: 'asset_db',
+          sql: updated.sql,
+          filePath: null,
+          savedQueryId: created.id,
+          isDirty: false,
+          orderIndex: 0,
+        },
+      ]);
+      const drafts = store.listTabDrafts();
+      expect(drafts[0].savedQueryId).toBe(created.id);
+
+      store.deleteSavedQuery(created.id);
+      expect(store.listSavedQueries()).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
 });

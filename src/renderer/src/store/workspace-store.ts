@@ -14,12 +14,21 @@ import type {
   OpenTabDraft,
   QueryExecutionResult,
   RowLimitOption,
+  SavedQueryItem,
   SchemaObjectSummary,
   ScriptKind,
   UiFontScale,
   UiLanguage,
   UiTheme,
 } from '../../../shared/types';
+import {
+  deleteVaultQueryWithFallback,
+  inferSmartQueryTitle,
+  listVaultQueriesWithFallback,
+  saveVaultQueryWithFallback,
+} from '../utils/saved-queries-client';
+
+export type SidebarMode = 'explorer' | 'vault';
 
 export type ObjectDetailSection = 'data' | 'structure' | 'ddl' | 'columns' | 'definition';
 
@@ -48,6 +57,7 @@ export interface WorkspaceTab {
   database: string | null;
   sql: string;
   filePath: string | null;
+  savedQueryId?: string | null;
   isDirty: boolean;
   rowLimit: RowLimitOption;
   selection: { from: number; to: number } | null;
@@ -81,9 +91,19 @@ export interface WorkspaceState {
   language: UiLanguage;
   fontScale: UiFontScale;
   sidebarCollapsed: boolean;
+  sidebarMode: SidebarMode;
   settingsOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
+  savedQueries: SavedQueryItem[];
+  lastVaultSaveFlash: number;
+  vaultSaveModal: {
+    open: boolean;
+    tabId: string | null;
+    editingItem: SavedQueryItem | null;
+    suggestedTitle: string;
+    initialCollection: string;
+  };
   connectionModal: {
     open: boolean;
     editing: ConnectionProfile | null;
@@ -122,6 +142,7 @@ export interface WorkspaceState {
   zoomOutFont(): void;
   resetFontScale(): void;
   toggleSidebar(): void;
+  setSidebarMode(mode: SidebarMode): void;
   setSettingsOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
@@ -162,7 +183,11 @@ export interface WorkspaceState {
     opts?: { throwOnError?: boolean }
   ): Promise<DatabaseSchemaBundle | null>;
 
-  openNewTab(init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>): string;
+  openNewTab(
+    init?: Partial<
+      Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId'>
+    >
+  ): string;
   openObjectTab(
     target: Omit<ObjectTabTarget, 'activeSection'> & { activeSection?: ObjectDetailSection }
   ): string;
@@ -198,6 +223,15 @@ export interface WorkspaceState {
 
   openSqlFromDisk(): Promise<void>;
   saveActiveSqlToDisk(saveAs?: boolean): Promise<void>;
+  triggerPrimarySave(): Promise<void>;
+  openSaveToVaultModal(tabId?: string): void;
+  openEditVaultItemModal(item: SavedQueryItem): void;
+  closeVaultSaveModal(): void;
+  confirmSaveToVault(args: { title: string; collection?: string }): Promise<SavedQueryItem | null>;
+  openSavedQueryInTab(savedId: string): string | null;
+  togglePinSavedQuery(savedId: string): Promise<void>;
+  duplicateSavedQuery(savedId: string): Promise<SavedQueryItem | null>;
+  deleteSavedQuery(savedId: string): Promise<void>;
   runExplorerObjectScript(args: {
     connectionId: string;
     database: string;
@@ -238,7 +272,9 @@ function fileNameFromPath(filePath: string): string {
 
 function createBlankTab(
   connections: ConnectionProfile[],
-  init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>,
+  init?: Partial<
+    Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId'>
+  >,
   indexHint = 1
 ): WorkspaceTab {
   const fallbackConn = connections[0] ?? null;
@@ -255,6 +291,7 @@ function createBlankTab(
     database: db,
     sql: init?.sql ?? '',
     filePath: init?.filePath ?? null,
+    savedQueryId: init?.savedQueryId ?? null,
     isDirty: false,
     rowLimit: 5000,
     selection: null,
@@ -350,6 +387,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         database: t.database,
         sql: t.sql,
         filePath: t.filePath,
+        savedQueryId: t.savedQueryId ?? null,
         isDirty: t.isDirty,
         orderIndex: idx,
       }));
@@ -380,9 +418,19 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     language: initialPrefs.language,
     fontScale: initialPrefs.fontScale,
     sidebarCollapsed: false,
+    sidebarMode: 'explorer',
     settingsOpen: false,
     initialized: false,
     connections: [],
+    savedQueries: [],
+    lastVaultSaveFlash: 0,
+    vaultSaveModal: {
+      open: false,
+      tabId: null,
+      editingItem: null,
+      suggestedTitle: '',
+      initialCollection: '',
+    },
     connectionModal: { open: false, editing: null },
 
     databasesByConn: {},
@@ -406,13 +454,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     async bootstrap(): Promise<void> {
       const api = getApi();
-      const [connections, drafts] = await Promise.all([
+      const [connections, drafts, savedQueries] = await Promise.all([
         api.connections.list(),
         api.tabs.listDrafts(),
+        listVaultQueriesWithFallback(api),
       ]);
 
       const meaningfulDrafts = drafts.filter(
-        (d) => d.sql.trim().length > 0 || Boolean(d.filePath) || d.isDirty
+        (d) =>
+          d.sql.trim().length > 0 ||
+          Boolean(d.filePath) ||
+          Boolean(d.savedQueryId) ||
+          d.isDirty
       );
 
       let tabs: WorkspaceTab[];
@@ -420,6 +473,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         tabs = meaningfulDrafts.map((d) => {
           const hasValidConn = Boolean(
             d.connectionId && connections.some((c) => c.id === d.connectionId)
+          );
+          const hasValidVaultId = Boolean(
+            d.savedQueryId && savedQueries.some((q) => q.id === d.savedQueryId)
           );
           return {
             id: d.id,
@@ -431,6 +487,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               : connections[0]?.database ?? null,
             sql: normalizeSqlEol(d.sql),
             filePath: d.filePath,
+            savedQueryId: hasValidVaultId ? d.savedQueryId : null,
             isDirty: d.isDirty,
             rowLimit: 5000,
             selection: null,
@@ -448,6 +505,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       set({
         initialized: true,
         connections,
+        savedQueries,
         tabs,
         activeTabId: tabs[0]?.id ?? null,
       });
@@ -494,6 +552,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     toggleSidebar(): void {
       set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed }));
+    },
+
+    setSidebarMode(mode: SidebarMode): void {
+      set({ sidebarMode: mode, sidebarCollapsed: false });
     },
 
     setSettingsOpen(open: boolean): void {
@@ -867,6 +929,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           title: init?.title,
           sql: init?.sql,
           filePath: init?.filePath,
+          savedQueryId: init?.savedQueryId,
         },
         state.tabs.length + 1
       );
@@ -1254,7 +1317,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     async saveActiveSqlToDisk(saveAs = false): Promise<void> {
       const state = get();
       const tab = state.tabs.find((t) => t.id === state.activeTabId);
-      if (!tab) return;
+      if (!tab || (tab.tabType && tab.tabType !== 'query')) return;
 
       const savedPath = await getApi().files.saveSql({
         filePath: saveAs ? null : tab.filePath,
@@ -1267,12 +1330,244 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           ? {
               ...t,
               filePath: savedPath,
-              title: fileNameFromPath(savedPath),
+              title: tab.savedQueryId ? t.title : fileNameFromPath(savedPath),
               isDirty: false,
             }
           : t
       );
       set({ tabs: nextTabs });
+      persistDrafts(nextTabs, true);
+    },
+
+    async triggerPrimarySave(): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      if (!tab || (tab.tabType && tab.tabType !== 'query')) return;
+
+      // 1. If already saved in DBVolt's internal Query Vault -> instant silent update!
+      if (tab.savedQueryId) {
+        const existing = state.savedQueries.find((q) => q.id === tab.savedQueryId);
+        const saved = await saveVaultQueryWithFallback(getApi(), {
+          id: tab.savedQueryId,
+          title: existing?.title ?? tab.title.replace(/\.sql$/i, ''),
+          collection: existing?.collection,
+          sql: tab.sql,
+          connectionId: tab.connectionId,
+          database: tab.database,
+          pinned: existing?.pinned,
+        });
+        const refreshed = await listVaultQueriesWithFallback(getApi());
+        const nextTabs = get().tabs.map((t) =>
+          t.id === tab.id
+            ? { ...t, savedQueryId: saved.id, title: saved.title, isDirty: false }
+            : t
+        );
+        set({
+          savedQueries: refreshed,
+          tabs: nextTabs,
+          lastVaultSaveFlash: Date.now(),
+        });
+        persistDrafts(nextTabs, true);
+        return;
+      }
+
+      // 2. If opened from an external disk .sql file -> update that file in place
+      if (tab.filePath) {
+        await get().saveActiveSqlToDisk(false);
+        return;
+      }
+
+      // 3. New draft -> open sleek internal Save to Query Vault modal (NO OS folder picker!)
+      get().openSaveToVaultModal(tab.id);
+    },
+
+    openSaveToVaultModal(tabId): void {
+      const state = get();
+      const targetId = tabId ?? state.activeTabId;
+      const tab = state.tabs.find((t) => t.id === targetId);
+      if (!tab || (tab.tabType && tab.tabType !== 'query')) return;
+      const existing = tab.savedQueryId
+        ? state.savedQueries.find((q) => q.id === tab.savedQueryId) ?? null
+        : null;
+      set({
+        vaultSaveModal: {
+          open: true,
+          tabId: tab.id,
+          editingItem: existing,
+          suggestedTitle: existing?.title ?? inferSmartQueryTitle(tab.title, tab.sql),
+          initialCollection: existing?.collection ?? '',
+        },
+      });
+    },
+
+    openEditVaultItemModal(item: SavedQueryItem): void {
+      set({
+        vaultSaveModal: {
+          open: true,
+          tabId: null,
+          editingItem: item,
+          suggestedTitle: item.title,
+          initialCollection: item.collection ?? '',
+        },
+      });
+    },
+
+    closeVaultSaveModal(): void {
+      set({
+        vaultSaveModal: {
+          open: false,
+          tabId: null,
+          editingItem: null,
+          suggestedTitle: '',
+          initialCollection: '',
+        },
+      });
+    },
+
+    async confirmSaveToVault(args: {
+      title: string;
+      collection?: string;
+    }): Promise<SavedQueryItem | null> {
+      const state = get();
+      const { tabId, editingItem } = state.vaultSaveModal;
+      const cleanTitle = args.title.trim();
+      if (!cleanTitle) return null;
+
+      if (tabId) {
+        const tab = state.tabs.find((t) => t.id === tabId);
+        if (!tab) return null;
+        const saved = await saveVaultQueryWithFallback(getApi(), {
+          id: editingItem?.id ?? tab.savedQueryId ?? undefined,
+          title: cleanTitle,
+          collection: args.collection?.trim() || undefined,
+          sql: tab.sql,
+          connectionId: tab.connectionId,
+          database: tab.database,
+          pinned: editingItem?.pinned,
+        });
+        const refreshed = await listVaultQueriesWithFallback(getApi());
+        const nextTabs = get().tabs.map((t) =>
+          t.id === tab.id
+            ? {
+                ...t,
+                savedQueryId: saved.id,
+                title: saved.title,
+                isDirty: false,
+              }
+            : t
+        );
+        set({
+          savedQueries: refreshed,
+          tabs: nextTabs,
+          lastVaultSaveFlash: Date.now(),
+          vaultSaveModal: {
+            open: false,
+            tabId: null,
+            editingItem: null,
+            suggestedTitle: '',
+            initialCollection: '',
+          },
+        });
+        persistDrafts(nextTabs, true);
+        return saved;
+      }
+
+      if (editingItem) {
+        const saved = await saveVaultQueryWithFallback(getApi(), {
+          id: editingItem.id,
+          title: cleanTitle,
+          collection: args.collection?.trim() || undefined,
+          sql: editingItem.sql,
+          connectionId: editingItem.connectionId,
+          database: editingItem.database,
+          pinned: editingItem.pinned,
+        });
+        const refreshed = await listVaultQueriesWithFallback(getApi());
+        const nextTabs = get().tabs.map((t) =>
+          t.savedQueryId === saved.id ? { ...t, title: saved.title } : t
+        );
+        set({
+          savedQueries: refreshed,
+          tabs: nextTabs,
+          vaultSaveModal: {
+            open: false,
+            tabId: null,
+            editingItem: null,
+            suggestedTitle: '',
+            initialCollection: '',
+          },
+        });
+        persistDrafts(nextTabs, true);
+        return saved;
+      }
+
+      return null;
+    },
+
+    openSavedQueryInTab(savedId: string): string | null {
+      const state = get();
+      const item = state.savedQueries.find((q) => q.id === savedId);
+      if (!item) return null;
+
+      const alreadyOpen = state.tabs.find((t) => t.savedQueryId === savedId);
+      if (alreadyOpen) {
+        set({ activeTabId: alreadyOpen.id });
+        return alreadyOpen.id;
+      }
+
+      const validConnId =
+        item.connectionId && state.connections.some((c) => c.id === item.connectionId)
+          ? item.connectionId
+          : state.connections[0]?.id ?? null;
+
+      return get().openNewTab({
+        title: item.title,
+        sql: normalizeSqlEol(item.sql),
+        connectionId: validConnId,
+        database: item.database,
+        savedQueryId: item.id,
+      });
+    },
+
+    async togglePinSavedQuery(savedId: string): Promise<void> {
+      const item = get().savedQueries.find((q) => q.id === savedId);
+      if (!item) return;
+      await saveVaultQueryWithFallback(getApi(), {
+        id: item.id,
+        title: item.title,
+        collection: item.collection,
+        sql: item.sql,
+        connectionId: item.connectionId,
+        database: item.database,
+        pinned: !item.pinned,
+      });
+      const refreshed = await listVaultQueriesWithFallback(getApi());
+      set({ savedQueries: refreshed });
+    },
+
+    async duplicateSavedQuery(savedId: string): Promise<SavedQueryItem | null> {
+      const item = get().savedQueries.find((q) => q.id === savedId);
+      if (!item) return null;
+      const saved = await saveVaultQueryWithFallback(getApi(), {
+        title: `${item.title} (Copy)`,
+        collection: item.collection,
+        sql: item.sql,
+        connectionId: item.connectionId,
+        database: item.database,
+        pinned: false,
+      });
+      const refreshed = await listVaultQueriesWithFallback(getApi());
+      set({ savedQueries: refreshed });
+      return saved;
+    },
+
+    async deleteSavedQuery(savedId: string): Promise<void> {
+      await deleteVaultQueryWithFallback(getApi(), savedId);
+      const refreshed = await listVaultQueriesWithFallback(getApi());
+      const nextTabs = get().tabs.map((t) =>
+        t.savedQueryId === savedId ? { ...t, savedQueryId: null } : t
+      );
+      set({ savedQueries: refreshed, tabs: nextTabs });
       persistDrafts(nextTabs, true);
     },
 

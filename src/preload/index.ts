@@ -37,6 +37,11 @@ const api: DbVoltApi = {
     listDrafts: () => ipcRenderer.invoke(IPC_CHANNELS.TABS_LIST_DRAFTS),
     saveDrafts: (tabs) => ipcRenderer.invoke(IPC_CHANNELS.TABS_SAVE_DRAFTS, tabs),
   },
+  savedQueries: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.SAVED_QUERIES_LIST),
+    save: (input) => ipcRenderer.invoke(IPC_CHANNELS.SAVED_QUERIES_SAVE, input),
+    delete: (id) => ipcRenderer.invoke(IPC_CHANNELS.SAVED_QUERIES_DELETE, id),
+  },
   files: {
     openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_SQL),
     saveSql: (args) => ipcRenderer.invoke(IPC_CHANNELS.FILES_SAVE_SQL, args),

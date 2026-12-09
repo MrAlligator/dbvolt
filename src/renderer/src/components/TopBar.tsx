@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
@@ -12,6 +14,7 @@ import {
   Moon,
   Save,
   Settings,
+  Sparkles,
   Square,
   Sun,
   X,
@@ -38,6 +41,9 @@ export function TopBar(): React.JSX.Element {
   const theme = useWorkspaceStore((s) => s.theme);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
+  const sidebarMode = useWorkspaceStore((s) => s.sidebarMode);
+  const savedQueries = useWorkspaceStore((s) => s.savedQueries);
+  const lastVaultSaveFlash = useWorkspaceStore((s) => s.lastVaultSaveFlash);
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
 
@@ -45,6 +51,9 @@ export function TopBar(): React.JSX.Element {
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openSqlFromDisk = useWorkspaceStore((s) => s.openSqlFromDisk);
   const saveActiveSqlToDisk = useWorkspaceStore((s) => s.saveActiveSqlToDisk);
+  const triggerPrimarySave = useWorkspaceStore((s) => s.triggerPrimarySave);
+  const openSaveToVaultModal = useWorkspaceStore((s) => s.openSaveToVaultModal);
+  const setSidebarMode = useWorkspaceStore((s) => s.setSidebarMode);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
@@ -56,7 +65,15 @@ export function TopBar(): React.JSX.Element {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [showSavedFlash, setShowSavedFlash] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!lastVaultSaveFlash) return;
+    setShowSavedFlash(true);
+    const timer = setTimeout(() => setShowSavedFlash(false), 1800);
+    return () => clearTimeout(timer);
+  }, [lastVaultSaveFlash]);
 
   useEffect(() => {
     void window.dbvolt?.windowControls
@@ -132,12 +149,52 @@ export function TopBar(): React.JSX.Element {
 
         <button
           type="button"
-          onClick={() => void saveActiveSqlToDisk(false)}
+          onClick={() => void triggerPrimarySave()}
+          title={`${t.saveScript} (Ctrl+S)`}
           className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-          style={{ color: 'var(--text-secondary)' }}
+          style={{ color: showSavedFlash ? 'var(--status-ok)' : 'var(--text-secondary)' }}
         >
-          <Save className="h-3.5 w-3.5" />
-          <span>{t.saveScript}</span>
+          {showSavedFlash ? (
+            <Check className="h-3.5 w-3.5" />
+          ) : (
+            <Save className="h-3.5 w-3.5" />
+          )}
+          <span>{showSavedFlash ? t.savedToVaultToast : t.saveScript}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setSidebarMode(
+              !sidebarCollapsed && sidebarMode === 'vault' ? 'explorer' : 'vault'
+            )
+          }
+          title={`${t.queryVaultNavTab} (Ctrl+Shift+L)`}
+          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          style={{
+            backgroundColor:
+              !sidebarCollapsed && sidebarMode === 'vault'
+                ? 'var(--accent-soft)'
+                : undefined,
+            color:
+              !sidebarCollapsed && sidebarMode === 'vault'
+                ? 'var(--accent-text)'
+                : 'var(--text-secondary)',
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
+          <span>{t.queryVaultNavTab}</span>
+          {savedQueries.length > 0 && (
+            <span
+              className="rounded-full px-1.5 font-mono-tabular text-[10px]"
+              style={{
+                backgroundColor: 'var(--bg-hover)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {savedQueries.length}
+            </span>
+          )}
         </button>
 
         <div ref={moreRef} className="relative">
@@ -165,13 +222,33 @@ export function TopBar(): React.JSX.Element {
               <button
                 type="button"
                 role="menuitem"
+                disabled={!activeTab || Boolean(activeTab.tabType && activeTab.tabType !== 'query')}
+                onClick={() => {
+                  setMoreOpen(false);
+                  openSaveToVaultModal();
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              >
+                <span className="flex items-center gap-2">
+                  <BookmarkPlus className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                  <span>{t.saveCopyToVaultMenu}</span>
+                </span>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Ctrl+S
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!activeTab || Boolean(activeTab.tabType && activeTab.tabType !== 'query')}
                 onClick={() => {
                   setMoreOpen(false);
                   void saveActiveSqlToDisk(true);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
               >
-                <span>{t.saveScriptAs}</span>
+                <span>{t.exportScriptToDiskMenu}</span>
                 <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   Ctrl+Shift+S
                 </span>

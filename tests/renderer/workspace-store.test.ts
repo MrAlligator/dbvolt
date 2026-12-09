@@ -416,4 +416,72 @@ describe('workspace-store', () => {
       store.getState().loadSchemaBundle('conn-1', 'Sales', true, { throwOnError: true })
     ).rejects.toThrow(/permission denied/i);
   });
+
+  it('routes Ctrl+S (triggerPrimarySave) to built-in Query Vault without OS folder dialogs, updates in-place on subsequent saves, and deduplicates openSavedQueryInTab', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({
+      sql: 'SELECT TOP 25 * FROM [dbo].[Orders] ORDER BY OrderDate DESC;',
+    });
+    store.getState().updateTabSql(
+      tabId,
+      'SELECT TOP 25 * FROM [dbo].[Orders] WHERE Status = 1;'
+    );
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.isDirty).toBe(true);
+
+    // First Ctrl+S on a new tab opens internal Vault modal (NEVER calls OS files.saveSql!)
+    await store.getState().triggerPrimarySave();
+    expect(harness.api.files.saveSql).not.toHaveBeenCalled();
+    expect(store.getState().vaultSaveModal.open).toBe(true);
+    expect(store.getState().vaultSaveModal.suggestedTitle).toBe('Orders_query');
+
+    // User presses Enter in internal Vault modal
+    const saved = await store.getState().confirmSaveToVault({
+      title: 'Active Sales Orders',
+      collection: 'Sales',
+    });
+    expect(saved?.title).toBe('Active Sales Orders');
+    expect(store.getState().vaultSaveModal.open).toBe(false);
+
+    const boundTab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(boundTab.savedQueryId).toBe(saved!.id);
+    expect(boundTab.title).toBe('Active Sales Orders');
+    expect(boundTab.isDirty).toBe(false);
+
+    // Subsequent edit + Ctrl+S saves IMMEDIATELY in-place to Query Vault with zero modal and zero OS dialog!
+    store.getState().updateTabSql(
+      tabId,
+      'SELECT TOP 50 * FROM [dbo].[Orders] WHERE Status = 2;'
+    );
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.isDirty).toBe(true);
+
+    await store.getState().triggerPrimarySave();
+    expect(store.getState().vaultSaveModal.open).toBe(false);
+    expect(harness.api.files.saveSql).not.toHaveBeenCalled();
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.isDirty).toBe(false);
+    expect(store.getState().savedQueries[0].sql).toContain('TOP 50');
+
+    // Clicking the item in Query Vault while already open focuses existing tab instead of duplicating
+    const otherId = store.getState().openNewTab({ sql: 'SELECT 1;' });
+    expect(store.getState().activeTabId).toBe(otherId);
+    const focusedId = store.getState().openSavedQueryInTab(saved!.id);
+    expect(focusedId).toBe(tabId);
+    expect(store.getState().activeTabId).toBe(tabId);
+    expect(store.getState().tabs).toHaveLength(2);
+
+    // Closing the tab and reopening from Query Vault restores SQL + connectionId + database
+    await store.getState().closeTab(tabId);
+    const reopenedId = store.getState().openSavedQueryInTab(saved!.id);
+    const reopenedTab = store.getState().tabs.find((t) => t.id === reopenedId)!;
+    expect(reopenedTab.savedQueryId).toBe(saved!.id);
+    expect(reopenedTab.sql).toContain('TOP 50');
+    expect(reopenedTab.connectionId).toBe('conn-1');
+    expect(reopenedTab.database).toBe('Sales');
+
+    // Deleting from Vault unlinks savedQueryId without destroying open tab text
+    await store.getState().deleteSavedQuery(saved!.id);
+    expect(store.getState().savedQueries).toHaveLength(0);
+    expect(store.getState().tabs.find((t) => t.id === reopenedId)?.savedQueryId).toBeNull();
+  });
 });

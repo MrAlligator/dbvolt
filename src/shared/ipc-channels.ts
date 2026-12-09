@@ -24,6 +24,10 @@ export const IPC_CHANNELS = {
   TABS_LIST_DRAFTS: 'tabs:listDrafts',
   TABS_SAVE_DRAFTS: 'tabs:saveDrafts',
 
+  SAVED_QUERIES_LIST: 'savedQueries:list',
+  SAVED_QUERIES_SAVE: 'savedQueries:save',
+  SAVED_QUERIES_DELETE: 'savedQueries:delete',
+
   FILES_OPEN_SQL: 'files:openSql',
   FILES_SAVE_SQL: 'files:saveSql',
 

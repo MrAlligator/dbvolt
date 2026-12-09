@@ -343,4 +343,30 @@ describe('registerIpcHandlers', () => {
     });
     expect(spy).toHaveBeenCalledWith(created.id);
   });
+
+  it('handles built-in Query Vault list, save, and delete IPC channels', async () => {
+    const saveCh = (IPC_CHANNELS as Record<string, string>).SAVED_QUERIES_SAVE;
+    const listCh = (IPC_CHANNELS as Record<string, string>).SAVED_QUERIES_LIST;
+    const delCh = (IPC_CHANNELS as Record<string, string>).SAVED_QUERIES_DELETE;
+
+    expect(saveCh).toBe('savedQueries:save');
+    expect(listCh).toBe('savedQueries:list');
+    expect(delCh).toBe('savedQueries:delete');
+
+    const saved = (await handlers.get(saveCh)!({
+      title: 'Active Locks Check',
+      collection: 'DBA',
+      sql: 'SELECT * FROM sys.dm_tran_locks;',
+      connectionId: null,
+      database: 'master',
+      pinned: true,
+    })) as { id: string; title: string };
+
+    expect(saved.id).toBeTruthy();
+    const list = (await handlers.get(listCh)!()) as Array<{ id: string }>;
+    expect(list.map((q) => q.id)).toEqual([saved.id]);
+
+    await handlers.get(delCh)!(saved.id);
+    expect(await handlers.get(listCh)!()).toEqual([]);
+  });
 });

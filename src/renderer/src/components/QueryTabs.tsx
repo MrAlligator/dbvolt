@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   AlertTriangle,
+  BookmarkCheck,
   Braces,
   ChevronsRight,
   Eye,
@@ -80,8 +81,9 @@ export function QueryTabs(): React.JSX.Element {
           const iconColor = conn
             ? conn.color || DIALECT_ICON_COLOR[conn.dialect]
             : '#60a5fa';
+          const isVaultSaved = Boolean(tab.savedQueryId);
           const displayTitle =
-            isObjectTab || isDiagTab
+            isObjectTab || isDiagTab || isVaultSaved
               ? tab.title
               : tab.title.endsWith('.sql')
                 ? tab.title
@@ -119,6 +121,11 @@ export function QueryTabs(): React.JSX.Element {
                 ) : (
                   <Braces className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
                 )
+              ) : isVaultSaved ? (
+                <BookmarkCheck
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: '#fbbf24' }}
+                />
               ) : (
                 <FileCode2
                   className="h-3.5 w-3.5 shrink-0"

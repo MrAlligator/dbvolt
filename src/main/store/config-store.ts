@@ -9,6 +9,8 @@ import type {
   DbDialect,
   MssqlAuthType,
   OpenTabDraft,
+  SavedQueryInput,
+  SavedQueryItem,
 } from '../../shared/types';
 import type { CredentialVault } from '../security/credential-vault';
 
@@ -46,8 +48,21 @@ interface TabDraftRow {
   database_name: string | null;
   sql_text: string;
   file_path: string | null;
+  saved_query_id?: string | null;
   is_dirty: number;
   order_index: number;
+}
+
+interface SavedQueryRow {
+  id: string;
+  title: string;
+  collection: string | null;
+  sql_text: string;
+  connection_id: string | null;
+  database_name: string | null;
+  is_pinned: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export class ConfigStore {
@@ -95,8 +110,21 @@ export class ConfigStore {
         database_name TEXT,
         sql_text TEXT NOT NULL,
         file_path TEXT,
+        saved_query_id TEXT,
         is_dirty INTEGER NOT NULL DEFAULT 0,
         order_index INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS saved_queries (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        collection TEXT,
+        sql_text TEXT NOT NULL,
+        connection_id TEXT,
+        database_name TEXT,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `);
 
@@ -109,6 +137,13 @@ export class ConfigStore {
     }
     if (!existingColNames.has('environment')) {
       this.db.exec('ALTER TABLE connections ADD COLUMN environment TEXT;');
+    }
+
+    const draftCols = this.db
+      .prepare('PRAGMA table_info(tab_drafts)')
+      .all() as Array<{ name: string }>;
+    if (!draftCols.some((c) => c.name === 'saved_query_id')) {
+      this.db.exec('ALTER TABLE tab_drafts ADD COLUMN saved_query_id TEXT;');
     }
   }
 
@@ -259,6 +294,7 @@ export class ConfigStore {
       database: r.database_name,
       sql: r.sql_text,
       filePath: r.file_path,
+      savedQueryId: r.saved_query_id ?? null,
       isDirty: r.is_dirty === 1,
       orderIndex: r.order_index,
     }));
@@ -270,8 +306,8 @@ export class ConfigStore {
       this.db.exec('DELETE FROM tab_drafts;');
       const insert = this.db.prepare(`
         INSERT INTO tab_drafts (
-          id, title, connection_id, database_name, sql_text, file_path, is_dirty, order_index
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          id, title, connection_id, database_name, sql_text, file_path, saved_query_id, is_dirty, order_index
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const tab of tabs) {
         insert.run(
@@ -281,6 +317,7 @@ export class ConfigStore {
           tab.database ?? null,
           tab.sql,
           tab.filePath ?? null,
+          tab.savedQueryId ?? null,
           tab.isDirty ? 1 : 0,
           tab.orderIndex
         );
@@ -290,6 +327,81 @@ export class ConfigStore {
       this.db.exec('ROLLBACK;');
       throw err;
     }
+  }
+
+  private mapSavedQueryRow(r: SavedQueryRow): SavedQueryItem {
+    return {
+      id: r.id,
+      title: r.title,
+      collection: r.collection?.trim() || undefined,
+      sql: r.sql_text,
+      connectionId: r.connection_id,
+      database: r.database_name,
+      pinned: r.is_pinned === 1,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  listSavedQueries(): SavedQueryItem[] {
+    const rows = this.db
+      .prepare('SELECT * FROM saved_queries ORDER BY is_pinned DESC, updated_at DESC')
+      .all() as unknown as SavedQueryRow[];
+    return rows.map((r) => this.mapSavedQueryRow(r));
+  }
+
+  saveQuery(input: SavedQueryInput): SavedQueryItem {
+    const id = input.id ?? randomUUID();
+    const now = new Date().toISOString();
+    const cleanTitle = input.title.trim() || 'Untitled Query';
+    const cleanCollection = input.collection?.trim() || null;
+
+    const existing = input.id
+      ? (this.db
+          .prepare('SELECT created_at, is_pinned FROM saved_queries WHERE id = ?')
+          .get(input.id) as { created_at: string; is_pinned: number } | undefined)
+      : undefined;
+
+    const createdAt = existing?.created_at ?? now;
+    const isPinned =
+      input.pinned !== undefined ? (input.pinned ? 1 : 0) : existing?.is_pinned ?? 0;
+
+    this.db
+      .prepare(
+        `
+        INSERT INTO saved_queries (
+          id, title, collection, sql_text, connection_id, database_name, is_pinned, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          collection = excluded.collection,
+          sql_text = excluded.sql_text,
+          connection_id = excluded.connection_id,
+          database_name = excluded.database_name,
+          is_pinned = excluded.is_pinned,
+          updated_at = excluded.updated_at
+      `
+      )
+      .run(
+        id,
+        cleanTitle,
+        cleanCollection,
+        input.sql,
+        input.connectionId ?? null,
+        input.database ?? null,
+        isPinned,
+        createdAt,
+        now
+      );
+
+    const saved = this.db
+      .prepare('SELECT * FROM saved_queries WHERE id = ?')
+      .get(id) as unknown as SavedQueryRow;
+    return this.mapSavedQueryRow(saved);
+  }
+
+  deleteSavedQuery(id: string): void {
+    this.db.prepare('DELETE FROM saved_queries WHERE id = ?').run(id);
   }
 
   close(): void {

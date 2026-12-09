@@ -11,6 +11,7 @@ import { SqlEditor } from './components/SqlEditor';
 import { StackedResultsPane } from './components/StackedResultsPane';
 import { SystemDiagnosticPane } from './components/SystemDiagnosticPane';
 import { TopBar } from './components/TopBar';
+import { VaultSaveModal } from './components/VaultSaveModal';
 import { getTranslations } from './i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
 import {
@@ -89,7 +90,21 @@ export function App(): React.JSX.Element {
 
       if (mod && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        void store.saveActiveSqlToDisk(e.shiftKey);
+        if (e.shiftKey) {
+          void store.saveActiveSqlToDisk(true);
+        } else {
+          void store.triggerPrimarySave();
+        }
+        return;
+      }
+
+      if (mod && e.shiftKey && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault();
+        store.setSidebarMode(
+          !store.sidebarCollapsed && store.sidebarMode === 'vault'
+            ? 'explorer'
+            : 'vault'
+        );
         return;
       }
 
@@ -325,6 +340,7 @@ export function App(): React.JSX.Element {
       </div>
 
       <ConnectionModal />
+      <VaultSaveModal />
       <SettingsModal />
       <ForeignKeyPopover />
     </div>

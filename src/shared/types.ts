@@ -163,8 +163,31 @@ export interface OpenTabDraft {
   database: string | null;
   sql: string;
   filePath: string | null;
+  savedQueryId?: string | null;
   isDirty: boolean;
   orderIndex: number;
+}
+
+export interface SavedQueryItem {
+  id: string;
+  title: string;
+  collection?: string;
+  sql: string;
+  connectionId: string | null;
+  database: string | null;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedQueryInput {
+  id?: string;
+  title: string;
+  collection?: string;
+  sql: string;
+  connectionId: string | null;
+  database: string | null;
+  pinned?: boolean;
 }
 
 export interface DbVoltApi {
@@ -210,6 +233,11 @@ export interface DbVoltApi {
   tabs: {
     listDrafts(): Promise<OpenTabDraft[]>;
     saveDrafts(tabs: OpenTabDraft[]): Promise<void>;
+  };
+  savedQueries?: {
+    list(): Promise<SavedQueryItem[]>;
+    save(input: SavedQueryInput): Promise<SavedQueryItem>;
+    delete(id: string): Promise<void>;
   };
   files: {
     openSql(): Promise<{ filePath: string; content: string } | null>;

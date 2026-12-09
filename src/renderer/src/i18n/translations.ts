@@ -164,6 +164,31 @@ export interface TranslationDictionary {
   connEnvironmentLabel: string;
   prodSqlPreviewWarning: string;
 
+  // Query Vault (Built-in Internal SQL Storage)
+  explorerNavTab: string;
+  queryVaultNavTab: string;
+  saveToVaultBtn: string;
+  savedToVaultToast: string;
+  saveToVaultModalTitle: string;
+  editVaultItemTitle: string;
+  vaultScriptNameLabel: string;
+  vaultScriptNamePlaceholder: string;
+  vaultCollectionLabel: string;
+  vaultCollectionPlaceholder: string;
+  vaultTargetContextLabel: string;
+  vaultSearchPlaceholder: string;
+  vaultFilterAll: string;
+  vaultFilterPinned: string;
+  vaultEmptyTitle: string;
+  vaultEmptyHint: string;
+  vaultSaveActiveBtn: string;
+  vaultOpenInTab: string;
+  vaultInsertIntoEditor: string;
+  vaultRenameOrTag: string;
+  vaultExportDiskSql: string;
+  exportScriptToDiskMenu: string;
+  saveCopyToVaultMenu: string;
+
   // Object Detail Tabs (DBX-style Data Grid, Structure Designer, Routine Editor & Preview Modal)
   objSectionData: string;
   objEditStructure: string;
@@ -509,6 +534,31 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     connEnvironmentLabel: 'Environment',
     prodSqlPreviewWarning:
       'PRODUCTION SERVER: Verify every statement carefully before executing on',
+
+    explorerNavTab: 'Explorer',
+    queryVaultNavTab: 'Vault',
+    saveToVaultBtn: 'Save to Vault',
+    savedToVaultToast: 'Saved',
+    saveToVaultModalTitle: 'Save Query to Vault',
+    editVaultItemTitle: 'Edit Saved Query',
+    vaultScriptNameLabel: 'Query Title',
+    vaultScriptNamePlaceholder: 'e.g. Monthly Sales Reconciliation',
+    vaultCollectionLabel: 'Collection / Tag (optional)',
+    vaultCollectionPlaceholder: 'e.g. Reporting, Finance, DBA',
+    vaultTargetContextLabel: 'Bound Target',
+    vaultSearchPlaceholder: 'Search saved queries or SQL code...',
+    vaultFilterAll: 'All',
+    vaultFilterPinned: 'Pinned',
+    vaultEmptyTitle: 'Your Query Vault is empty',
+    vaultEmptyHint:
+      'Press Ctrl+S on any query tab to save scripts directly inside DBVolt without choosing folders on disk.',
+    vaultSaveActiveBtn: 'Save Active Query',
+    vaultOpenInTab: 'Open in Tab',
+    vaultInsertIntoEditor: 'Insert SQL at Cursor',
+    vaultRenameOrTag: 'Rename / Collection...',
+    vaultExportDiskSql: 'Export as .sql File...',
+    exportScriptToDiskMenu: 'Export / Save to Disk (.sql)...',
+    saveCopyToVaultMenu: 'Save to Query Vault...',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Structure',
@@ -861,6 +911,31 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     connEnvironmentLabel: 'Lingkungan',
     prodSqlPreviewWarning:
       'SERVER PRODUCTION: Periksa setiap baris perintah SQL dengan teliti sebelum dijalankan pada',
+
+    explorerNavTab: 'Explorer',
+    queryVaultNavTab: 'Vault',
+    saveToVaultBtn: 'Simpan ke Vault',
+    savedToVaultToast: 'Tersimpan',
+    saveToVaultModalTitle: 'Simpan Kueri ke Vault Internal',
+    editVaultItemTitle: 'Ubah Kueri Tersimpan',
+    vaultScriptNameLabel: 'Judul Kueri',
+    vaultScriptNamePlaceholder: 'mis. Rekonsiliasi Penjualan Bulanan',
+    vaultCollectionLabel: 'Koleksi / Kategori (opsional)',
+    vaultCollectionPlaceholder: 'mis. Laporan, Keuangan, DBA',
+    vaultTargetContextLabel: 'Target Koneksi',
+    vaultSearchPlaceholder: 'Cari judul kueri atau isi kode SQL...',
+    vaultFilterAll: 'Semua',
+    vaultFilterPinned: 'Disematkan',
+    vaultEmptyTitle: 'Query Vault masih kosong',
+    vaultEmptyHint:
+      'Tekan Ctrl+S pada tab kueri mana saja untuk menyimpan skrip langsung di dalam DBVolt tanpa perlu memilih folder Windows.',
+    vaultSaveActiveBtn: 'Simpan Kueri Aktif',
+    vaultOpenInTab: 'Buka di Tab',
+    vaultInsertIntoEditor: 'Sisipkan SQL ke Editor',
+    vaultRenameOrTag: 'Ubah Judul / Koleksi...',
+    vaultExportDiskSql: 'Ekspor ke File .sql Luar...',
+    exportScriptToDiskMenu: 'Ekspor / Simpan File ke Disk (.sql)...',
+    saveCopyToVaultMenu: 'Simpan ke Query Vault...',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Struktur',

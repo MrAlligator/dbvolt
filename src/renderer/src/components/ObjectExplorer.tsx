@@ -91,6 +91,7 @@ import {
   type TableIndexInfo,
 } from '../utils/object-data-client';
 import { ExplorerContextMenu } from './ExplorerContextMenu';
+import { QueryVaultPane } from './QueryVaultPane';
 import {
   buildExplorerMenuEntries,
   getDiagnosticNodeLabel,
@@ -216,6 +217,8 @@ function attachSqlDragData(e: React.DragEvent, payload: DragMetaPayload): void {
 
 export function ObjectExplorer(): React.JSX.Element {
   const connections = useWorkspaceStore((s) => s.connections);
+  const savedQueries = useWorkspaceStore((s) => s.savedQueries);
+  const sidebarMode = useWorkspaceStore((s) => s.sidebarMode);
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
@@ -234,6 +237,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
   const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
+  const setSidebarMode = useWorkspaceStore((s) => s.setSidebarMode);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemas = useWorkspaceStore((s) => s.loadSchemas);
   const loadObjects = useWorkspaceStore((s) => s.loadObjects);
@@ -2817,63 +2821,113 @@ export function ObjectExplorer(): React.JSX.Element {
       }}
       aria-label="Database Object Explorer"
     >
-      {/* Row-2 Flush Explorer Sub-Header aligned horizontally with SQL Tab Strip (36px) */}
+      {/* Row-2 Flush Dual-Mode Segmented Sub-Header (Explorer | Vault) aligned with SQL Tab Strip (36px) */}
       <div
-        className="flex h-[36px] shrink-0 items-center justify-between border-b pl-3 pr-1.5"
+        className="flex h-[36px] shrink-0 items-center justify-between gap-1 border-b pl-2 pr-1.5"
         style={{
           backgroundColor: 'var(--bg-tabstrip)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <span
-          className="truncate text-xs font-medium"
-          style={{ color: 'var(--text-secondary)' }}
+        <div
+          className="flex items-center rounded-lg p-0.5 text-[11px] font-medium"
+          style={{
+            backgroundColor: 'var(--bg-control)',
+            border: '1px solid var(--border-hairline)',
+          }}
         >
-          {t.connectionsHeader} ({connections.length})
-        </span>
+          <button
+            type="button"
+            onClick={() => setSidebarMode('explorer')}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors"
+            style={{
+              backgroundColor:
+                sidebarMode === 'explorer' ? 'var(--bg-elevated)' : 'transparent',
+              color:
+                sidebarMode === 'explorer'
+                  ? 'var(--text-primary)'
+                  : 'var(--text-muted)',
+            }}
+          >
+            <Database className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+            <span>{t.explorerNavTab}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSidebarMode('vault')}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors"
+            style={{
+              backgroundColor:
+                sidebarMode === 'vault' ? 'var(--bg-elevated)' : 'transparent',
+              color:
+                sidebarMode === 'vault'
+                  ? 'var(--text-primary)'
+                  : 'var(--text-muted)',
+            }}
+          >
+            <Sparkles className="h-3 w-3" style={{ color: '#fbbf24' }} />
+            <span>{t.queryVaultNavTab}</span>
+            {savedQueries.length > 0 && (
+              <span
+                className="rounded-full px-1 font-mono-tabular text-[9.5px]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                {savedQueries.length}
+              </span>
+            )}
+          </button>
+        </div>
 
         <div className="flex items-center gap-0.5" style={{ color: 'var(--text-muted)' }}>
-          {activeTab?.connectionId && (
-            <button
-              type="button"
-              onClick={() => void handleLocateActiveTab()}
-              aria-label={t.locateActiveTab}
-              title={t.locateActiveTab}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <LocateFixed className="h-3.5 w-3.5" />
-            </button>
+          {sidebarMode === 'explorer' && (
+            <>
+              {activeTab?.connectionId && (
+                <button
+                  type="button"
+                  onClick={() => void handleLocateActiveTab()}
+                  aria-label={t.locateActiveTab}
+                  title={t.locateActiveTab}
+                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <LocateFixed className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setExpanded({})}
+                aria-label={t.collapseAll}
+                title={t.collapseAll}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openConnectionModal(null)}
+                aria-label={t.newConnection}
+                title={t.newConnection}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRefreshAll}
+                aria-label={t.refreshConnections}
+                title={t.refreshConnections}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={() => setExpanded({})}
-            aria-label={t.collapseAll}
-            title={t.collapseAll}
-            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <ChevronsDownUp className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openConnectionModal(null)}
-            aria-label={t.newConnection}
-            title={t.newConnection}
-            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRefreshAll}
-            aria-label={t.refreshConnections}
-            title={t.refreshConnections}
-            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <RefreshCw className="h-3 w-3" />
-          </button>
 
           <button
             type="button"
@@ -2885,32 +2939,59 @@ export function ObjectExplorer(): React.JSX.Element {
             <ChevronsLeft className="h-3.5 w-3.5" />
           </button>
 
-          <span
-            className="mx-0.5 h-4 w-px"
-            style={{ backgroundColor: 'var(--border-hairline)' }}
-          />
+          {sidebarMode === 'explorer' && (
+            <>
+              <span
+                className="mx-0.5 h-4 w-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
 
-          <button
-            type="button"
-            onClick={() => {
-              setFilterOpen((v) => {
-                if (v) setFilterText('');
-                return !v;
-              });
-            }}
-            aria-label={t.toggleFilter}
-            title={t.toggleFilter}
-            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-            style={{
-              backgroundColor: filterOpen || lowerFilter ? 'var(--accent-soft)' : undefined,
-              color: filterOpen || lowerFilter ? 'var(--accent-text)' : 'var(--text-muted)',
-            }}
-          >
-            <ListFilter className="h-3.5 w-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterOpen((v) => {
+                    if (v) setFilterText('');
+                    return !v;
+                  });
+                }}
+                aria-label={t.toggleFilter}
+                title={t.toggleFilter}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor:
+                    filterOpen || lowerFilter ? 'var(--accent-soft)' : undefined,
+                  color:
+                    filterOpen || lowerFilter
+                      ? 'var(--accent-text)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                <ListFilter className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
+      {/* Mode B: Built-in Query Vault Snippet Cards (kept mounted to preserve search/scroll) */}
+      <div
+        className={
+          sidebarMode === 'vault'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'hidden'
+        }
+      >
+        <QueryVaultPane />
+      </div>
+
+      {/* Mode A: Database Object Explorer Tree (kept mounted to preserve scroll/expanded nodes) */}
+      <div
+        className={
+          sidebarMode === 'explorer'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'hidden'
+        }
+      >
       {filterOpen && (
         <div
           className="border-b px-2.5 py-1.5"
@@ -3182,6 +3263,7 @@ export function ObjectExplorer(): React.JSX.Element {
             {groupedConnections.ungrouped.map((c) => renderConnectionBranch(c, null))}
           </>
         )}
+      </div>
       </div>
 
       {/* Audit Fix #4: Non-blocking Bottom Explorer Status, Progress, Warning, & Error Banner */}
