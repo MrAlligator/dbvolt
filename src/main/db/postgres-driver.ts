@@ -204,6 +204,7 @@ export class PostgresDriver implements DatabaseDriver {
          pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS col_default,
          a.attidentity AS att_identity,
          a.attgenerated AS att_generated,
+         pg_catalog.col_description(c.oid, a.attnum) AS col_comment,
          fk.conname AS fk_name,
          fk.ref_schema,
          fk.ref_table,
@@ -259,6 +260,7 @@ export class PostgresDriver implements DatabaseDriver {
         defaultValue: isSerialDefault ? null : rawDefault,
         isAutoIncrement: Boolean(attIdentity) || isSerialDefault,
         isComputed: Boolean(attGenerated),
+        comment: row.col_comment ? String(row.col_comment) : undefined,
         foreignKey: fk,
       };
     });

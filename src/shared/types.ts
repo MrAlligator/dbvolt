@@ -53,6 +53,7 @@ export interface ColumnMeta {
   defaultConstraintName?: string;
   isAutoIncrement?: boolean;
   isComputed?: boolean;
+  comment?: string;
   foreignKey?: ForeignKeyRef;
 }
 

@@ -393,6 +393,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             connection={conn}
             target={target}
             language={language}
+            theme={theme}
             readOnly={false}
             onColumnsUpdated={setColumns}
             onDirtyChange={handleDirtyChange}
@@ -404,6 +405,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             connection={conn}
             target={target}
             language={language}
+            theme={theme}
             readOnly
             onColumnsUpdated={setColumns}
             onDirtyChange={noopDirtyChange}

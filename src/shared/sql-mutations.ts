@@ -9,9 +9,132 @@ export interface StructureColumnDraft {
   dataType: string;
   nullable: boolean;
   defaultValue: string;
+  comment?: string;
   isPrimaryKey: boolean;
   isAutoIncrement?: boolean;
   defaultConstraintName?: string;
+}
+
+const LENGTH_CAPABLE_TYPES: Record<DbDialect, Set<string>> = {
+  mssql: new Set([
+    'varchar',
+    'nvarchar',
+    'char',
+    'nchar',
+    'binary',
+    'varbinary',
+    'decimal',
+    'numeric',
+    'float',
+    'datetime2',
+    'datetimeoffset',
+    'time',
+  ]),
+  postgres: new Set([
+    'varchar',
+    'character varying',
+    'char',
+    'character',
+    'decimal',
+    'numeric',
+    'bit',
+    'bit varying',
+    'varbit',
+    'time',
+    'timetz',
+    'timestamp',
+    'timestamptz',
+  ]),
+  mysql: new Set([
+    'varchar',
+    'char',
+    'binary',
+    'varbinary',
+    'decimal',
+    'numeric',
+    'float',
+    'double',
+    'bit',
+    'tinyint',
+    'smallint',
+    'mediumint',
+    'int',
+    'bigint',
+    'datetime',
+    'timestamp',
+    'time',
+  ]),
+  sqlite: new Set(['varchar', 'nvarchar', 'char', 'numeric', 'decimal']),
+};
+
+export function parseColumnDataType(rawType: string): { baseType: string; length: string } {
+  const trimmed = rawType.trim();
+  const match = /^([A-Za-z][A-Za-z0-9_ ]*?)\s*\(\s*([^)]+?)\s*\)\s*$/.exec(trimmed);
+  if (match) {
+    return {
+      baseType: match[1].trim(),
+      length: match[2].trim(),
+    };
+  }
+  return {
+    baseType: trimmed,
+    length: '',
+  };
+}
+
+export function typeSupportsLength(dialect: DbDialect, baseType: string): boolean {
+  return LENGTH_CAPABLE_TYPES[dialect].has(baseType.trim().toLowerCase());
+}
+
+export function defaultLengthForBaseType(dialect: DbDialect, baseType: string): string {
+  const lower = baseType.trim().toLowerCase();
+  if (!typeSupportsLength(dialect, lower)) return '';
+  if (lower === 'decimal' || lower === 'numeric') return '18, 2';
+  if (
+    lower === 'varchar' ||
+    lower === 'nvarchar' ||
+    lower === 'character varying'
+  ) {
+    return '50';
+  }
+  if (lower === 'char' || lower === 'nchar' || lower === 'character') return '10';
+  if (lower === 'tinyint' && dialect === 'mysql') return '1';
+  return '';
+}
+
+export function composeColumnDataType(
+  dialect: DbDialect,
+  baseType: string,
+  length: string
+): string {
+  const cleanBase = baseType.trim();
+  if (!cleanBase) return '';
+  if (cleanBase.includes('(')) return cleanBase;
+  const cleanLen = length.trim();
+  if (!cleanLen || !typeSupportsLength(dialect, cleanBase)) {
+    return cleanBase;
+  }
+  return `${cleanBase}(${cleanLen})`;
+}
+
+function buildMssqlColumnCommentStatement(
+  schema: string,
+  table: string,
+  column: string,
+  commentText: string
+): string {
+  const schLit = (schema || 'dbo').replace(/'/g, "''");
+  const tblLit = table.replace(/'/g, "''");
+  const colLit = column.replace(/'/g, "''");
+  const objPath = `${quoteIdent('mssql', schema || 'dbo')}.${quoteIdent('mssql', table)}`.replace(
+    /'/g,
+    "''"
+  );
+  if (!commentText) {
+    return `IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE major_id = OBJECT_ID(N'${objPath}') AND minor_id = COLUMNPROPERTY(OBJECT_ID(N'${objPath}'), N'${colLit}', 'ColumnId') AND name = N'MS_Description') EXEC sp_dropextendedproperty @name = N'MS_Description', @level0type = N'SCHEMA', @level0name = N'${schLit}', @level1type = N'TABLE', @level1name = N'${tblLit}', @level2type = N'COLUMN', @level2name = N'${colLit}';`;
+  }
+  const valLit = commentText.replace(/'/g, "''");
+  return `IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE major_id = OBJECT_ID(N'${objPath}') AND minor_id = COLUMNPROPERTY(OBJECT_ID(N'${objPath}'), N'${colLit}', 'ColumnId') AND name = N'MS_Description') EXEC sp_updateextendedproperty @name = N'MS_Description', @value = N'${valLit}', @level0type = N'SCHEMA', @level0name = N'${schLit}', @level1type = N'TABLE', @level1name = N'${tblLit}', @level2type = N'COLUMN', @level2name = N'${colLit}'; ELSE EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'${valLit}', @level0type = N'SCHEMA', @level0name = N'${schLit}', @level1type = N'TABLE', @level1name = N'${tblLit}', @level2type = N'COLUMN', @level2name = N'${colLit}';`;
 }
 
 export function quoteIdent(dialect: DbDialect, identifier: string): string {
@@ -279,27 +402,44 @@ export function buildStructureMutationStatements(args: {
       const origNullable = orig.nullable !== false;
       const origDefault = normalizeDefaultComparison(orig.defaultValue);
       const nextDefault = normalizeDefaultComparison(col.defaultValue);
+      const origComment = (orig.comment ?? '').trim();
+      const nextComment = (col.comment ?? '').trim();
+      const origAutoInc = Boolean(orig.isAutoIncrement);
+      const nextAutoInc = Boolean(col.isAutoIncrement);
 
       const renamed = nextName !== origName;
       const typeChanged = nextType.toLowerCase() !== orig.dataType.trim().toLowerCase();
       const nullChanged = col.nullable !== origNullable;
       const defaultChanged = nextDefault !== origDefault;
+      const commentChanged = nextComment !== origComment;
+      const autoIncChanged = nextAutoInc !== origAutoInc;
 
-      if (!renamed && !typeChanged && !nullChanged && !defaultChanged) {
+      if (
+        !renamed &&
+        !typeChanged &&
+        !nullChanged &&
+        !defaultChanged &&
+        !commentChanged &&
+        !autoIncChanged
+      ) {
         continue;
       }
 
       const nullSql = col.nullable ? 'NULL' : 'NOT NULL';
       const defaultSql = nextDefault ? ` DEFAULT ${nextDefault}` : '';
-      const autoIncSql = col.isAutoIncrement ? ' AUTO_INCREMENT' : '';
+      const autoIncSql = nextAutoInc ? ' AUTO_INCREMENT' : '';
+      const commentSql =
+        nextComment || commentChanged
+          ? ` COMMENT ${formatSqlLiteral('mysql', nextComment)}`
+          : '';
 
       if (renamed) {
         clauses.push(
-          `CHANGE COLUMN ${quoteIdent('mysql', origName)} ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${autoIncSql}`
+          `CHANGE COLUMN ${quoteIdent('mysql', origName)} ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${autoIncSql}${commentSql}`
         );
       } else {
         clauses.push(
-          `MODIFY COLUMN ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${autoIncSql}`
+          `MODIFY COLUMN ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${autoIncSql}${commentSql}`
         );
       }
     }
@@ -310,9 +450,14 @@ export function buildStructureMutationStatements(args: {
       const nullSql = col.nullable ? 'NULL' : 'NOT NULL';
       const nextDefault = normalizeDefaultComparison(col.defaultValue);
       const defaultSql = nextDefault ? ` DEFAULT ${nextDefault}` : '';
+      const autoIncSql = col.isAutoIncrement ? ' AUTO_INCREMENT' : '';
       const pkSql = col.isPrimaryKey ? ' PRIMARY KEY' : '';
+      const nextComment = (col.comment ?? '').trim();
+      const commentSql = nextComment
+        ? ` COMMENT ${formatSqlLiteral('mysql', nextComment)}`
+        : '';
       clauses.push(
-        `ADD COLUMN ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${pkSql}`
+        `ADD COLUMN ${quoteIdent('mysql', nextName)} ${nextType} ${nullSql}${defaultSql}${autoIncSql}${pkSql}${commentSql}`
       );
     }
 
@@ -346,11 +491,14 @@ export function buildStructureMutationStatements(args: {
     const origNullable = orig.nullable !== false;
     const origDefault = normalizeDefaultComparison(orig.defaultValue);
     const nextDefault = normalizeDefaultComparison(col.defaultValue);
+    const origComment = (orig.comment ?? '').trim();
+    const nextComment = (col.comment ?? '').trim();
 
     const renamed = nextName !== origName;
     const typeChanged = nextType.toLowerCase() !== orig.dataType.trim().toLowerCase();
     const nullChanged = col.nullable !== origNullable;
     const defaultChanged = nextDefault !== origDefault;
+    const commentChanged = nextComment !== origComment;
 
     if (dialect === 'mssql') {
       if (renamed) {
@@ -379,6 +527,11 @@ export function buildStructureMutationStatements(args: {
             `ALTER TABLE ${qualified} ADD DEFAULT ${stripOuterParensForMssqlAdd(nextDefault)} FOR ${quoteIdent('mssql', nextName)};`
           );
         }
+      }
+      if (commentChanged) {
+        statements.push(
+          buildMssqlColumnCommentStatement(schema || 'dbo', table, nextName, nextComment)
+        );
       }
     } else if (dialect === 'postgres') {
       if (renamed) {
@@ -409,6 +562,12 @@ export function buildStructureMutationStatements(args: {
           );
         }
       }
+      if (commentChanged) {
+        const commentLit = nextComment ? formatSqlLiteral('postgres', nextComment) : 'NULL';
+        statements.push(
+          `COMMENT ON COLUMN ${qualified}.${quoteIdent('postgres', nextName)} IS ${commentLit};`
+        );
+      }
     } else if (dialect === 'sqlite') {
       if (typeChanged || nullChanged || defaultChanged) {
         throw new Error(
@@ -427,19 +586,45 @@ export function buildStructureMutationStatements(args: {
   for (const col of added) {
     const nextName = col.name.trim();
     const nextType = col.dataType.trim() || (dialect === 'sqlite' ? 'TEXT' : 'varchar(255)');
-    const nullSql = col.nullable ? 'NULL' : 'NOT NULL';
+    const nullSql = col.isAutoIncrement || col.isPrimaryKey ? 'NOT NULL' : col.nullable ? 'NULL' : 'NOT NULL';
     const nextDefault = normalizeDefaultComparison(col.defaultValue);
-    const pkSql = col.isPrimaryKey ? ' PRIMARY KEY' : '';
+    const nextComment = (col.comment ?? '').trim();
 
     if (dialect === 'mssql') {
-      const defaultSql = nextDefault
-        ? ` DEFAULT ${stripOuterParensForMssqlAdd(nextDefault)}`
-        : '';
+      const identitySql = col.isAutoIncrement ? ' IDENTITY(1, 1)' : '';
+      const defaultSql =
+        nextDefault && !col.isAutoIncrement
+          ? ` DEFAULT ${stripOuterParensForMssqlAdd(nextDefault)}`
+          : '';
+      const pkSql = col.isPrimaryKey ? ' PRIMARY KEY' : '';
       statements.push(
-        `ALTER TABLE ${qualified} ADD ${quoteIdent('mssql', nextName)} ${nextType} ${nullSql}${defaultSql}${pkSql};`
+        `ALTER TABLE ${qualified} ADD ${quoteIdent('mssql', nextName)} ${nextType} ${nullSql}${identitySql}${defaultSql}${pkSql};`
       );
+      if (nextComment) {
+        statements.push(
+          buildMssqlColumnCommentStatement(schema || 'dbo', table, nextName, nextComment)
+        );
+      }
+    } else if (dialect === 'postgres') {
+      const identitySql = col.isAutoIncrement ? ' GENERATED BY DEFAULT AS IDENTITY' : '';
+      const defaultSql =
+        nextDefault && !col.isAutoIncrement ? ` DEFAULT ${nextDefault}` : '';
+      const pkSql = col.isPrimaryKey ? ' PRIMARY KEY' : '';
+      statements.push(
+        `ALTER TABLE ${qualified} ADD COLUMN ${quoteIdent('postgres', nextName)} ${nextType} ${nullSql}${identitySql}${defaultSql}${pkSql};`
+      );
+      if (nextComment) {
+        statements.push(
+          `COMMENT ON COLUMN ${qualified}.${quoteIdent('postgres', nextName)} IS ${formatSqlLiteral('postgres', nextComment)};`
+        );
+      }
     } else {
       const defaultSql = nextDefault ? ` DEFAULT ${nextDefault}` : '';
+      const pkSql = col.isPrimaryKey
+        ? col.isAutoIncrement && /^INTEGER$/i.test(nextType)
+          ? ' PRIMARY KEY AUTOINCREMENT'
+          : ' PRIMARY KEY'
+        : '';
       statements.push(
         `ALTER TABLE ${qualified} ADD COLUMN ${quoteIdent(dialect, nextName)} ${nextType} ${nullSql}${defaultSql}${pkSql};`
       );

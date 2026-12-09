@@ -323,13 +323,16 @@ export class MssqlDriver implements DatabaseDriver {
          fk.fk_name,
          fk.ref_schema,
          fk.ref_table,
-         fk.ref_col
+         fk.ref_col,
+         CAST(ep.value AS NVARCHAR(MAX)) AS col_comment
        FROM ${dbQ}.sys.columns c
        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = c.object_id
        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
        INNER JOIN ${dbQ}.sys.types t ON t.user_type_id = c.user_type_id
        LEFT JOIN ${dbQ}.sys.default_constraints dc
          ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+       LEFT JOIN ${dbQ}.sys.extended_properties ep
+         ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description' AND ep.class = 1
        OUTER APPLY (
          SELECT TOP 1 ic.column_id
          FROM ${dbQ}.sys.indexes i
@@ -373,7 +376,7 @@ export class MssqlDriver implements DatabaseDriver {
       if (fk) {
         fkMap.set(colName, fk);
       }
-      return {
+      const baseCol: ColumnMeta = {
         name: colName,
         dataType: formattedType,
         nullable: Boolean(row[5]),
@@ -384,6 +387,10 @@ export class MssqlDriver implements DatabaseDriver {
         defaultValue: row[10] !== null && row[10] !== undefined ? String(row[10]) : null,
         foreignKey: fk,
       };
+      if (row[15] !== null && row[15] !== undefined) {
+        baseCol.comment = String(row[15]);
+      }
+      return baseCol;
     });
 
     this.fkCache.set(`${database}.${schema}.${table}`, fkMap);

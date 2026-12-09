@@ -103,13 +103,39 @@ export interface TranslationDictionary {
   objAddColumn: string;
   objColNameHeader: string;
   objColTypeHeader: string;
+  objColLengthHeader: string;
   objColNullableHeader: string;
+  objColPkHeader: string;
   objColDefaultHeader: string;
+  objColCommentHeader: string;
+  objColAdvancedHeader: string;
   objColKeyHeader: string;
   objColExtraHeader: string;
   objColActionsHeader: string;
+  objInsertColBelow: string;
+  objDuplicateCol: string;
   objDropColumn: string;
   objRestoreColumn: string;
+  objAutoIncrementLabel: string;
+  objStructTabDdl: string;
+  objStructTabColumns: string;
+  objStructTabIndexes: string;
+  objStructTabForeignKeys: string;
+  objDensityCompact: string;
+  objDensityComfortable: string;
+  objSearchColComment: string;
+  objSqlPreviewPanel: string;
+  objNoChanges: string;
+  objApplyChangesBtn: string;
+  objIndexNameHeader: string;
+  objIndexColsHeader: string;
+  objIndexTypeHeader: string;
+  objIndexUniqueHeader: string;
+  objFkNameHeader: string;
+  objFkSourceColHeader: string;
+  objFkTargetTableHeader: string;
+  objFkTargetColHeader: string;
+  objEditCommentTitle: string;
   objNewBadge: string;
   objModifiedBadge: string;
   objDropBadge: string;
@@ -327,15 +353,41 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     objDirtyReloadConfirm:
       'You have unapplied row edits. Discard pending changes and reload data?',
     objAddColumn: 'Add Column',
-    objColNameHeader: 'Column Name',
-    objColTypeHeader: 'Data Type',
+    objColNameHeader: 'Column',
+    objColTypeHeader: 'Type',
+    objColLengthHeader: 'Length',
     objColNullableHeader: 'Nullable',
-    objColDefaultHeader: 'Default Value',
+    objColPkHeader: 'Primary Key',
+    objColDefaultHeader: 'Default',
+    objColCommentHeader: 'Comment',
+    objColAdvancedHeader: 'Advanced',
     objColKeyHeader: 'Key',
     objColExtraHeader: 'Attributes',
-    objColActionsHeader: 'Action',
+    objColActionsHeader: 'Actions',
+    objInsertColBelow: 'Insert column below',
+    objDuplicateCol: 'Duplicate column',
     objDropColumn: 'Drop column',
     objRestoreColumn: 'Restore column',
+    objAutoIncrementLabel: 'Auto Increment',
+    objStructTabDdl: 'DDL',
+    objStructTabColumns: 'Columns',
+    objStructTabIndexes: 'Indexes',
+    objStructTabForeignKeys: 'Foreign Keys',
+    objDensityCompact: 'Compact',
+    objDensityComfortable: 'Comfortable',
+    objSearchColComment: 'Search column / comment...',
+    objSqlPreviewPanel: 'SQL Preview',
+    objNoChanges: 'No changes',
+    objApplyChangesBtn: 'Apply Changes',
+    objIndexNameHeader: 'Index Name',
+    objIndexColsHeader: 'Columns',
+    objIndexTypeHeader: 'Type',
+    objIndexUniqueHeader: 'Constraint',
+    objFkNameHeader: 'Constraint Name',
+    objFkSourceColHeader: 'Column',
+    objFkTargetTableHeader: 'Referenced Table',
+    objFkTargetColHeader: 'Referenced Column',
+    objEditCommentTitle: 'Edit Column Comment',
     objNewBadge: 'NEW',
     objModifiedBadge: 'MODIFIED',
     objDropBadge: 'DROP',
@@ -557,15 +609,41 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     objDirtyReloadConfirm:
       'Masih ada perubahan baris yang belum disimpan. Buang perubahan dan muat ulang data?',
     objAddColumn: 'Tambah Kolom',
-    objColNameHeader: 'Nama Kolom',
-    objColTypeHeader: 'Tipe Data',
+    objColNameHeader: 'Kolom',
+    objColTypeHeader: 'Tipe',
+    objColLengthHeader: 'Panjang',
     objColNullableHeader: 'Nullable',
-    objColDefaultHeader: 'Nilai Default',
+    objColPkHeader: 'Kunci Utama',
+    objColDefaultHeader: 'Default',
+    objColCommentHeader: 'Komentar',
+    objColAdvancedHeader: 'Lanjutan',
     objColKeyHeader: 'Kunci',
     objColExtraHeader: 'Atribut',
     objColActionsHeader: 'Aksi',
+    objInsertColBelow: 'Sisipkan kolom di bawah',
+    objDuplicateCol: 'Duplikat kolom',
     objDropColumn: 'Hapus kolom',
     objRestoreColumn: 'Batalkan hapus',
+    objAutoIncrementLabel: 'Auto Increment',
+    objStructTabDdl: 'DDL',
+    objStructTabColumns: 'Kolom',
+    objStructTabIndexes: 'Indeks',
+    objStructTabForeignKeys: 'Kunci Asing',
+    objDensityCompact: 'Ringkas',
+    objDensityComfortable: 'Lega',
+    objSearchColComment: 'Cari kolom/komentar...',
+    objSqlPreviewPanel: 'Pratinjau SQL',
+    objNoChanges: 'Tidak ada perubahan',
+    objApplyChangesBtn: 'Terapkan Perubahan',
+    objIndexNameHeader: 'Nama Indeks',
+    objIndexColsHeader: 'Kolom',
+    objIndexTypeHeader: 'Tipe',
+    objIndexUniqueHeader: 'Sifat',
+    objFkNameHeader: 'Nama Constraint',
+    objFkSourceColHeader: 'Kolom Asal',
+    objFkTargetTableHeader: 'Tabel Referensi',
+    objFkTargetColHeader: 'Kolom Referensi',
+    objEditCommentTitle: 'Edit Komentar Kolom',
     objNewBadge: 'BARU',
     objModifiedBadge: 'DIUBAH',
     objDropBadge: 'HAPUS',

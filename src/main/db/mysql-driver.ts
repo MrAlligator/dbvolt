@@ -181,6 +181,7 @@ export class MysqlDriver implements DatabaseDriver {
          c.COLUMN_KEY AS col_key,
          c.COLUMN_DEFAULT AS col_default,
          c.EXTRA AS col_extra,
+         c.COLUMN_COMMENT AS col_comment,
          kcu.CONSTRAINT_NAME AS fk_name,
          kcu.REFERENCED_TABLE_SCHEMA AS ref_schema,
          kcu.REFERENCED_TABLE_NAME AS ref_table,
@@ -221,6 +222,7 @@ export class MysqlDriver implements DatabaseDriver {
         defaultValue: rawDefault,
         isAutoIncrement: /auto_increment/i.test(extra),
         isComputed: /generated/i.test(extra),
+        comment: row.col_comment ? String(row.col_comment) : undefined,
         foreignKey: fk,
       };
     });

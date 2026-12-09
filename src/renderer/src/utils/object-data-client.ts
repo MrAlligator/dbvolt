@@ -1,6 +1,7 @@
 import {
   buildObjectCountQuery,
   buildObjectDataQuery,
+  quoteIdent,
 } from '../../../shared/sql-mutations';
 import type {
   ApplyMutationsRequest,
@@ -190,6 +191,183 @@ export async function applyObjectMutationsWithFallback(
       affectedRows,
       elapsedMs: Math.round((performance.now() - started) * 10) / 10,
     };
+  } finally {
+    await api.query.closeTabSession(tempTabId).catch(() => undefined);
+  }
+}
+
+export interface TableIndexInfo {
+  name: string;
+  columns: string;
+  isUnique: boolean;
+  isPrimary: boolean;
+  type: string;
+}
+
+export async function fetchTableIndexesWithFallback(
+  api: DbVoltApi,
+  dialect: DbDialect,
+  args: {
+    connectionId: string;
+    database: string;
+    schema: string;
+    table: string;
+  }
+): Promise<TableIndexInfo[]> {
+  const tempTabId = nextTransientTabId();
+  const esc = (s: string) => s.replace(/'/g, "''");
+
+  try {
+    if (dialect === 'mssql') {
+      const dbQ = quoteIdent('mssql', args.database || 'master');
+      const sql = `SELECT
+        i.name AS index_name,
+        i.type_desc AS index_type,
+        i.is_unique,
+        i.is_primary_key,
+        STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal) AS col_names
+      FROM ${dbQ}.sys.indexes i
+      INNER JOIN ${dbQ}.sys.objects o ON o.object_id = i.object_id
+      INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+      INNER JOIN ${dbQ}.sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+      INNER JOIN ${dbQ}.sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+      WHERE s.name = N'${esc(args.schema || 'dbo')}'
+        AND o.name = N'${esc(args.table)}'
+        AND i.name IS NOT NULL
+      GROUP BY i.name, i.type_desc, i.is_unique, i.is_primary_key
+      ORDER BY i.is_primary_key DESC, i.name ASC;`;
+
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+        rowLimit: null,
+      });
+      const rows = out.resultSets[0]?.rows ?? [];
+      return rows.map((r) => ({
+        name: String(r[0] ?? ''),
+        type: String(r[1] ?? 'INDEX'),
+        isUnique: Boolean(r[2]),
+        isPrimary: Boolean(r[3]),
+        columns: String(r[4] ?? ''),
+      }));
+    }
+
+    if (dialect === 'postgres') {
+      const sql = `SELECT
+        i.relname AS index_name,
+        am.amname AS index_type,
+        ix.indisunique AS is_unique,
+        ix.indisprimary AS is_primary,
+        string_agg(a.attname, ', ' ORDER BY k.ord) AS col_names
+      FROM pg_catalog.pg_index ix
+      INNER JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+      INNER JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+      INNER JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
+      INNER JOIN pg_catalog.pg_am am ON am.oid = i.relam
+      CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
+      INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+      WHERE n.nspname = '${esc(args.schema || 'public')}'
+        AND t.relname = '${esc(args.table)}'
+      GROUP BY i.relname, am.amname, ix.indisunique, ix.indisprimary
+      ORDER BY ix.indisprimary DESC, i.relname ASC;`;
+
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+        rowLimit: null,
+      });
+      const rows = out.resultSets[0]?.rows ?? [];
+      return rows.map((r) => ({
+        name: String(r[0] ?? ''),
+        type: String(r[1] ?? 'btree').toUpperCase(),
+        isUnique: Boolean(r[2]),
+        isPrimary: Boolean(r[3]),
+        columns: String(r[4] ?? ''),
+      }));
+    }
+
+    if (dialect === 'mysql') {
+      const target = `${quoteIdent('mysql', args.database)}.${quoteIdent('mysql', args.table)}`;
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql: `SHOW INDEX FROM ${target};`,
+        rowLimit: null,
+      });
+      const rs = out.resultSets[0];
+      if (!rs) return [];
+      const idxNamePos = rs.columns.findIndex((c) => c.name.toLowerCase() === 'key_name');
+      const nonUniqPos = rs.columns.findIndex((c) => c.name.toLowerCase() === 'non_unique');
+      const colNamePos = rs.columns.findIndex((c) => c.name.toLowerCase() === 'column_name');
+      const typePos = rs.columns.findIndex((c) => c.name.toLowerCase() === 'index_type');
+
+      const grouped = new Map<string, TableIndexInfo>();
+      for (const r of rs.rows) {
+        const keyName = String(r[idxNamePos] ?? '');
+        const colName = String(r[colNamePos] ?? '');
+        const nonUnique = Number(r[nonUniqPos] ?? 1) === 1;
+        const idxType = String(r[typePos] ?? 'BTREE');
+        const existing = grouped.get(keyName);
+        if (existing) {
+          existing.columns = `${existing.columns}, ${colName}`;
+        } else {
+          grouped.set(keyName, {
+            name: keyName,
+            columns: colName,
+            isPrimary: keyName.toUpperCase() === 'PRIMARY',
+            isUnique: !nonUnique,
+            type: idxType,
+          });
+        }
+      }
+      return [...grouped.values()];
+    }
+
+    // SQLite
+    const quotedTbl = quoteIdent('sqlite', args.table);
+    const out = await api.query.execute({
+      tabId: tempTabId,
+      connectionId: args.connectionId,
+      database: 'main',
+      sql: `PRAGMA index_list(${quotedTbl});`,
+      rowLimit: null,
+    });
+    const rs = out.resultSets[0];
+    if (!rs) return [];
+    const namePos = rs.columns.findIndex((c) => c.name === 'name');
+    const uniqPos = rs.columns.findIndex((c) => c.name === 'unique');
+    const origPos = rs.columns.findIndex((c) => c.name === 'origin');
+
+    const infos: TableIndexInfo[] = [];
+    for (const r of rs.rows) {
+      const idxName = String(r[namePos] ?? '');
+      const colOut = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: 'main',
+        sql: `PRAGMA index_info(${quoteIdent('sqlite', idxName)});`,
+        rowLimit: null,
+      });
+      const colRs = colOut.resultSets[0];
+      const cNameIdx = colRs?.columns.findIndex((c) => c.name === 'name') ?? 2;
+      const colNames = (colRs?.rows ?? []).map((cr) => String(cr[cNameIdx] ?? '')).join(', ');
+
+      infos.push({
+        name: idxName,
+        columns: colNames,
+        isUnique: Number(r[uniqPos] ?? 0) === 1,
+        isPrimary: String(r[origPos] ?? '') === 'pk',
+        type: 'BTREE',
+      });
+    }
+    return infos;
+  } catch {
+    return [];
   } finally {
     await api.query.closeTabSession(tempTabId).catch(() => undefined);
   }
