@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import type { ConnectionInput, DbDialect, MssqlAuthType } from '../../../shared/types';
+import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { CustomSelect } from './CustomSelect';
 
 const DEFAULT_PORTS: Record<Exclude<DbDialect, 'sqlite'>, number> = {
   mssql: 1433,
@@ -8,21 +11,23 @@ const DEFAULT_PORTS: Record<Exclude<DbDialect, 'sqlite'>, number> = {
   mysql: 3306,
 };
 
-const DIALECT_LABELS: Record<DbDialect, string> = {
-  mssql: 'SQL Server',
-  postgres: 'PostgreSQL',
-  mysql: 'MySQL / MariaDB',
-  sqlite: 'SQLite',
+const DIALECT_META: Record<DbDialect, { label: string; dot: string }> = {
+  mssql: { label: 'SQL Server', dot: '#60a5fa' },
+  postgres: { label: 'PostgreSQL', dot: '#818cf8' },
+  mysql: { label: 'MySQL', dot: '#38bdf8' },
+  sqlite: { label: 'SQLite', dot: '#34d399' },
 };
 
 export function ConnectionModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.connectionModal);
+  const language = useWorkspaceStore((s) => s.language);
   const closeConnectionModal = useWorkspaceStore((s) => s.closeConnectionModal);
   const saveConnection = useWorkspaceStore((s) => s.saveConnection);
   const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
   const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
 
   const editing = modal.editing;
+  const t = getTranslations(language);
 
   const [name, setName] = useState('');
   const [dialect, setDialect] = useState<DbDialect>('mssql');
@@ -48,7 +53,11 @@ export function ConnectionModal(): React.JSX.Element | null {
       setName(editing.name);
       setDialect(editing.dialect);
       setHost(editing.host ?? 'localhost');
-      setPort(String(editing.port ?? (editing.dialect === 'sqlite' ? '' : DEFAULT_PORTS[editing.dialect])));
+      setPort(
+        String(
+          editing.port ?? (editing.dialect === 'sqlite' ? '' : DEFAULT_PORTS[editing.dialect])
+        )
+      );
       setDatabase(editing.database);
       setUsername(editing.username ?? '');
       setPassword('');
@@ -112,7 +121,9 @@ export function ConnectionModal(): React.JSX.Element | null {
     const parsedPort = Number.parseInt(port, 10);
     return {
       id: editing?.id,
-      name: name.trim() || `${DIALECT_LABELS[dialect]} (${dialect === 'sqlite' ? 'Local' : host})`,
+      name:
+        name.trim() ||
+        `${DIALECT_META[dialect].label} (${dialect === 'sqlite' ? 'Local' : host})`,
       dialect,
       host: dialect === 'sqlite' ? undefined : host.trim() || 'localhost',
       port:
@@ -121,7 +132,10 @@ export function ConnectionModal(): React.JSX.Element | null {
           : Number.isFinite(parsedPort)
             ? parsedPort
             : DEFAULT_PORTS[dialect],
-      database: dialect === 'sqlite' ? 'main' : database.trim() || (dialect === 'mssql' ? 'master' : ''),
+      database:
+        dialect === 'sqlite'
+          ? 'main'
+          : database.trim() || (dialect === 'mssql' ? 'master' : ''),
       username:
         dialect === 'sqlite' || (dialect === 'mssql' && authType === 'windows')
           ? undefined
@@ -149,14 +163,14 @@ export function ConnectionModal(): React.JSX.Element | null {
 
   const handleTest = async (): Promise<void> => {
     if (dialect === 'sqlite' && !sqlitePath.trim()) {
-      setTestResult({ ok: false, text: 'Please select or enter a SQLite database file path.' });
+      setTestResult({ ok: false, text: t.sqlitePathRequired });
       return;
     }
     setTesting(true);
     setTestResult(null);
     try {
       const res = await window.dbvolt.connections.test(buildInput());
-      setTestResult({ ok: true, text: `Connected (${res.serverVersion})` });
+      setTestResult({ ok: true, text: `${t.connectedLabel} (${res.serverVersion})` });
     } catch (err) {
       setTestResult({
         ok: false,
@@ -170,7 +184,7 @@ export function ConnectionModal(): React.JSX.Element | null {
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     if (dialect === 'sqlite' && !sqlitePath.trim()) {
-      setTestResult({ ok: false, text: 'Please select or enter a SQLite database file path.' });
+      setTestResult({ ok: false, text: t.sqlitePathRequired });
       return;
     }
     setSaving(true);
@@ -197,44 +211,57 @@ export function ConnectionModal(): React.JSX.Element | null {
     await duplicateConnection(editing.id);
   };
 
+  const inputStyle: React.CSSProperties = {
+    backgroundColor: 'var(--bg-control)',
+    border: '1px solid var(--border-hairline)',
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="conn-modal-title"
+      onClick={closeConnectionModal}
     >
       <div
-        className="w-full max-w-lg rounded border shadow-xl"
+        className="w-full max-w-lg rounded-2xl shadow-2xl"
         style={{
-          backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-strong)',
+          backgroundColor: 'var(--bg-popover)',
+          border: '1px solid var(--border-popover)',
         }}
+        onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-center justify-between border-b px-4 py-3"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          className="flex items-center justify-between border-b px-5 py-3.5"
+          style={{ borderColor: 'var(--border-hairline)' }}
         >
           <h2 id="conn-modal-title" className="text-sm font-semibold">
-            {editing ? 'Edit Database Connection' : 'New Database Connection'}
+            {editing ? t.editConnectionTitle : t.newConnectionTitle}
           </h2>
           <button
             type="button"
             onClick={closeConnectionModal}
-            aria-label="Close connection dialog"
-            className="rounded px-2 py-1 text-xs hover:opacity-80"
-            style={{ color: 'var(--text-secondary)' }}
+            aria-label={t.closeWindow}
+            className="rounded-lg p-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
           >
-            Esc
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 p-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 p-5">
           <div>
-            <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              Database Engine
+            <span
+              className="mb-1.5 block text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {t.databaseEngine}
             </span>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div
+              className="grid grid-cols-4 gap-1.5 rounded-xl p-1"
+              style={{ backgroundColor: 'var(--bg-app)' }}
+            >
               {(['mssql', 'postgres', 'mysql', 'sqlite'] as DbDialect[]).map((d) => {
                 const active = dialect === d;
                 return (
@@ -242,14 +269,18 @@ export function ConnectionModal(): React.JSX.Element | null {
                     key={d}
                     type="button"
                     onClick={() => handleDialectChange(d)}
-                    className="rounded border px-2.5 py-1.5 text-xs font-medium transition-colors"
+                    className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-all"
                     style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                      borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      backgroundColor: active ? 'var(--bg-popover)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                      boxShadow: active ? '0 1px 3px rgba(0,0,0,0.2)' : undefined,
                     }}
                   >
-                    {DIALECT_LABELS[d]}
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: DIALECT_META[d].dot }}
+                    />
+                    <span>{DIALECT_META[d].label}</span>
                   </button>
                 );
               })}
@@ -257,27 +288,32 @@ export function ConnectionModal(): React.JSX.Element | null {
           </div>
 
           <div>
-            <label htmlFor="conn-name" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              Connection Name
+            <label
+              htmlFor="conn-name"
+              className="mb-1 block text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {t.connectionName}
             </label>
             <input
               id="conn-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={`Local ${DIALECT_LABELS[dialect]}`}
-              className="w-full rounded border px-2.5 py-1.5 text-xs"
-              style={{
-                backgroundColor: 'var(--bg-app)',
-                borderColor: 'var(--border-subtle)',
-              }}
+              placeholder={`Local ${DIALECT_META[dialect].label}`}
+              className="w-full rounded-lg px-3 py-1.5 text-xs"
+              style={inputStyle}
             />
           </div>
 
           {dialect === 'sqlite' ? (
-            <div className="space-y-2">
-              <label htmlFor="conn-sqlite-path" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                SQLite Database File
+            <div className="space-y-2.5">
+              <label
+                htmlFor="conn-sqlite-path"
+                className="mb-1 block text-xs font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {t.sqliteFileLabel}
               </label>
               <div className="flex gap-2">
                 <input
@@ -286,144 +322,156 @@ export function ConnectionModal(): React.JSX.Element | null {
                   value={sqlitePath}
                   onChange={(e) => setSqlitePath(e.target.value)}
                   placeholder="D:/data/app.sqlite"
-                  className="flex-1 rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                  style={{
-                    backgroundColor: 'var(--bg-app)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+                  className="flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                  style={inputStyle}
                 />
                 <button
                   type="button"
                   onClick={() => void handleBrowseSqlite()}
-                  className="rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+                  className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={inputStyle}
                 >
-                  Browse...
+                  {t.browseFile}
                 </button>
               </div>
-              <label className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <label
+                className="flex items-center gap-2 text-xs"
+                style={{ color: 'var(--text-secondary)' }}
+              >
                 <input
                   type="checkbox"
                   checked={readOnly}
                   onChange={(e) => setReadOnly(e.target.checked)}
                 />
-                Open in read-only mode
+                {t.readOnlyMode}
               </label>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div className="col-span-2">
-                  <label htmlFor="conn-host" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Host / Server Instance
+                  <label
+                    htmlFor="conn-host"
+                    className="mb-1 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t.hostInstanceLabel}
                   </label>
                   <input
                     id="conn-host"
                     type="text"
                     value={host}
                     onChange={(e) => setHost(e.target.value)}
-                    placeholder={dialect === 'mssql' ? 'localhost or .\\SQLEXPRESS' : '127.0.0.1'}
-                    className="w-full rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                    style={{
-                      backgroundColor: 'var(--bg-app)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+                    placeholder={
+                      dialect === 'mssql' ? 'localhost or .\\SQLEXPRESS' : '127.0.0.1'
+                    }
+                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                    style={inputStyle}
                   />
                 </div>
                 <div>
-                  <label htmlFor="conn-port" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Port
+                  <label
+                    htmlFor="conn-port"
+                    className="mb-1 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t.portLabel}
                   </label>
                   <input
                     id="conn-port"
                     type="number"
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
-                    className="w-full rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                    style={{
-                      backgroundColor: 'var(--bg-app)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                    style={inputStyle}
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="conn-db" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Default Database
+                <label
+                  htmlFor="conn-db"
+                  className="mb-1 block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t.defaultDatabaseLabel}
                 </label>
                 <input
                   id="conn-db"
                   type="text"
                   value={database}
                   onChange={(e) => setDatabase(e.target.value)}
-                  placeholder={dialect === 'mssql' ? 'master' : dialect === 'postgres' ? 'postgres' : 'my_database'}
-                  className="w-full rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                  style={{
-                    backgroundColor: 'var(--bg-app)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+                  placeholder={
+                    dialect === 'mssql'
+                      ? 'master'
+                      : dialect === 'postgres'
+                        ? 'postgres'
+                        : 'optional_db_name'
+                  }
+                  className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                  style={inputStyle}
                 />
               </div>
 
               {dialect === 'mssql' && (
                 <div>
-                  <label htmlFor="conn-auth-type" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Authentication
-                  </label>
-                  <select
-                    id="conn-auth-type"
-                    value={authType}
-                    onChange={(e) => setAuthType(e.target.value as MssqlAuthType)}
-                    className="w-full rounded border px-2.5 py-1.5 text-xs"
-                    style={{
-                      backgroundColor: 'var(--bg-app)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+                  <span
+                    className="mb-1 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
                   >
-                    <option value="sql">SQL Server Authentication</option>
-                    <option value="windows">Windows Authentication (Integrated ODBC)</option>
-                    <option value="ntlm">Windows NTLM (Domain + Credentials)</option>
-                  </select>
+                    {t.authenticationLabel}
+                  </span>
+                  <CustomSelect
+                    value={authType}
+                    ariaLabel={t.authenticationLabel}
+                    minWidth="100%"
+                    options={[
+                      { value: 'sql', label: t.authSqlLogin },
+                      { value: 'windows', label: t.authWindowsIntegrated },
+                      { value: 'ntlm', label: t.authNtlmDomain },
+                    ]}
+                    onChange={(val) => setAuthType(val as MssqlAuthType)}
+                  />
                 </div>
               )}
 
               {!(dialect === 'mssql' && authType === 'windows') && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label htmlFor="conn-user" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      Username
+                    <label
+                      htmlFor="conn-user"
+                      className="mb-1 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.usernameLabel}
                     </label>
                     <input
                       id="conn-user"
                       type="text"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      className="w-full rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                      style={{
-                        backgroundColor: 'var(--bg-app)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                      style={inputStyle}
                     />
                   </div>
                   <div>
-                    <label htmlFor="conn-pass" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                      Password {editing?.hasPassword ? '(Encrypted via DPAPI)' : ''}
+                    <label
+                      htmlFor="conn-pass"
+                      className="mb-1 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.passwordLabel} {editing?.hasPassword ? t.encryptedDpapiHint : ''}
                     </label>
                     <input
                       id="conn-pass"
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={editing?.hasPassword ? 'Leave blank to keep stored' : ''}
-                      className="w-full rounded border px-2.5 py-1.5 text-xs"
-                      style={{
-                        backgroundColor: 'var(--bg-app)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      placeholder={
+                        editing?.hasPassword ? t.keepStoredPasswordPlaceholder : ''
+                      }
+                      className="w-full rounded-lg px-3 py-1.5 text-xs"
+                      style={inputStyle}
                     />
                   </div>
                 </div>
@@ -431,8 +479,12 @@ export function ConnectionModal(): React.JSX.Element | null {
 
               {dialect === 'mssql' && authType === 'ntlm' && (
                 <div>
-                  <label htmlFor="conn-domain" className="mb-1 block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Windows Domain
+                  <label
+                    htmlFor="conn-domain"
+                    className="mb-1 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t.windowsDomainLabel}
                   </label>
                   <input
                     id="conn-domain"
@@ -440,22 +492,22 @@ export function ConnectionModal(): React.JSX.Element | null {
                     value={domain}
                     onChange={(e) => setDomain(e.target.value)}
                     placeholder="CORP"
-                    className="w-full rounded border px-2.5 py-1.5 text-xs font-mono-tabular"
-                    style={{
-                      backgroundColor: 'var(--bg-app)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                    style={inputStyle}
                   />
                 </div>
               )}
 
-              <label className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <label
+                className="flex items-center gap-2 text-xs"
+                style={{ color: 'var(--text-secondary)' }}
+              >
                 <input
                   type="checkbox"
                   checked={ssl}
                   onChange={(e) => setSsl(e.target.checked)}
                 />
-                Use encrypted TLS / SSL connection
+                {t.useSslTls}
               </label>
             </>
           )}
@@ -463,11 +515,17 @@ export function ConnectionModal(): React.JSX.Element | null {
           {testResult && (
             <div
               role="status"
-              className="rounded border px-3 py-2 text-xs"
+              className="rounded-xl px-3.5 py-2 text-xs"
               style={{
-                borderColor: testResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
+                backgroundColor: testResult.ok
+                  ? 'rgba(52, 211, 153, 0.1)'
+                  : 'rgba(248, 113, 113, 0.1)',
+                border: `1px solid ${
+                  testResult.ok
+                    ? 'rgba(52, 211, 153, 0.35)'
+                    : 'rgba(248, 113, 113, 0.35)'
+                }`,
                 color: testResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
-                backgroundColor: 'var(--bg-app)',
               }}
             >
               {testResult.text}
@@ -475,45 +533,39 @@ export function ConnectionModal(): React.JSX.Element | null {
           )}
 
           <div
-            className="flex items-center justify-between border-t pt-3"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex items-center justify-between border-t pt-3.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="flex gap-2">
+            <div className="flex gap-1.5">
               <button
                 type="button"
                 disabled={testing}
                 onClick={() => void handleTest()}
-                className="rounded border px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                style={inputStyle}
               >
-                {testing ? 'Testing...' : 'Test Connection'}
+                {testing ? t.testingConnection : t.testConnection}
               </button>
               {editing && (
                 <>
                   <button
                     type="button"
                     onClick={() => void handleDuplicate()}
-                    className="rounded border px-3 py-1.5 text-xs font-medium"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={inputStyle}
                   >
-                    Duplicate
+                    {t.duplicateBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDelete()}
-                    className="rounded border px-3 py-1.5 text-xs font-medium"
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors"
                     style={{
-                      borderColor: 'var(--status-err)',
+                      backgroundColor: 'rgba(248, 113, 113, 0.12)',
                       color: 'var(--status-err)',
                     }}
                   >
-                    Delete
+                    {t.deleteBtn}
                   </button>
                 </>
               )}
@@ -523,24 +575,21 @@ export function ConnectionModal(): React.JSX.Element | null {
               <button
                 type="button"
                 onClick={closeConnectionModal}
-                className="rounded border px-3 py-1.5 text-xs"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-secondary)',
-                }}
+                className="rounded-lg px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
                 style={{
                   backgroundColor: 'var(--accent)',
                   color: 'var(--accent-fg)',
                 }}
               >
-                {saving ? 'Saving...' : 'Save Connection'}
+                {saving ? t.savingConnection : t.saveConnectionBtn}
               </button>
             </div>
           </div>

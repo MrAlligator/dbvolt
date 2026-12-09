@@ -2,13 +2,22 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql, type SQLNamespace } from '@codemirror/lang-sql';
-import { bracketMatching, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
-import { Play, Square } from 'lucide-react';
+import { Database, Play, Server, Square } from 'lucide-react';
 import type { DbDialect, RowLimitOption } from '../../../shared/types';
+import { getTranslations } from '../i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from '../store/workspace-store';
+import { CustomSelect, type SelectOption } from './CustomSelect';
+
+const DIALECT_DOT: Record<DbDialect, string> = {
+  mssql: '#60a5fa',
+  postgres: '#818cf8',
+  mysql: '#38bdf8',
+  sqlite: '#34d399',
+};
 
 function mapCmDialect(dialect: DbDialect | undefined) {
   switch (dialect) {
@@ -33,6 +42,7 @@ export function SqlEditor(): React.JSX.Element {
   const objectsBySchema = useWorkspaceStore((s) => s.objectsBySchema);
   const columnsByTable = useWorkspaceStore((s) => s.columnsByTable);
   const theme = useWorkspaceStore((s) => s.theme);
+  const language = useWorkspaceStore((s) => s.language);
 
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
@@ -40,8 +50,10 @@ export function SqlEditor(): React.JSX.Element {
   const runActiveQuery = useWorkspaceStore((s) => s.runActiveQuery);
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const t = getTranslations(language);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const activeConn = connections.find((c) => c.id === activeTab?.connectionId) ?? null;
+  const isDarkTheme = theme !== 'daylight';
 
   useEffect(() => {
     if (activeConn && !databasesByConn[activeConn.id]) {
@@ -73,7 +85,6 @@ export function SqlEditor(): React.JSX.Element {
   const activeTabIdRef = useRef<string | null>(activeTab?.id ?? null);
   activeTabIdRef.current = activeTab?.id ?? null;
 
-  // Initialize or swap document when switching tabs
   useEffect(() => {
     if (!containerRef.current || !activeTab) return;
 
@@ -100,7 +111,7 @@ export function SqlEditor(): React.JSX.Element {
             upperCaseKeywords: true,
           })
         ),
-        themeCompartment.current.of(theme === 'dark' ? oneDark : []),
+        themeCompartment.current.of(isDarkTheme ? oneDark : []),
         keymap.of([
           {
             key: 'F5',
@@ -150,11 +161,9 @@ export function SqlEditor(): React.JSX.Element {
       viewRef.current?.destroy();
       viewRef.current = null;
     };
-    // Re-create EditorView only when switching active tab ID
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab?.id]);
 
-  // Dynamically update SQL dialect + schema autocomplete
   useEffect(() => {
     if (!viewRef.current) return;
     viewRef.current.dispatch({
@@ -168,15 +177,13 @@ export function SqlEditor(): React.JSX.Element {
     });
   }, [activeConn?.dialect, completionSchema]);
 
-  // Dynamically update theme
   useEffect(() => {
     if (!viewRef.current) return;
     viewRef.current.dispatch({
-      effects: themeCompartment.current.reconfigure(theme === 'dark' ? oneDark : []),
+      effects: themeCompartment.current.reconfigure(isDarkTheme ? oneDark : []),
     });
-  }, [theme]);
+  }, [isDarkTheme]);
 
-  // Sync external SQL changes (e.g. Explorer Script as CREATE) if editor text differs
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !activeTab) return;
@@ -189,7 +196,6 @@ export function SqlEditor(): React.JSX.Element {
     }
   }, [activeTab?.sql, activeTab]);
 
-  // Jump cursor when clicking an error line in Messages tab
   useEffect(() => {
     const view = viewRef.current;
     const jump = activeTab?.jumpToLine;
@@ -212,6 +218,29 @@ export function SqlEditor(): React.JSX.Element {
     activeTab.selection && activeTab.selection.to > activeTab.selection.from
   );
 
+  const connectionOptions: SelectOption[] = connections.map((c) => ({
+    value: c.id,
+    label: c.name,
+    badge: c.dialect.toUpperCase(),
+    dotColor: DIALECT_DOT[c.dialect],
+  }));
+
+  const dbSet = new Set(availableDbs);
+  if (activeTab.database) {
+    dbSet.add(activeTab.database);
+  }
+  const databaseOptions: SelectOption[] = [...dbSet].map((db) => ({
+    value: db,
+    label: db,
+  }));
+
+  const rowLimitOptions: SelectOption[] = [
+    { value: '1000', label: `1,000 ${t.rowsUnit}` },
+    { value: '5000', label: `5,000 ${t.rowsUnit}` },
+    { value: '50000', label: `50,000 ${t.rowsUnit}` },
+    { value: 'none', label: t.noLimit },
+  ];
+
   const handleRowLimitChange = (raw: string): void => {
     const parsed: RowLimitOption =
       raw === 'none' ? null : (Number.parseInt(raw, 10) as RowLimitOption);
@@ -224,7 +253,7 @@ export function SqlEditor(): React.JSX.Element {
         className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-subtle)',
+          borderColor: 'var(--border-hairline)',
         }}
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -232,96 +261,69 @@ export function SqlEditor(): React.JSX.Element {
             type="button"
             disabled={activeTab.isRunning || !activeTab.connectionId}
             onClick={() => void runActiveQuery()}
-            className="flex items-center gap-1.5 rounded px-3 py-1 text-xs font-semibold disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all hover:opacity-95 disabled:opacity-40"
             style={{
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-fg)',
             }}
-            title="Execute Query (F5 or Ctrl+Enter)"
+            title="F5 / Ctrl+Enter"
           >
-            <Play className="h-3.5 w-3.5" />
-            {hasSelection ? 'Run Selection (F5)' : 'Run (F5)'}
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>{hasSelection ? `${t.runSelection} (F5)` : `${t.runQuery} (F5)`}</span>
           </button>
 
-          <button
-            type="button"
-            disabled={!activeTab.isRunning}
-            onClick={() => void cancelActiveQuery()}
-            className="flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-40"
-            style={{
-              borderColor: 'var(--status-err)',
-              color: 'var(--status-err)',
-            }}
-          >
-            <Square className="h-3 w-3" />
-            Cancel
-          </button>
+          {activeTab.isRunning && (
+            <button
+              type="button"
+              onClick={() => void cancelActiveQuery()}
+              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                color: 'var(--status-err)',
+              }}
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>{t.cancelQuery}</span>
+            </button>
+          )}
 
-          <select
-            aria-label="Target connection"
+          <CustomSelect
             value={activeTab.connectionId ?? ''}
-            onChange={(e) => void updateTabTarget(activeTab.id, e.target.value || null)}
-            className="rounded border px-2 py-1 text-xs"
-            style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <option value="">Select connection...</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.dialect.toUpperCase()})
-              </option>
-            ))}
-          </select>
+            options={connectionOptions}
+            placeholder={t.selectConnectionPlaceholder}
+            ariaLabel="Target connection"
+            icon={<Server className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />}
+            minWidth="185px"
+            onChange={(val) => void updateTabTarget(activeTab.id, val || null)}
+          />
 
-          <select
-            aria-label="Target database"
+          <CustomSelect
             value={activeTab.database ?? ''}
+            options={databaseOptions}
+            placeholder={t.selectDatabasePlaceholder}
             disabled={!activeConn || activeConn.dialect === 'sqlite'}
-            onChange={(e) =>
-              void updateTabTarget(activeTab.id, activeTab.connectionId, e.target.value || null)
+            ariaLabel="Target database"
+            icon={<Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />}
+            minWidth="150px"
+            mono
+            onChange={(val) =>
+              void updateTabTarget(activeTab.id, activeTab.connectionId, val || null)
             }
-            className="rounded border px-2 py-1 text-xs font-mono-tabular disabled:opacity-50"
-            style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            {activeTab.database && !availableDbs.includes(activeTab.database) && (
-              <option value={activeTab.database}>{activeTab.database}</option>
-            )}
-            {availableDbs.map((db) => (
-              <option key={db} value={db}>
-                {db}
-              </option>
-            ))}
-          </select>
+          />
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <label
-            htmlFor="row-limit-select"
-            className="text-xs"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Limit:
-          </label>
-          <select
-            id="row-limit-select"
+        <div className="flex items-center gap-2">
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t.rowLimitLabel}
+          </span>
+          <CustomSelect
             value={activeTab.rowLimit === null ? 'none' : String(activeTab.rowLimit)}
-            onChange={(e) => handleRowLimitChange(e.target.value)}
-            className="rounded border px-2 py-1 text-xs font-mono-tabular"
-            style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <option value="1000">1,000 rows</option>
-            <option value="5000">5,000 rows</option>
-            <option value="50000">50,000 rows</option>
-            <option value="none">No Limit</option>
-          </select>
+            options={rowLimitOptions}
+            ariaLabel="Row limit"
+            minWidth="122px"
+            mono
+            onChange={handleRowLimitChange}
+          />
         </div>
       </div>
 

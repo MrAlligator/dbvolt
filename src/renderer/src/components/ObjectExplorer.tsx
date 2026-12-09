@@ -1,18 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsLeft,
   Database,
+  FolderPlus,
   FolderTree,
   KeyRound,
   Link2,
+  ListFilter,
   MoreHorizontal,
-  Plus,
   RefreshCw,
   Settings2,
   Table2,
 } from 'lucide-react';
 import type { ConnectionProfile, SchemaObjectSummary, ScriptKind } from '../../../shared/types';
+import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 
 interface ContextMenuState {
@@ -24,15 +28,16 @@ interface ContextMenuState {
   object: SchemaObjectSummary;
 }
 
-const DIALECT_TAG: Record<ConnectionProfile['dialect'], string> = {
-  mssql: 'MSSQL',
-  postgres: 'PG',
-  mysql: 'MYSQL',
-  sqlite: 'SQLITE',
+const DIALECT_DOT: Record<ConnectionProfile['dialect'], string> = {
+  mssql: '#60a5fa',
+  postgres: '#818cf8',
+  mysql: '#38bdf8',
+  sqlite: '#34d399',
 };
 
 export function ObjectExplorer(): React.JSX.Element {
   const connections = useWorkspaceStore((s) => s.connections);
+  const language = useWorkspaceStore((s) => s.language);
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemasByDb = useWorkspaceStore((s) => s.schemasByDb);
   const objectsBySchema = useWorkspaceStore((s) => s.objectsBySchema);
@@ -41,15 +46,20 @@ export function ObjectExplorer(): React.JSX.Element {
   const explorerErrors = useWorkspaceStore((s) => s.explorerErrors);
 
   const openConnectionModal = useWorkspaceStore((s) => s.openConnectionModal);
+  const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemas = useWorkspaceStore((s) => s.loadSchemas);
   const loadObjects = useWorkspaceStore((s) => s.loadObjects);
   const loadColumns = useWorkspaceStore((s) => s.loadColumns);
   const runExplorerObjectScript = useWorkspaceStore((s) => s.runExplorerObjectScript);
 
+  const t = getTranslations(language);
+
+  const [filterOpen, setFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!menu) return;
@@ -65,11 +75,25 @@ export function ObjectExplorer(): React.JSX.Element {
     };
   }, [menu]);
 
+  useEffect(() => {
+    if (filterOpen) {
+      filterInputRef.current?.focus();
+    }
+  }, [filterOpen]);
+
   const toggleNode = (key: string, onExpand?: () => void): void => {
     const next = !expanded[key];
     setExpanded((prev) => ({ ...prev, [key]: next }));
     if (next && onExpand) {
       onExpand();
+    }
+  };
+
+  const handleRefreshAll = (): void => {
+    for (const conn of connections) {
+      if (expanded[`conn:${conn.id}`]) {
+        void loadDatabases(conn.id, true);
+      }
     }
   };
 
@@ -97,64 +121,139 @@ export function ObjectExplorer(): React.JSX.Element {
       className="flex h-full flex-col border-r select-none"
       style={{
         backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-subtle)',
+        borderColor: 'var(--border-hairline)',
       }}
       aria-label="Database Object Explorer"
     >
+      {/* Row-2 Flush Explorer Sub-Header aligned horizontally with SQL Tab Strip (36px) */}
       <div
-        className="flex items-center justify-between border-b px-3 py-2"
-        style={{ borderColor: 'var(--border-subtle)' }}
+        className="flex h-[36px] shrink-0 items-center justify-between border-b pl-3 pr-1.5"
+        style={{
+          backgroundColor: 'var(--bg-tabstrip)',
+          borderColor: 'var(--border-hairline)',
+        }}
       >
-        <span className="text-xs font-semibold tracking-wide uppercase" style={{ color: 'var(--text-secondary)' }}>
-          Explorer
-        </span>
-        <button
-          type="button"
-          onClick={() => openConnectionModal(null)}
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold"
-          style={{
-            backgroundColor: 'var(--accent)',
-            color: 'var(--accent-fg)',
-          }}
+        <span
+          className="truncate text-xs font-medium"
+          style={{ color: 'var(--text-secondary)' }}
         >
-          <Plus className="h-3.5 w-3.5" />
-          Connection
-        </button>
+          {t.connectionsHeader} ({connections.length})
+        </span>
+
+        <div className="flex items-center gap-0.5" style={{ color: 'var(--text-muted)' }}>
+          <button
+            type="button"
+            onClick={() => setExpanded({})}
+            aria-label={t.collapseAll}
+            title={t.collapseAll}
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ChevronsDownUp className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openConnectionModal(null)}
+            aria-label={t.newConnection}
+            title={t.newConnection}
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            aria-label={t.refreshConnections}
+            title={t.refreshConnections}
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={t.toggleSidebar}
+            title={t.toggleSidebar}
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ChevronsLeft className="h-3.5 w-3.5" />
+          </button>
+
+          <span
+            className="mx-0.5 h-4 w-px"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setFilterOpen((v) => {
+                if (v) setFilterText('');
+                return !v;
+              });
+            }}
+            aria-label={t.toggleFilter}
+            title={t.toggleFilter}
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: filterOpen || lowerFilter ? 'var(--accent-soft)' : undefined,
+              color: filterOpen || lowerFilter ? 'var(--accent-text)' : 'var(--text-muted)',
+            }}
+          >
+            <ListFilter className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
-      <div className="border-b p-2" style={{ borderColor: 'var(--border-subtle)' }}>
-        <input
-          type="search"
-          aria-label="Filter database objects"
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-          placeholder="Filter tables, views, procedures..."
-          className="w-full rounded border px-2 py-1 text-xs"
-          style={{
-            backgroundColor: 'var(--bg-app)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        />
-      </div>
+      {filterOpen && (
+        <div
+          className="border-b px-2.5 py-1.5"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <input
+            ref={filterInputRef}
+            type="search"
+            aria-label={t.filterPlaceholder}
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder={t.filterPlaceholder}
+            className="w-full rounded-lg px-2.5 py-1 text-xs"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          />
+        </div>
+      )}
 
-      <div className="flex-1 overflow-y-auto p-1.5">
+      <div className="flex-1 overflow-y-auto px-2 py-2">
         {connections.length === 0 ? (
-          <div className="px-3 py-8 text-center">
-            <Database className="mx-auto mb-2 h-7 w-7" style={{ color: 'var(--text-muted)' }} />
-            <p className="text-xs font-medium">No connections configured</p>
-            <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-              Add SQL Server, PostgreSQL, MySQL, or SQLite to browse schemas and run queries.
+          <div className="flex flex-col items-center px-3 py-10 text-center">
+            <div
+              className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl"
+              style={{ backgroundColor: 'var(--bg-elevated)' }}
+            >
+              <Database className="h-5 w-5" style={{ color: 'var(--accent)' }} />
+            </div>
+            <p className="text-xs font-semibold">{t.noConnectionsTitle}</p>
+            <p
+              className="mt-1 text-[11.5px] leading-relaxed"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {t.noConnectionsHint}
             </p>
             <button
               type="button"
               onClick={() => openConnectionModal(null)}
-              className="mt-3 rounded border px-3 py-1.5 text-xs font-medium"
+              className="mt-4 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
               style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
               }}
             >
-              Add Connection
+              {t.addConnectionBtn}
             </button>
           </div>
         ) : (
@@ -167,34 +266,30 @@ export function ObjectExplorer(): React.JSX.Element {
 
             return (
               <div key={conn.id} className="mb-1">
-                <div className="group flex items-center justify-between rounded px-1.5 py-1 hover:bg-[var(--bg-hover)]">
+                <div className="group flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]">
                   <button
                     type="button"
                     onClick={() => toggleNode(connKey, () => void loadDatabases(conn.id))}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-medium"
                   >
                     {isConnOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                     )}
                     <span
-                      className="rounded px-1 py-0.5 text-[10px] font-bold font-mono-tabular"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        color: 'var(--accent)',
-                      }}
-                    >
-                      {DIALECT_TAG[conn.dialect]}
-                    </span>
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: DIALECT_DOT[conn.dialect] }}
+                    />
                     <span className="truncate">{conn.name}</span>
                   </button>
-                  <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <button
                       type="button"
                       aria-label={`Refresh ${conn.name}`}
                       onClick={() => void loadDatabases(conn.id, true)}
-                      className="rounded p-1 hover:bg-[var(--bg-active)]"
+                      className="rounded-md p-1 hover:bg-[var(--bg-active)]"
+                      style={{ color: 'var(--text-muted)' }}
                     >
                       <RefreshCw className="h-3 w-3" />
                     </button>
@@ -202,7 +297,8 @@ export function ObjectExplorer(): React.JSX.Element {
                       type="button"
                       aria-label={`Edit ${conn.name}`}
                       onClick={() => openConnectionModal(conn)}
-                      className="rounded p-1 hover:bg-[var(--bg-active)]"
+                      className="rounded-md p-1 hover:bg-[var(--bg-active)]"
+                      style={{ color: 'var(--text-muted)' }}
                     >
                       <Settings2 className="h-3 w-3" />
                     </button>
@@ -210,14 +306,17 @@ export function ObjectExplorer(): React.JSX.Element {
                 </div>
 
                 {isConnOpen && (
-                  <div className="ml-3 border-l pl-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div
+                    className="ml-3.5 border-l pl-2"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
                     {dbLoading && (
-                      <div className="py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                        Connecting...
+                      <div className="px-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                        {t.connecting}
                       </div>
                     )}
                     {dbErr && (
-                      <div className="py-1 text-xs" style={{ color: 'var(--status-err)' }}>
+                      <div className="px-2 py-1 text-xs" style={{ color: 'var(--status-err)' }}>
                         {dbErr}
                       </div>
                     )}
@@ -235,22 +334,28 @@ export function ObjectExplorer(): React.JSX.Element {
                             onClick={() =>
                               toggleNode(dbNodeKey, () => void loadSchemas(conn.id, dbName))
                             }
-                            className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-[var(--bg-hover)]"
+                            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                           >
                             {isDbOpen ? (
-                              <ChevronDown className="h-3 w-3 shrink-0" />
+                              <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                             ) : (
-                              <ChevronRight className="h-3 w-3 shrink-0" />
+                              <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                             )}
-                            <Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                            <Database
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: 'var(--text-secondary)' }}
+                            />
                             <span className="truncate">{dbName}</span>
                           </button>
 
                           {isDbOpen && (
-                            <div className="ml-3 border-l pl-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <div
+                              className="ml-3 border-l pl-2"
+                              style={{ borderColor: 'var(--border-hairline)' }}
+                            >
                               {schLoading && (
-                                <div className="py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                                  Loading schemas...
+                                <div className="px-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                                  {t.loadingSchemas}
                                 </div>
                               )}
                               {schemas.map((schemaName) => {
@@ -273,27 +378,39 @@ export function ObjectExplorer(): React.JSX.Element {
                                           () => void loadObjects(conn.id, dbName, schemaName)
                                         )
                                       }
-                                      className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-[var(--bg-hover)]"
+                                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                                     >
                                       {isSchOpen ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0" />
+                                        <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                                       ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0" />
+                                        <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                                       )}
-                                      <FolderTree className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                                      <FolderTree
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        style={{ color: 'var(--text-muted)' }}
+                                      />
                                       <span className="truncate">{schemaName}</span>
                                     </button>
 
                                     {isSchOpen && (
-                                      <div className="ml-3 border-l pl-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                                      <div
+                                        className="ml-3 border-l pl-1.5"
+                                        style={{ borderColor: 'var(--border-hairline)' }}
+                                      >
                                         {objLoading && (
-                                          <div className="py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                                            Loading objects...
+                                          <div
+                                            className="px-2 py-1 text-xs"
+                                            style={{ color: 'var(--text-muted)' }}
+                                          >
+                                            {t.loadingObjects}
                                           </div>
                                         )}
                                         {!objLoading && objects.length === 0 && (
-                                          <div className="py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                                            No matching objects
+                                          <div
+                                            className="px-2 py-1 text-xs"
+                                            style={{ color: 'var(--text-muted)' }}
+                                          >
+                                            {t.noMatchingObjects}
                                           </div>
                                         )}
                                         {objects.map((obj) => {
@@ -322,7 +439,7 @@ export function ObjectExplorer(): React.JSX.Element {
                                                   e.preventDefault();
                                                   openMenuAt(e.clientX, e.clientY);
                                                 }}
-                                                className="group flex items-center justify-between rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
+                                                className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
                                               >
                                                 <button
                                                   type="button"
@@ -366,9 +483,9 @@ export function ObjectExplorer(): React.JSX.Element {
                                                 >
                                                   {canExpandCols ? (
                                                     isObjOpen ? (
-                                                      <ChevronDown className="h-3 w-3 shrink-0" />
+                                                      <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                                                     ) : (
-                                                      <ChevronRight className="h-3 w-3 shrink-0" />
+                                                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                                                     )
                                                   ) : (
                                                     <span className="w-3 shrink-0" />
@@ -378,15 +495,18 @@ export function ObjectExplorer(): React.JSX.Element {
                                                     style={{
                                                       color:
                                                         obj.kind === 'table'
-                                                          ? 'var(--accent)'
+                                                          ? 'var(--accent-text)'
                                                           : 'var(--fk-link)',
                                                     }}
                                                   />
                                                   <span className="truncate">{obj.name}</span>
                                                   {obj.kind !== 'table' && (
                                                     <span
-                                                      className="text-[10px] uppercase"
-                                                      style={{ color: 'var(--text-muted)' }}
+                                                      className="rounded px-1 text-[9.5px] uppercase"
+                                                      style={{
+                                                        backgroundColor: 'var(--bg-hover)',
+                                                        color: 'var(--text-muted)',
+                                                      }}
                                                     >
                                                       {obj.kind.slice(0, 4)}
                                                     </span>
@@ -397,10 +517,11 @@ export function ObjectExplorer(): React.JSX.Element {
                                                   aria-label={`Actions for ${obj.name}`}
                                                   onClick={(e) => {
                                                     e.stopPropagation();
-                                                    const rect = e.currentTarget.getBoundingClientRect();
+                                                    const rect =
+                                                      e.currentTarget.getBoundingClientRect();
                                                     openMenuAt(rect.right, rect.bottom);
                                                   }}
-                                                  className="rounded p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
+                                                  className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
                                                 >
                                                   <MoreHorizontal className="h-3.5 w-3.5" />
                                                 </button>
@@ -408,19 +529,19 @@ export function ObjectExplorer(): React.JSX.Element {
 
                                               {canExpandCols && isObjOpen && (
                                                 <div
-                                                  className="ml-4 border-l pl-2 py-0.5"
-                                                  style={{ borderColor: 'var(--border-subtle)' }}
+                                                  className="ml-4 border-l pl-2.5 py-0.5"
+                                                  style={{ borderColor: 'var(--border-hairline)' }}
                                                 >
                                                   {cols.map((col) => (
                                                     <div
                                                       key={col.name}
-                                                      className="flex items-center justify-between gap-1 py-0.5 text-[11px] font-mono-tabular"
+                                                      className="flex items-center justify-between gap-1.5 py-0.5 text-[11px] font-mono-tabular"
                                                     >
-                                                      <span className="flex min-w-0 items-center gap-1 truncate">
+                                                      <span className="flex min-w-0 items-center gap-1.5 truncate">
                                                         {col.isPrimaryKey && (
                                                           <KeyRound
                                                             className="h-3 w-3 shrink-0"
-                                                            style={{ color: 'var(--accent)' }}
+                                                            style={{ color: 'var(--status-warn)' }}
                                                             aria-label="Primary Key"
                                                           />
                                                         )}
@@ -467,12 +588,12 @@ export function ObjectExplorer(): React.JSX.Element {
       {menu && (
         <div
           role="menu"
-          className="fixed z-50 min-w-48 rounded border py-1 shadow-lg"
+          className="fixed z-50 min-w-52 rounded-xl p-1.5 shadow-2xl"
           style={{
-            left: Math.min(menu.x, window.innerWidth - 210),
-            top: Math.min(menu.y, window.innerHeight - 160),
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
+            left: Math.min(menu.x, window.innerWidth - 220),
+            top: Math.min(menu.y, window.innerHeight - 170),
+            backgroundColor: 'var(--bg-popover)',
+            border: '1px solid var(--border-popover)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -481,27 +602,27 @@ export function ObjectExplorer(): React.JSX.Element {
               type="button"
               role="menuitem"
               onClick={() => triggerScript(menu, 'SELECT_TOP_1000', true)}
-              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
             >
-              Select Top 1000 Rows
+              {t.selectTop1000}
             </button>
           )}
           <button
             type="button"
             role="menuitem"
             onClick={() => triggerScript(menu, 'CREATE', false)}
-            className="block w-full px-3 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
           >
-            Script as CREATE
+            {t.scriptAsCreate}
           </button>
           {menu.object.kind === 'table' && (
             <button
               type="button"
               role="menuitem"
               onClick={() => triggerScript(menu, 'INSERT', false)}
-              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
             >
-              Script as INSERT
+              {t.scriptAsInsert}
             </button>
           )}
           {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
@@ -509,9 +630,9 @@ export function ObjectExplorer(): React.JSX.Element {
               type="button"
               role="menuitem"
               onClick={() => triggerScript(menu, 'SELECT', false)}
-              className="block w-full px-3 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
             >
-              Script as SELECT
+              {t.scriptAsSelect}
             </button>
           )}
         </div>

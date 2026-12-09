@@ -13,6 +13,8 @@ import type {
   RowLimitOption,
   SchemaObjectSummary,
   ScriptKind,
+  UiLanguage,
+  UiTheme,
 } from '../../../shared/types';
 
 export interface WorkspaceTab {
@@ -51,7 +53,10 @@ export interface ForeignKeyPeekState {
 }
 
 export interface WorkspaceState {
-  theme: 'dark' | 'light';
+  theme: UiTheme;
+  language: UiLanguage;
+  sidebarCollapsed: boolean;
+  settingsOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
   connectionModal: {
@@ -80,7 +85,12 @@ export interface WorkspaceState {
   fkPeek: ForeignKeyPeekState | null;
 
   bootstrap(): Promise<void>;
-  toggleTheme(): void;
+  setTheme(theme: UiTheme): void;
+  cycleTheme(): void;
+  setLanguage(language: UiLanguage): void;
+  toggleSidebar(): void;
+  setSettingsOpen(open: boolean): void;
+  toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null): void;
   closeConnectionModal(): void;
   saveConnection(input: ConnectionInput): Promise<ConnectionProfile>;
@@ -195,6 +205,45 @@ function createBlankTab(
   };
 }
 
+const UI_PREFS_STORAGE_KEY = 'dbvolt:ui-preferences';
+const THEME_ORDER: UiTheme[] = ['midnight', 'ocean', 'daylight'];
+
+function readSavedUiPreferences(): { theme: UiTheme; language: UiLanguage } {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { theme?: string; language?: string };
+        const theme: UiTheme =
+          parsed.theme === 'ocean' || parsed.theme === 'daylight' || parsed.theme === 'midnight'
+            ? parsed.theme
+            : 'midnight';
+        const language: UiLanguage = parsed.language === 'id' ? 'id' : 'en';
+        return { theme, language };
+      }
+    }
+  } catch {
+    // Ignore unavailable localStorage in headless test environments
+  }
+  return { theme: 'midnight', language: 'en' };
+}
+
+function saveUiPreferences(prefs: { theme: UiTheme; language: UiLanguage }): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function applyDocumentTheme(theme: UiTheme): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.theme = theme;
+  }
+}
+
 export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<WorkspaceState> {
   const getApi = (): DbVoltApi => {
     if (injectedApi) return injectedApi;
@@ -229,8 +278,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     }
   };
 
+  const initialPrefs = injectedApi
+    ? { theme: 'midnight' as UiTheme, language: 'en' as UiLanguage }
+    : readSavedUiPreferences();
+  if (!injectedApi) {
+    applyDocumentTheme(initialPrefs.theme);
+  }
+
   return createStore<WorkspaceState>((set, get) => ({
-    theme: 'dark',
+    theme: initialPrefs.theme,
+    language: initialPrefs.language,
+    sidebarCollapsed: false,
+    settingsOpen: false,
     initialized: false,
     connections: [],
     connectionModal: { open: false, editing: null },
@@ -295,12 +354,33 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       });
     },
 
-    toggleTheme(): void {
-      const next = get().theme === 'dark' ? 'light' : 'dark';
-      if (typeof document !== 'undefined') {
-        document.documentElement.dataset.theme = next;
-      }
-      set({ theme: next });
+    setTheme(theme: UiTheme): void {
+      applyDocumentTheme(theme);
+      saveUiPreferences({ theme, language: get().language });
+      set({ theme });
+    },
+
+    cycleTheme(): void {
+      const idx = THEME_ORDER.indexOf(get().theme);
+      const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+      get().setTheme(next);
+    },
+
+    setLanguage(language: UiLanguage): void {
+      saveUiPreferences({ theme: get().theme, language });
+      set({ language });
+    },
+
+    toggleSidebar(): void {
+      set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed }));
+    },
+
+    setSettingsOpen(open: boolean): void {
+      set({ settingsOpen: open });
+    },
+
+    toggleInspectorDrawer(): void {
+      set((s) => ({ inspectorOpen: !s.inspectorOpen }));
     },
 
     openConnectionModal(editing = null): void {

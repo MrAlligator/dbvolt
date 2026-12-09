@@ -23,6 +23,12 @@ export interface IpcDependencies {
   pickSqliteFile: () => Promise<string | null>;
   openSqlFile: () => Promise<{ filePath: string; content: string } | null>;
   saveSqlFile: (args: { filePath?: string | null; content: string }) => Promise<string | null>;
+  windowControls?: {
+    minimize: () => void | Promise<void>;
+    toggleMaximize: () => boolean | Promise<boolean>;
+    isMaximized: () => boolean | Promise<boolean>;
+    close: () => void | Promise<void>;
+  };
 }
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies): void {
@@ -175,4 +181,20 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
       return savedPath;
     }
   );
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE, async () => {
+    await deps.windowControls?.minimize();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE, async () => {
+    return (await deps.windowControls?.toggleMaximize()) ?? false;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_IS_MAXIMIZED, async () => {
+    return (await deps.windowControls?.isMaximized()) ?? false;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, async () => {
+    await deps.windowControls?.close();
+  });
 }

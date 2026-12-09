@@ -1,5 +1,9 @@
 export type DbDialect = 'mssql' | 'postgres' | 'mysql' | 'sqlite';
 
+export type UiTheme = 'midnight' | 'ocean' | 'daylight';
+
+export type UiLanguage = 'en' | 'id';
+
 export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
 
 export type RowLimitOption = 1000 | 5000 | 50000 | null;
@@ -146,5 +150,11 @@ export interface DbVoltApi {
   files: {
     openSql(): Promise<{ filePath: string; content: string } | null>;
     saveSql(args: { filePath?: string | null; content: string }): Promise<string | null>;
+  };
+  windowControls?: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<boolean>;
+    isMaximized(): Promise<boolean>;
+    close(): Promise<void>;
   };
 }

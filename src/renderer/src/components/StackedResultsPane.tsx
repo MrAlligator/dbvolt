@@ -8,19 +8,21 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
   ExternalLink,
-  PanelRightOpen,
+  TerminalSquare,
 } from 'lucide-react';
 import {
   formatResultSetCsv,
   formatResultSetJson,
 } from '../../../shared/export-formatters';
 import type { BatchResultSet, CellValue } from '../../../shared/types';
+import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 
 function triggerDownload(filename: string, content: string, mimeType: string): void {
@@ -38,6 +40,7 @@ interface SingleStackedGridProps {
   connectionId: string | null;
   database: string | null;
   totalGrids: number;
+  t: TranslationDictionary;
 }
 
 const columnHelper = createColumnHelper<CellValue[]>();
@@ -47,6 +50,7 @@ function SingleStackedGrid({
   connectionId,
   database,
   totalGrids,
+  t,
 }: SingleStackedGridProps): React.JSX.Element {
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
@@ -63,10 +67,12 @@ function SingleStackedGrid({
         columnHelper.accessor((row) => row[colIdx] ?? null, {
           id: `col_${colIdx}`,
           header: () => (
-            <div className="flex items-center gap-1 truncate">
-              <span className="truncate font-semibold">{colMeta.name}</span>
+            <div className="flex items-center justify-between gap-1.5 truncate">
+              <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {colMeta.name}
+              </span>
               <span
-                className="text-[10px] font-normal"
+                className="shrink-0 text-[10px] font-normal lowercase"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {colMeta.dataType}
@@ -78,10 +84,10 @@ function SingleStackedGrid({
             if (val === null) {
               return (
                 <span
-                  className="rounded px-1 text-[10px] italic"
+                  className="text-[11px] italic opacity-60"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  NULL
+                  null
                 </span>
               );
             }
@@ -95,7 +101,7 @@ function SingleStackedGrid({
                   <button
                     type="button"
                     aria-label={`Jump to ${fk.referencedTable}.${fk.referencedColumn} = ${text}`}
-                    title={`Peek ${fk.referencedSchema}.${fk.referencedTable} (${fk.referencedColumn})`}
+                    title={`${fk.referencedSchema}.${fk.referencedTable} (${fk.referencedColumn})`}
                     onClick={(e) => {
                       e.stopPropagation();
                       const rect = e.currentTarget.getBoundingClientRect();
@@ -104,10 +110,10 @@ function SingleStackedGrid({
                         database: effectiveDb,
                         fk,
                         value: val,
-                        anchor: { x: rect.left, y: rect.bottom + 4 },
+                        anchor: { x: rect.left, y: rect.bottom + 6 },
                       });
                     }}
-                    className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-active)]"
+                    className="shrink-0 rounded-md p-0.5 transition-colors hover:bg-[var(--bg-active)]"
                     style={{ color: 'var(--fk-link)' }}
                   >
                     <ExternalLink className="h-3 w-3" />
@@ -119,7 +125,7 @@ function SingleStackedGrid({
           },
         })
       ),
-    [resultSet.columns, connectionId, database, openForeignKeyPeek]
+    [resultSet.columns, resultSet.sourceTable?.schema, connectionId, database, openForeignKeyPeek]
   );
 
   const table = useReactTable({
@@ -133,7 +139,7 @@ function SingleStackedGrid({
   const rowVirtualizer = useVirtualizer({
     count: tableRows.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 28,
+    estimateSize: () => 29,
     overscan: 15,
   });
 
@@ -147,52 +153,53 @@ function SingleStackedGrid({
 
   const labelTable = resultSet.sourceTable
     ? `${resultSet.sourceTable.schema}.${resultSet.sourceTable.table}`
-    : `Result #${resultSet.index + 1}`;
+    : `${t.resultsTab} #${resultSet.index + 1}`;
 
   const gridMaxHeight = totalGrids > 1 ? '280px' : '100%';
+  const totalMinWidth = Math.max(resultSet.columns.length * 176 + 56, 480);
 
   return (
     <div
       className="flex flex-col border-b"
       style={{
-        borderColor: 'var(--border-subtle)',
+        borderColor: 'var(--border-hairline)',
         flex: totalGrids === 1 && !collapsed ? '1 1 0%' : '0 0 auto',
         minHeight: totalGrids === 1 && !collapsed ? 0 : undefined,
       }}
     >
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1"
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
         style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-hairline)',
         }}
       >
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-1.5 text-xs font-semibold"
+          className="flex items-center gap-1.5 text-xs font-medium"
         >
           {collapsed ? (
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
           )}
-          <span>{labelTable}</span>
+          <span className="font-semibold">{labelTable}</span>
           <span
-            className="font-normal font-mono-tabular"
-            style={{ color: 'var(--text-secondary)' }}
+            className="font-mono-tabular text-[11.5px]"
+            style={{ color: 'var(--text-muted)' }}
           >
-            ({resultSet.rows.length.toLocaleString()} rows, {resultSet.elapsedMs} ms)
+            {resultSet.rows.length.toLocaleString()} {t.rowsUnit} · {resultSet.elapsedMs} ms
           </span>
           {resultSet.truncated && (
             <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="rounded-full px-2 py-0.5 text-[10px] font-medium"
               style={{
-                backgroundColor: 'var(--accent-soft)',
+                backgroundColor: 'rgba(251, 191, 36, 0.14)',
                 color: 'var(--status-warn)',
               }}
             >
-              Capped at row limit
+              {t.cappedAtLimit}
             </span>
           )}
         </button>
@@ -201,8 +208,8 @@ function SingleStackedGrid({
           <button
             type="button"
             onClick={() => void handleCopy('csv')}
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             {copiedKind === 'csv' ? (
               <Check className="h-3 w-3" style={{ color: 'var(--status-ok)' }} />
@@ -214,8 +221,8 @@ function SingleStackedGrid({
           <button
             type="button"
             onClick={() => void handleCopy('json')}
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             {copiedKind === 'json' ? (
               <Check className="h-3 w-3" style={{ color: 'var(--status-ok)' }} />
@@ -234,9 +241,8 @@ function SingleStackedGrid({
               )
             }
             aria-label={`Export ${labelTable} as CSV`}
-            title="Download CSV"
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             <Download className="h-3 w-3" />
             .csv
@@ -251,9 +257,8 @@ function SingleStackedGrid({
               )
             }
             aria-label={`Export ${labelTable} as JSON`}
-            title="Download JSON"
-            className="flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             <Download className="h-3 w-3" />
             .json
@@ -270,18 +275,18 @@ function SingleStackedGrid({
             flex: totalGrids === 1 ? '1 1 0%' : undefined,
           }}
         >
-          <div style={{ minWidth: `${Math.max(resultSet.columns.length * 160 + 56, 480)}px` }}>
+          <div style={{ minWidth: `${totalMinWidth}px` }}>
             <div
               className="sticky top-0 z-10 flex border-b text-xs"
               style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-hairline)',
               }}
             >
               <div
-                className="w-14 shrink-0 border-r px-2 py-1.5 text-right text-[11px]"
+                className="w-14 shrink-0 border-r px-2.5 py-1.5 text-right text-[11px]"
                 style={{
-                  borderColor: 'var(--border-subtle)',
+                  borderColor: 'var(--border-hairline)',
                   color: 'var(--text-muted)',
                 }}
               >
@@ -291,7 +296,7 @@ function SingleStackedGrid({
                 <div
                   key={header.id}
                   className="w-44 shrink-0 border-r px-2.5 py-1.5 text-left"
-                  style={{ borderColor: 'var(--border-subtle)' }}
+                  style={{ borderColor: 'var(--border-hairline)' }}
                 >
                   {flexRender(header.column.columnDef.header, header.getContext())}
                 </div>
@@ -299,8 +304,8 @@ function SingleStackedGrid({
             </div>
 
             {tableRows.length === 0 ? (
-              <div className="px-4 py-4 text-xs" style={{ color: 'var(--text-muted)' }}>
-                Query returned 0 rows.
+              <div className="px-4 py-5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t.zeroRowsReturned}
               </div>
             ) : (
               <div
@@ -338,7 +343,7 @@ function SingleStackedGrid({
                           });
                         }
                       }}
-                      className="flex cursor-pointer items-center border-b text-xs hover:bg-[var(--bg-hover)]"
+                      className="flex cursor-pointer items-center border-b text-xs transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -346,14 +351,14 @@ function SingleStackedGrid({
                         width: '100%',
                         height: `${virtualRow.size}px`,
                         transform: `translateY(${virtualRow.start}px)`,
-                        borderColor: 'var(--border-subtle)',
+                        borderColor: 'var(--border-hairline)',
                         backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
                       }}
                     >
                       <div
-                        className="w-14 shrink-0 border-r px-2 text-right text-[11px]"
+                        className="w-14 shrink-0 border-r px-2.5 text-right text-[11px]"
                         style={{
-                          borderColor: 'var(--border-subtle)',
+                          borderColor: 'var(--border-hairline)',
                           color: 'var(--text-muted)',
                         }}
                       >
@@ -363,7 +368,7 @@ function SingleStackedGrid({
                         <div
                           key={cell.id}
                           className="w-44 shrink-0 border-r px-2.5"
-                          style={{ borderColor: 'var(--border-subtle)' }}
+                          style={{ borderColor: 'var(--border-hairline)' }}
                         >
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </div>
@@ -384,14 +389,14 @@ export function StackedResultsPane(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
-  const inspectedRow = useWorkspaceStore((s) => s.inspectedRow);
+  const language = useWorkspaceStore((s) => s.language);
 
   const setTabSubView = useWorkspaceStore((s) => s.setTabSubView);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
-  const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
-  const closeInspector = useWorkspaceStore((s) => s.closeInspector);
+  const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const t = getTranslations(language);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
 
   if (!activeTab) {
     return <div className="flex-1" />;
@@ -402,37 +407,39 @@ export function StackedResultsPane(): React.JSX.Element {
 
   return (
     <section
-      className="flex h-full flex-col overflow-hidden border-t"
-      style={{
-        backgroundColor: 'var(--bg-app)',
-        borderColor: 'var(--border-subtle)',
-      }}
+      className="flex h-full flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
       aria-label="Query Results and Messages"
     >
       <div
-        className="flex items-center justify-between border-b px-3 py-1"
+        className="flex items-center justify-between border-b px-3 py-1.5"
         style={{
           backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-subtle)',
+          borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex items-center gap-1" role="tablist">
+        {/* Soft segmented pill switcher */}
+        <div
+          className="flex items-center gap-1 rounded-lg p-0.5"
+          style={{ backgroundColor: 'var(--bg-control)' }}
+          role="tablist"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab.activeSubView === 'results'}
             onClick={() => setTabSubView(activeTab.id, 'results')}
-            className="rounded px-2.5 py-1 text-xs font-semibold"
+            className="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             style={{
               backgroundColor:
-                activeTab.activeSubView === 'results' ? 'var(--bg-elevated)' : 'transparent',
+                activeTab.activeSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
               color:
                 activeTab.activeSubView === 'results'
                   ? 'var(--text-primary)'
-                  : 'var(--text-secondary)',
+                  : 'var(--text-muted)',
             }}
           >
-            Results {result ? `(${result.resultSets.length})` : ''}
+            {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
           </button>
 
           <button
@@ -440,78 +447,78 @@ export function StackedResultsPane(): React.JSX.Element {
             role="tab"
             aria-selected={activeTab.activeSubView === 'messages'}
             onClick={() => setTabSubView(activeTab.id, 'messages')}
-            className="flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold"
+            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             style={{
               backgroundColor:
-                activeTab.activeSubView === 'messages' ? 'var(--bg-elevated)' : 'transparent',
+                activeTab.activeSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
               color:
                 errorCount > 0
                   ? 'var(--status-err)'
                   : activeTab.activeSubView === 'messages'
                     ? 'var(--text-primary)'
-                    : 'var(--text-secondary)',
+                    : 'var(--text-muted)',
             }}
           >
-            Messages {result ? `(${result.messages.length})` : ''}
+            {t.messagesTab} {result ? `(${result.messages.length})` : ''}
           </button>
         </div>
 
         <div className="flex items-center gap-3 text-xs font-mono-tabular">
           {result && (
             <span style={{ color: 'var(--text-muted)' }}>
-              {result.totalElapsedMs} ms | {result.totalAffectedRows} affected
+              {result.totalElapsedMs} ms · {result.totalAffectedRows} {t.affectedLabel}
             </span>
           )}
-          {inspectedRow && (
-            <button
-              type="button"
-              onClick={() =>
-                inspectorOpen ? closeInspector() : inspectGridRow(inspectedRow)
-              }
-              className="flex items-center gap-1 rounded border px-2 py-0.5 text-xs"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <PanelRightOpen className="h-3.5 w-3.5" />
-              {inspectorOpen ? 'Hide Inspector' : 'Record Inspector'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={toggleInspectorDrawer}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-sans text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: inspectorOpen ? 'var(--accent-soft)' : undefined,
+              color: inspectorOpen ? 'var(--accent-text)' : 'var(--text-secondary)',
+            }}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>{inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}</span>
+          </button>
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {activeTab.isRunning ? (
           <div className="flex h-full items-center justify-center p-6 text-xs">
-            <span style={{ color: 'var(--accent)' }}>Executing SQL batch...</span>
+            <span className="font-medium" style={{ color: 'var(--accent-text)' }}>
+              {t.executingBatch}
+            </span>
           </div>
         ) : !result ? (
-          <div className="flex h-full items-center justify-center p-6 text-xs" style={{ color: 'var(--text-muted)' }}>
-            Run a query (F5 or Ctrl+Enter) or right-click a table in Object Explorer to view results.
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs">
+            <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
+            <span style={{ color: 'var(--text-muted)' }}>{t.emptyResultsPrompt}</span>
           </div>
         ) : activeTab.activeSubView === 'results' ? (
           result.resultSets.length === 0 ? (
-            <div className="p-4 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              No tabular result sets returned. Check the Messages tab for execution details.
+            <div className="p-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {t.noTabularResults}
             </div>
           ) : (
             <div className="flex h-full flex-col">
               {result.resultSets.map((rs) => (
                 <SingleStackedGrid
-                  key={rs.index}
+                  key={`${result.totalElapsedMs}-${rs.index}`}
                   resultSet={rs}
                   connectionId={activeTab.connectionId}
                   database={activeTab.database}
                   totalGrids={result.resultSets.length}
+                  t={t}
                 />
               ))}
             </div>
           )
         ) : (
-          <div className="space-y-1.5 p-3 font-mono-tabular text-xs">
+          <div className="space-y-2 p-3 font-mono-tabular text-xs">
             {result.messages.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)' }}>No server messages recorded.</div>
+              <div style={{ color: 'var(--text-muted)' }}>{t.noServerMessages}</div>
             ) : (
               result.messages.map((msg, idx) => {
                 const isErr = msg.level === 'error';
@@ -519,14 +526,18 @@ export function StackedResultsPane(): React.JSX.Element {
                 return (
                   <div
                     key={idx}
-                    className="flex items-start justify-between gap-3 rounded border px-3 py-2"
+                    className="flex items-start justify-between gap-3 rounded-xl px-3.5 py-2.5"
                     style={{
-                      backgroundColor: 'var(--bg-panel)',
-                      borderColor: isErr
-                        ? 'var(--status-err)'
-                        : isWarn
-                          ? 'var(--status-warn)'
-                          : 'var(--border-subtle)',
+                      backgroundColor: isErr
+                        ? 'rgba(248, 113, 113, 0.08)'
+                        : 'var(--bg-panel)',
+                      border: `1px solid ${
+                        isErr
+                          ? 'rgba(248, 113, 113, 0.35)'
+                          : isWarn
+                            ? 'rgba(251, 191, 36, 0.35)'
+                            : 'var(--border-hairline)'
+                      }`,
                       color: isErr
                         ? 'var(--status-err)'
                         : isWarn
@@ -542,10 +553,13 @@ export function StackedResultsPane(): React.JSX.Element {
                       <button
                         type="button"
                         onClick={() => jumpEditorToLine(activeTab.id, msg.line!)}
-                        className="shrink-0 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
-                        style={{ borderColor: 'var(--border-strong)' }}
+                        className="shrink-0 rounded-lg px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: 'var(--bg-control)',
+                          border: '1px solid var(--border-hairline)',
+                        }}
                       >
-                        Line {msg.line}
+                        {t.lineLabel} {msg.line}
                       </button>
                     )}
                   </div>

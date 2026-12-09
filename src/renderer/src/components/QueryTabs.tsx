@@ -1,169 +1,174 @@
 import React from 'react';
-import { AlertTriangle, FolderOpen, Moon, Plus, Save, Sun, X } from 'lucide-react';
+import { AlertTriangle, FileCode2, FilePlus2, X } from 'lucide-react';
+import type { DbDialect } from '../../../shared/types';
+import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+
+const DIALECT_ICON_COLOR: Record<DbDialect, string> = {
+  mssql: '#60a5fa',
+  postgres: '#818cf8',
+  mysql: '#38bdf8',
+  sqlite: '#34d399',
+};
 
 export function QueryTabs(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const connections = useWorkspaceStore((s) => s.connections);
+  const language = useWorkspaceStore((s) => s.language);
   const pendingTxCloseTabId = useWorkspaceStore((s) => s.pendingTxCloseTabId);
   const pendingTxTargetChange = useWorkspaceStore((s) => s.pendingTxTargetChange);
-  const theme = useWorkspaceStore((s) => s.theme);
 
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
   const confirmPendingTxTargetChange = useWorkspaceStore((s) => s.confirmPendingTxTargetChange);
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
-  const openSqlFromDisk = useWorkspaceStore((s) => s.openSqlFromDisk);
-  const saveActiveSqlToDisk = useWorkspaceStore((s) => s.saveActiveSqlToDisk);
-  const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
 
-  const pendingCloseTab = tabs.find((t) => t.id === pendingTxCloseTabId) ?? null;
+  const t = getTranslations(language);
+
+  const pendingCloseTab = tabs.find((tab) => tab.id === pendingTxCloseTabId) ?? null;
   const pendingRetargetTab =
-    tabs.find((t) => t.id === pendingTxTargetChange?.tabId) ?? null;
+    tabs.find((tab) => tab.id === pendingTxTargetChange?.tabId) ?? null;
   const activeDialogTab = pendingCloseTab ?? pendingRetargetTab;
   const isRetarget = Boolean(!pendingCloseTab && pendingRetargetTab);
 
   return (
     <>
-      <header
-        className="flex items-center justify-between border-b px-2"
+      {/* Flush Row-2 Seamless SQL Tab Strip matching reference screenshot */}
+      <div
+        className="flex h-[36px] shrink-0 items-stretch overflow-x-auto border-b select-none"
         style={{
-          backgroundColor: 'var(--bg-panel)',
-          borderColor: 'var(--border-subtle)',
-          minHeight: '36px',
+          backgroundColor: 'var(--bg-tabstrip)',
+          borderColor: 'var(--border-hairline)',
         }}
+        role="tablist"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1" role="tablist">
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTabId;
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                className="flex shrink-0 items-center gap-1.5 rounded border px-2.5 py-1 text-xs"
-                style={{
-                  backgroundColor: isActive ? 'var(--bg-elevated)' : 'transparent',
-                  borderColor: isActive ? 'var(--border-strong)' : 'transparent',
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                }}
+        {tabs.map((tab) => {
+          const isActive = tab.id === activeTabId;
+          const conn = connections.find((c) => c.id === tab.connectionId);
+          const iconColor = conn ? DIALECT_ICON_COLOR[conn.dialect] : '#60a5fa';
+          const displayTitle = tab.title.endsWith('.sql') ? tab.title : `${tab.title}.sql`;
+
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className="group relative flex h-full shrink-0 cursor-pointer items-center gap-2 border-r px-3.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: isActive ? 'var(--tab-active-bg)' : undefined,
+                borderColor: 'var(--border-hairline)',
+                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              {isActive && (
+                <span
+                  className="absolute inset-x-0 bottom-0 h-[2px]"
+                  style={{ backgroundColor: 'var(--tab-active-accent)' }}
+                />
+              )}
+
+              <FileCode2
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: iconColor }}
+              />
+
+              <span
+                className={`max-w-44 truncate ${
+                  tab.isDirty ? 'italic font-semibold' : isActive ? 'font-medium' : ''
+                }`}
               >
-                <button
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className="flex items-center gap-1.5 text-left font-medium"
-                >
-                  <span className="max-w-40 truncate">
-                    {tab.title}
-                    {tab.isDirty ? ' *' : ''}
-                  </span>
-                  {tab.hasOpenTransaction && (
-                    <span
-                      className="rounded px-1 py-0.5 text-[10px] font-bold"
-                      style={{
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--status-warn)',
-                      }}
-                      title="This tab holds an uncommitted transaction"
-                    >
-                      TX OPEN
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${tab.title}`}
-                  onClick={() => void closeTab(tab.id)}
-                  className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
+                {tab.isDirty ? `• ${displayTitle}` : displayTitle}
+              </span>
 
-          <button
-            type="button"
-            aria-label="New SQL Query Tab (Ctrl+T)"
-            title="New Query Tab (Ctrl+T)"
-            onClick={() => openNewTab()}
-            className="rounded p-1.5 hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+              {tab.hasOpenTransaction && (
+                <span
+                  className="rounded-full px-1.5 py-0.2 text-[9.5px] font-bold tracking-tight"
+                  style={{
+                    backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                    color: 'var(--status-warn)',
+                  }}
+                  title={t.uncommittedTxTitle}
+                >
+                  {t.txOpenBadge}
+                </span>
+              )}
 
-        <div className="ml-2 flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => void openSqlFromDisk()}
-            title="Open .sql File (Ctrl+O)"
-            className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            Open
-          </button>
-          <button
-            type="button"
-            onClick={() => void saveActiveSqlToDisk(false)}
-            title="Save .sql File (Ctrl+S)"
-            className="flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Save className="h-3.5 w-3.5" />
-            Save
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="rounded p-1.5 hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </header>
+              <button
+                type="button"
+                aria-label={`Close ${tab.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void closeTab(tab.id);
+                }}
+                className={`ml-0.5 rounded p-0.5 transition-opacity hover:bg-[var(--bg-active)] ${
+                  isActive ? 'opacity-80 hover:opacity-100' : 'opacity-45 group-hover:opacity-90'
+                }`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          aria-label={t.newQuery}
+          title={`${t.newQuery} (Ctrl+T)`}
+          onClick={() => openNewTab()}
+          className="flex h-full w-9 shrink-0 items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)]"
+          style={{
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <FilePlus2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
 
       {activeDialogTab && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="tx-close-title"
         >
           <div
-            className="w-full max-w-md rounded border p-4 shadow-xl"
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
             style={{
-              backgroundColor: 'var(--bg-panel)',
-              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
             }}
           >
             <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--status-warn)' }} />
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
+              >
+                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
+              </div>
               <div>
                 <h3 id="tx-close-title" className="text-sm font-semibold">
-                  Uncommitted Transaction in {activeDialogTab.title}
+                  {t.uncommittedTxTitle} ({activeDialogTab.title})
                 </h3>
-                <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  {isRetarget
-                    ? 'Switching this tab connection or database will automatically execute ROLLBACK on its open transaction.'
-                    : 'This tab still has an open transaction (BEGIN TRAN without COMMIT). Closing it will automatically execute ROLLBACK so database locks are released cleanly.'}
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {isRetarget ? t.uncommittedTxSwitchBody : t.uncommittedTxCloseBody}
                 </p>
               </div>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={dismissPendingTxClose}
-                className="rounded border px-3 py-1.5 text-xs"
-                style={{ borderColor: 'var(--border-subtle)' }}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="button"
@@ -172,13 +177,10 @@ export function QueryTabs(): React.JSX.Element {
                     ? confirmPendingTxTargetChange()
                     : closeTab(activeDialogTab.id, { forceRollback: true }))
                 }
-                className="rounded px-3 py-1.5 text-xs font-semibold"
-                style={{
-                  backgroundColor: 'var(--status-err)',
-                  color: '#ffffff',
-                }}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                style={{ backgroundColor: '#e11d48' }}
               >
-                {isRetarget ? 'Rollback & Switch' : 'Rollback & Close Tab'}
+                {isRetarget ? t.rollbackAndSwitch : t.rollbackAndClose}
               </button>
             </div>
           </div>

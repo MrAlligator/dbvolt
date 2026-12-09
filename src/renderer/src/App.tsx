@@ -4,15 +4,18 @@ import { ForeignKeyPopover } from './components/ForeignKeyPopover';
 import { ObjectExplorer } from './components/ObjectExplorer';
 import { QueryTabs } from './components/QueryTabs';
 import { RecordInspector } from './components/RecordInspector';
+import { SettingsModal } from './components/SettingsModal';
 import { SqlEditor } from './components/SqlEditor';
 import { StackedResultsPane } from './components/StackedResultsPane';
+import { TopBar } from './components/TopBar';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
 
 export function App(): React.JSX.Element {
   const initialized = useWorkspaceStore((s) => s.initialized);
+  const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
 
-  const [sidebarWidth, setSidebarWidth] = useState(265);
+  const [sidebarWidth, setSidebarWidth] = useState(258);
   const [editorRatio, setEditorRatio] = useState(0.46);
 
   useEffect(() => {
@@ -53,6 +56,12 @@ export function App(): React.JSX.Element {
       if (mod && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
         void store.saveActiveSqlToDisk(e.shiftKey);
+        return;
+      }
+
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        store.setSettingsOpen(true);
       }
     };
 
@@ -65,7 +74,7 @@ export function App(): React.JSX.Element {
     const startX = e.clientX;
     const startW = sidebarWidth;
     const onMove = (ev: MouseEvent): void => {
-      const next = Math.max(190, Math.min(480, startW + (ev.clientX - startX)));
+      const next = Math.max(195, Math.min(480, startW + (ev.clientX - startX)));
       setSidebarWidth(next);
     };
     const onUp = (): void => {
@@ -95,33 +104,46 @@ export function App(): React.JSX.Element {
 
   if (!initialized) {
     return (
-      <div className="flex h-full items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-        Initializing DBVolt Studio...
+      <div
+        className="flex h-full items-center justify-center text-xs"
+        style={{ color: 'var(--text-muted)' }}
+      >
+        Loading DBVolt...
       </div>
     );
   }
 
   return (
-    <div className="flex h-full w-full overflow-hidden">
-      <div style={{ width: `${sidebarWidth}px` }} className="h-full shrink-0">
-        <ObjectExplorer />
-      </div>
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      {/* Row 1: Integrated Frameless TopBar */}
+      <TopBar />
 
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize Explorer Sidebar"
-        onMouseDown={startSidebarResize}
-        className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
-        style={{ backgroundColor: 'var(--bg-app)' }}
-      />
+      {/* Workspace Body (Row 2 headers align across Explorer, SQL Tab Strip, and Record Inspector) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {!sidebarCollapsed && (
+          <>
+            <div style={{ width: `${sidebarWidth}px` }} className="h-full shrink-0">
+              <ObjectExplorer />
+            </div>
 
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <QueryTabs />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize Explorer Sidebar"
+              onMouseDown={startSidebarResize}
+              className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+            />
+          </>
+        )}
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <div style={{ height: `${Math.round(editorRatio * 100)}%` }} className="min-h-0 shrink-0">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <QueryTabs />
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              style={{ height: `${Math.round(editorRatio * 100)}%` }}
+              className="min-h-0 shrink-0"
+            >
               <SqlEditor />
             </div>
 
@@ -130,20 +152,21 @@ export function App(): React.JSX.Element {
               aria-orientation="horizontal"
               aria-label="Resize Editor and Results Split"
               onMouseDown={startVerticalResize}
-              className="h-1 shrink-0 cursor-row-resize hover:bg-[var(--accent)]"
-              style={{ backgroundColor: 'var(--border-subtle)' }}
+              className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+              style={{ backgroundColor: 'var(--border-hairline)' }}
             />
 
             <div className="min-h-0 flex-1 overflow-hidden">
               <StackedResultsPane />
             </div>
           </div>
+        </main>
 
-          <RecordInspector />
-        </div>
-      </main>
+        <RecordInspector />
+      </div>
 
       <ConnectionModal />
+      <SettingsModal />
       <ForeignKeyPopover />
     </div>
   );

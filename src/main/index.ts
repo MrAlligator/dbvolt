@@ -19,7 +19,8 @@ function createMainWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 600,
     title: 'DBVolt',
-    backgroundColor: '#0f1117',
+    frame: false,
+    backgroundColor: '#16171d',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -158,6 +159,26 @@ void app.whenReady().then(() => {
       }
       await writeFile(targetPath, args.content, 'utf8');
       return targetPath;
+    },
+    windowControls: {
+      minimize() {
+        mainWindow?.minimize();
+      },
+      toggleMaximize() {
+        if (!mainWindow) return false;
+        if (mainWindow.isMaximized()) {
+          mainWindow.unmaximize();
+          return false;
+        }
+        mainWindow.maximize();
+        return true;
+      },
+      isMaximized() {
+        return mainWindow?.isMaximized() ?? false;
+      },
+      close() {
+        mainWindow?.close();
+      },
     },
   });
 

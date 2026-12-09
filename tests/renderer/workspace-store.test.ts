@@ -211,4 +211,29 @@ describe('workspace-store', () => {
       })
     );
   });
+
+  it('defaults UI language to English ("en") and theme to "midnight", and updates theme, language, sidebar, and settings state', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    expect(store.getState().language).toBe('en');
+    expect(store.getState().theme).toBe('midnight');
+    expect(store.getState().sidebarCollapsed).toBe(false);
+    expect(store.getState().settingsOpen).toBe(false);
+
+    store.getState().setLanguage('id');
+    expect(store.getState().language).toBe('id');
+
+    store.getState().setTheme('ocean');
+    expect(store.getState().theme).toBe('ocean');
+
+    store.getState().cycleTheme();
+    expect(store.getState().theme).toBe('daylight');
+
+    store.getState().toggleSidebar();
+    expect(store.getState().sidebarCollapsed).toBe(true);
+
+    store.getState().setSettingsOpen(true);
+    expect(store.getState().settingsOpen).toBe(true);
+  });
 });

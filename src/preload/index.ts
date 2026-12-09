@@ -35,6 +35,12 @@ const api: DbVoltApi = {
     openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_SQL),
     saveSql: (args) => ipcRenderer.invoke(IPC_CHANNELS.FILES_SAVE_SQL, args),
   },
+  windowControls: {
+    minimize: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_MINIMIZE),
+    toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
+    isMaximized: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_MAXIMIZED),
+    close: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CLOSE),
+  },
 };
 
 contextBridge.exposeInMainWorld('dbvolt', api);

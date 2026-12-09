@@ -135,4 +135,44 @@ describe('registerIpcHandlers', () => {
       })
     ).rejects.toThrow(/Unauthorized|approved/i);
   });
+
+  it('handles frameless window minimize, toggleMaximize, isMaximized, and close IPC channels', async () => {
+    let maximized = false;
+    const minimizeSpy = vi.fn();
+    const closeSpy = vi.fn();
+
+    registerIpcHandlers(
+      {
+        handle(channel: string, fn: (_evt: unknown, ...args: unknown[]) => unknown) {
+          handlers.set(channel, async (...args: unknown[]) => fn({}, ...args));
+        },
+      },
+      {
+        store,
+        sessions,
+        pickSqliteFile: vi.fn(async () => null),
+        openSqlFile: vi.fn(async () => null),
+        saveSqlFile: vi.fn(async () => null),
+        windowControls: {
+          minimize: minimizeSpy,
+          toggleMaximize: () => {
+            maximized = !maximized;
+            return maximized;
+          },
+          isMaximized: () => maximized,
+          close: closeSpy,
+        },
+      }
+    );
+
+    await handlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)!();
+    expect(minimizeSpy).toHaveBeenCalledTimes(1);
+
+    expect(await handlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)!()).toBe(false);
+    expect(await handlers.get(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE)!()).toBe(true);
+    expect(await handlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)!()).toBe(true);
+
+    await handlers.get(IPC_CHANNELS.WINDOW_CLOSE)!();
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
 });
