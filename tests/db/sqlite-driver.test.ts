@@ -82,6 +82,11 @@ describe('SqliteDriver (worker-backed)', () => {
 
     const viewDdl = await driver.getObjectDefinition('main', 'main', 'v_high_orders', 'view');
     expect(viewDdl).toContain('CREATE VIEW v_high_orders');
+
+    const bundle = await driver.getDatabaseSchemaBundle('main');
+    expect(bundle.defaultSchema).toBe('main');
+    const ordersObj = bundle.objects.find((o) => o.name === 'orders');
+    expect(ordersObj?.columns.map((c) => c.name)).toEqual(['id', 'customer_id', 'total_cents']);
   });
 
   it('preserves duplicate JOIN column names, 64-bit BIGINT precision, and BLOB hex previews', async () => {

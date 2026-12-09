@@ -7,9 +7,11 @@ import type {
   CellValue,
   ColumnMeta,
   ConnectionProfile,
+  DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
   RowLimitOption,
+  SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { quoteIdentifier } from '../sql/ddl-scripter';
@@ -293,6 +295,23 @@ export class SqliteDriver implements DatabaseDriver {
         foreignKey: fkMap.get(colName),
       };
     });
+  }
+
+  async getDatabaseSchemaBundle(_database: string): Promise<DatabaseSchemaBundle> {
+    const summaries = await this.listObjects('main', 'main');
+    const objects: SchemaBundleObject[] = [];
+    for (const obj of summaries) {
+      const columns =
+        obj.kind === 'table' || obj.kind === 'view'
+          ? await this.listColumns('main', 'main', obj.name)
+          : [];
+      objects.push({ ...obj, columns });
+    }
+    return {
+      database: 'main',
+      defaultSchema: 'main',
+      objects,
+    };
   }
 
   async getObjectDefinition(

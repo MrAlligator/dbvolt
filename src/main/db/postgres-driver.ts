@@ -4,9 +4,11 @@ import type {
   CellValue,
   ColumnMeta,
   ConnectionProfile,
+  DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
   RowLimitOption,
+  SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
@@ -249,6 +251,57 @@ export class PostgresDriver implements DatabaseDriver {
 
     this.fkCache.set(`${database}.${schema}.${table}`, fkMap);
     return cols;
+  }
+
+  async getDatabaseSchemaBundle(database: string): Promise<DatabaseSchemaBundle> {
+    const dbName = database || this.profile.database || 'postgres';
+    const pool = this.getPool(dbName);
+    const relRes = await pool.query(
+      `SELECT
+         n.nspname AS schema_name,
+         c.relname AS obj_name,
+         c.relkind AS obj_kind,
+         a.attname AS col_name,
+         pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
+       FROM pg_catalog.pg_class c
+       INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_catalog.pg_attribute a
+         ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+         AND n.nspname NOT LIKE 'pg_toast%'
+         AND c.relkind IN ('r', 'p', 'v', 'm')
+       ORDER BY n.nspname ASC, c.relname ASC, a.attnum ASC;`
+    );
+
+    const map = new Map<string, SchemaBundleObject>();
+    for (const row of (relRes.rows ?? []) as Array<Record<string, unknown>>) {
+      const schemaName = String(row.schema_name);
+      const objName = String(row.obj_name);
+      const relKind = String(row.obj_kind);
+      const key = `${schemaName}.${objName}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
+          schema: schemaName,
+          name: objName,
+          kind: relKind === 'v' || relKind === 'm' ? 'view' : 'table',
+          columns: [],
+        };
+        map.set(key, entry);
+      }
+      if (row.col_name) {
+        entry.columns.push({
+          name: String(row.col_name),
+          dataType: String(row.data_type || 'text'),
+        });
+      }
+    }
+
+    return {
+      database: dbName,
+      defaultSchema: 'public',
+      objects: [...map.values()],
+    };
   }
 
   async getObjectDefinition(

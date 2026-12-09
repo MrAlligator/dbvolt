@@ -9,6 +9,7 @@ export const IPC_CHANNELS = {
   EXPLORER_LIST_SCHEMAS: 'explorer:listSchemas',
   EXPLORER_LIST_OBJECTS: 'explorer:listObjects',
   EXPLORER_LIST_COLUMNS: 'explorer:listColumns',
+  EXPLORER_GET_SCHEMA_BUNDLE: 'explorer:getSchemaBundle',
   EXPLORER_SCRIPT_OBJECT: 'explorer:scriptObject',
   EXPLORER_PEEK_FK_ROW: 'explorer:peekForeignKeyRow',
 

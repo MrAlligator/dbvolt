@@ -4,9 +4,11 @@ import type {
   CellValue,
   ColumnMeta,
   ConnectionProfile,
+  DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
   RowLimitOption,
+  SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { mapErrorLine } from '../sql/batch-lexer';
@@ -215,6 +217,54 @@ export class MysqlDriver implements DatabaseDriver {
 
     this.fkCache.set(`${database}.${table}`, fkMap);
     return mapped;
+  }
+
+  async getDatabaseSchemaBundle(database: string): Promise<DatabaseSchemaBundle> {
+    const dbName = database || this.profile.database || '';
+    if (!dbName) {
+      return { database: '', defaultSchema: '', objects: [] };
+    }
+    const conn = await this.getMetadataConn();
+    const [rows] = await conn.query(
+      `SELECT
+         t.TABLE_NAME AS obj_name,
+         t.TABLE_TYPE AS obj_type,
+         c.COLUMN_NAME AS col_name,
+         c.DATA_TYPE AS data_type
+       FROM INFORMATION_SCHEMA.TABLES t
+       LEFT JOIN INFORMATION_SCHEMA.COLUMNS c
+         ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
+       WHERE t.TABLE_SCHEMA = ?
+       ORDER BY t.TABLE_NAME ASC, c.ORDINAL_POSITION ASC;`,
+      [dbName]
+    );
+
+    const map = new Map<string, SchemaBundleObject>();
+    for (const row of (rows ?? []) as Array<Record<string, unknown>>) {
+      const objName = String(row.obj_name);
+      let entry = map.get(objName);
+      if (!entry) {
+        entry = {
+          schema: dbName,
+          name: objName,
+          kind: String(row.obj_type) === 'VIEW' ? 'view' : 'table',
+          columns: [],
+        };
+        map.set(objName, entry);
+      }
+      if (row.col_name) {
+        entry.columns.push({
+          name: String(row.col_name),
+          dataType: String(row.data_type || 'varchar'),
+        });
+      }
+    }
+
+    return {
+      database: dbName,
+      defaultSchema: dbName,
+      objects: [...map.values()],
+    };
   }
 
   async getObjectDefinition(

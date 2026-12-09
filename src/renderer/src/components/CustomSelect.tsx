@@ -17,6 +17,8 @@ interface CustomSelectProps {
   icon?: React.ReactNode;
   minWidth?: string;
   mono?: boolean;
+  variant?: 'default' | 'ghost';
+  align?: 'left' | 'right';
   onChange: (value: string) => void;
 }
 
@@ -29,6 +31,8 @@ export function CustomSelect({
   icon,
   minWidth = '140px',
   mono = false,
+  variant = 'default',
+  align = 'left',
   onChange,
 }: CustomSelectProps): React.JSX.Element {
   const [open, setOpen] = useState(false);
@@ -55,9 +59,14 @@ export function CustomSelect({
   }, [open]);
 
   const current = options.find((o) => o.value === value) ?? null;
+  const isGhost = variant === 'ghost';
 
   return (
-    <div ref={rootRef} className="relative inline-block" style={{ minWidth }}>
+    <div
+      ref={rootRef}
+      className="relative inline-block"
+      style={{ minWidth: isGhost ? undefined : minWidth }}
+    >
       <button
         type="button"
         disabled={disabled}
@@ -65,13 +74,17 @@ export function CustomSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => !disabled && setOpen((o) => !o)}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+        className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 ${
           mono ? 'font-mono-tabular' : ''
         }`}
         style={{
-          backgroundColor: open ? 'var(--bg-hover)' : 'var(--bg-control)',
+          backgroundColor: open
+            ? 'var(--bg-hover)'
+            : isGhost
+              ? 'transparent'
+              : 'var(--bg-control)',
           color: current ? 'var(--text-primary)' : 'var(--text-muted)',
-          border: '1px solid var(--border-hairline)',
+          border: isGhost ? '1px solid transparent' : '1px solid var(--border-hairline)',
         }}
       >
         <span className="flex min-w-0 items-center gap-1.5 truncate">
@@ -104,7 +117,9 @@ export function CustomSelect({
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 z-50 mt-1.5 max-h-64 min-w-full overflow-y-auto rounded-xl p-1 shadow-2xl"
+          className={`absolute ${
+            align === 'right' ? 'right-0' : 'left-0'
+          } z-50 mt-1.5 max-h-64 min-w-48 overflow-y-auto rounded-xl p-1 shadow-2xl`}
           style={{
             backgroundColor: 'var(--bg-popover)',
             border: '1px solid var(--border-popover)',

@@ -97,6 +97,17 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
   );
 
   ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_GET_SCHEMA_BUNDLE,
+    async (_evt, connectionId: string, database: string) => {
+      const driver = await deps.sessions.getMetadataDriver(connectionId);
+      if (driver.getDatabaseSchemaBundle) {
+        return driver.getDatabaseSchemaBundle(database);
+      }
+      return { database, defaultSchema: 'dbo', objects: [] };
+    }
+  );
+
+  ipcMain.handle(
     IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT,
     async (
       _evt,

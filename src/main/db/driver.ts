@@ -2,6 +2,7 @@ import type {
   BatchResultSet,
   CellValue,
   ColumnMeta,
+  DatabaseSchemaBundle,
   DbDialect,
   QueryMessage,
   RowLimitOption,
@@ -33,6 +34,7 @@ export interface DatabaseDriver {
   listSchemas(database: string): Promise<string[]>;
   listObjects(database: string, schema: string): Promise<SchemaObjectSummary[]>;
   listColumns(database: string, schema: string, table: string): Promise<ColumnMeta[]>;
+  getDatabaseSchemaBundle?(database: string): Promise<DatabaseSchemaBundle>;
   getObjectDefinition(
     database: string,
     schema: string,

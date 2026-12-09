@@ -19,6 +19,8 @@ const api: DbVoltApi = {
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_OBJECTS, connectionId, database, schema),
     listColumns: (connectionId, database, schema, table) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_COLUMNS, connectionId, database, schema, table),
+    getSchemaBundle: (connectionId, database) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_GET_SCHEMA_BUNDLE, connectionId, database),
     scriptObject: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT, args),
     peekForeignKeyRow: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_PEEK_FK_ROW, args),
   },

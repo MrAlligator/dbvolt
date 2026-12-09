@@ -178,7 +178,8 @@ body,
 
 .cm-gutters {
   background-color: var(--bg-app) !important;
-  border-right: 1px solid var(--border-hairline) !important;
+  border-right: none !important;
+  padding-right: 6px;
   color: var(--text-muted) !important;
 }
 
@@ -189,4 +190,113 @@ body,
 
 .cm-editor.cm-focused {
   outline: none;
+}
+
+/* Modern Floating Autocomplete Popover (replaces stiff default CodeMirror box) */
+.cm-tooltip.cm-tooltip-autocomplete {
+  background-color: var(--bg-popover) !important;
+  border: 1px solid var(--border-popover) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28) !important;
+  padding: 5px !important;
+  overflow: hidden !important;
+  font-family: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: inherit !important;
+  max-height: 270px !important;
+  min-width: 270px !important;
+  padding: 0 !important;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 6px 10px !important;
+  margin: 1px 0 !important;
+  border-radius: 8px !important;
+  color: var(--text-secondary) !important;
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background-color: var(--accent-soft) !important;
+  color: var(--text-primary) !important;
+}
+
+.cm-completionMatchedText {
+  text-decoration: none !important;
+  font-weight: 700 !important;
+  color: var(--accent-text) !important;
+}
+
+.cm-completionDetail {
+  margin-left: auto !important;
+  padding-left: 14px !important;
+  font-style: normal !important;
+  font-size: 11px !important;
+  color: var(--text-muted) !important;
+  opacity: 0.9;
+}
+
+.cm-completionIcon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 20px !important;
+  height: 17px !important;
+  padding: 0 !important;
+  border-radius: 5px !important;
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  font-style: normal !important;
+  opacity: 1 !important;
+  flex-shrink: 0;
+}
+
+.cm-completionIcon::after {
+  content: "SQL" !important;
+}
+
+.cm-completionIcon-class {
+  background-color: rgba(96, 165, 250, 0.16);
+  color: #60a5fa;
+}
+.cm-completionIcon-class::after {
+  content: "TBL" !important;
+}
+
+.cm-completionIcon-interface {
+  background-color: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+}
+.cm-completionIcon-interface::after {
+  content: "VW" !important;
+}
+
+.cm-completionIcon-property {
+  background-color: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+.cm-completionIcon-property::after {
+  content: "COL" !important;
+}
+
+.cm-completionIcon-function {
+  background-color: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
+.cm-completionIcon-function::after {
+  content: "FN" !important;
+}
+
+.cm-completionIcon-keyword {
+  background-color: var(--bg-hover);
+  color: var(--text-muted);
+}
+.cm-completionIcon-keyword::after {
+  content: "SQL" !important;
 }

@@ -4,9 +4,11 @@ import type {
   CellValue,
   ColumnMeta,
   ConnectionProfile,
+  DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
   RowLimitOption,
+  SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { mapErrorLine } from '../sql/batch-lexer';
@@ -334,6 +336,69 @@ export class MssqlDriver implements DatabaseDriver {
 
     this.fkCache.set(`${database}.${schema}.${table}`, fkMap);
     return cols;
+  }
+
+  async getDatabaseSchemaBundle(database: string): Promise<DatabaseSchemaBundle> {
+    const dbName = database || this.profile.database || 'master';
+    const pool = await this.getMetadataPool();
+    const dbQ = quoteIdentifier('mssql', dbName);
+    const req = pool.request();
+    req.arrayRowMode = true;
+
+    const res = await req.query(
+      `SELECT
+         s.name AS schema_name,
+         o.name AS obj_name,
+         o.type AS obj_type,
+         c.name AS col_name,
+         t.name AS type_name
+       FROM ${dbQ}.sys.objects o
+       INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+       LEFT JOIN ${dbQ}.sys.columns c ON c.object_id = o.object_id
+       LEFT JOIN ${dbQ}.sys.types t ON t.user_type_id = c.user_type_id
+       WHERE o.is_ms_shipped = 0
+         AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+       ORDER BY s.name ASC, o.name ASC, c.column_id ASC;`
+    );
+
+    const map = new Map<string, SchemaBundleObject>();
+    for (const row of res.recordsets?.[0] ?? []) {
+      const schemaName = String(row[0]);
+      const objName = String(row[1]);
+      const rawType = String(row[2]).trim();
+      const colName = row[3] !== null && row[3] !== undefined ? String(row[3]) : null;
+      const typeName = row[4] !== null && row[4] !== undefined ? String(row[4]) : 'sql_variant';
+
+      const key = `${schemaName}.${objName}`;
+      let entry = map.get(key);
+      if (!entry) {
+        let kind: SchemaObjectSummary['kind'] = 'table';
+        if (rawType === 'V') kind = 'view';
+        else if (rawType === 'P') kind = 'procedure';
+        else if (rawType === 'FN' || rawType === 'IF' || rawType === 'TF') kind = 'function';
+
+        entry = {
+          schema: schemaName,
+          name: objName,
+          kind,
+          columns: [],
+        };
+        map.set(key, entry);
+      }
+
+      if (colName && (entry.kind === 'table' || entry.kind === 'view')) {
+        entry.columns.push({
+          name: colName,
+          dataType: typeName,
+        });
+      }
+    }
+
+    return {
+      database: dbName,
+      defaultSchema: 'dbo',
+      objects: [...map.values()],
+    };
   }
 
   async getObjectDefinition(

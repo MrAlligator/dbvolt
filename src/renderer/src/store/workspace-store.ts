@@ -6,6 +6,7 @@ import type {
   ColumnMeta,
   ConnectionInput,
   ConnectionProfile,
+  DatabaseSchemaBundle,
   DbVoltApi,
   ForeignKeyRef,
   OpenTabDraft,
@@ -70,6 +71,8 @@ export interface WorkspaceState {
   schemasByDb: Record<string, string[]>;
   objectsBySchema: Record<string, SchemaObjectSummary[]>;
   columnsByTable: Record<string, ColumnMeta[]>;
+  schemaBundles: Record<string, DatabaseSchemaBundle>;
+  schemaBundleLoading: Record<string, boolean>;
   explorerLoading: Record<string, boolean>;
   explorerErrors: Record<string, string>;
 
@@ -118,6 +121,11 @@ export interface WorkspaceState {
     table: string,
     force?: boolean
   ): Promise<ColumnMeta[]>;
+  loadSchemaBundle(
+    connectionId: string,
+    database: string,
+    force?: boolean
+  ): Promise<DatabaseSchemaBundle | null>;
 
   openNewTab(init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>): string;
   setActiveTab(tabId: string): void;
@@ -332,6 +340,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     schemasByDb: {},
     objectsBySchema: {},
     columnsByTable: {},
+    schemaBundles: {},
+    schemaBundleLoading: {},
     explorerLoading: {},
     explorerErrors: {},
 
@@ -467,6 +477,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           schemasByDb: isEditingExisting ? filterMap(state.schemasByDb) : state.schemasByDb,
           objectsBySchema: isEditingExisting ? filterMap(state.objectsBySchema) : state.objectsBySchema,
           columnsByTable: isEditingExisting ? filterMap(state.columnsByTable) : state.columnsByTable,
+          schemaBundles: isEditingExisting ? filterMap(state.schemaBundles) : state.schemaBundles,
           tabs: state.tabs.map((t) => {
             if (t.connectionId === null) {
               return { ...t, connectionId: saved.id, database: saved.database };
@@ -629,6 +640,42 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       } catch {
         set((s) => ({ explorerLoading: { ...s.explorerLoading, [loadKey]: false } }));
         return [];
+      }
+    },
+
+    async loadSchemaBundle(
+      connectionId: string,
+      database: string,
+      force = false
+    ): Promise<DatabaseSchemaBundle | null> {
+      const api = getApi();
+      if (!api.explorer.getSchemaBundle) {
+        return null;
+      }
+      const cacheKey = `${connectionId}::${database}`;
+      const existing = get().schemaBundles[cacheKey];
+      if (existing && !force) {
+        return existing;
+      }
+      if (get().schemaBundleLoading[cacheKey]) {
+        return existing ?? null;
+      }
+
+      set((s) => ({
+        schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: true },
+      }));
+      try {
+        const bundle = await api.explorer.getSchemaBundle(connectionId, database);
+        set((s) => ({
+          schemaBundles: { ...s.schemaBundles, [cacheKey]: bundle },
+          schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+        }));
+        return bundle;
+      } catch {
+        set((s) => ({
+          schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+        }));
+        return null;
       }
     },
 

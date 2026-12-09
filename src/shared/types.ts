@@ -99,6 +99,16 @@ export interface SchemaObjectSummary {
   kind: 'table' | 'view' | 'procedure' | 'function';
 }
 
+export interface SchemaBundleObject extends SchemaObjectSummary {
+  columns: ColumnMeta[];
+}
+
+export interface DatabaseSchemaBundle {
+  database: string;
+  defaultSchema: string;
+  objects: SchemaBundleObject[];
+}
+
 export interface OpenTabDraft {
   id: string;
   title: string;
@@ -123,6 +133,7 @@ export interface DbVoltApi {
     listSchemas(connectionId: string, database: string): Promise<string[]>;
     listObjects(connectionId: string, database: string, schema: string): Promise<SchemaObjectSummary[]>;
     listColumns(connectionId: string, database: string, schema: string, table: string): Promise<ColumnMeta[]>;
+    getSchemaBundle?(connectionId: string, database: string): Promise<DatabaseSchemaBundle>;
     scriptObject(args: {
       connectionId: string;
       database: string;
