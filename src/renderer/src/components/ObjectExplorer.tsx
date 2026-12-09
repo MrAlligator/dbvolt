@@ -1,27 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
-  ArrowRightCircle,
-  BookOpen,
-  Braces,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsLeft,
-  Clock,
-  Code2,
   Columns3,
-  Copy,
   Database,
-  Download,
-  Edit3,
-  ExternalLink,
-  Eye,
-  FileCode2,
-  FilePlus2,
-  FileText,
-  FolderOpen,
+  Folder,
   FolderPlus,
   FolderTree,
   HardDrive,
@@ -30,39 +16,29 @@ import {
   Layers,
   Link2,
   ListFilter,
-  Lock,
+  Loader2,
+  LocateFixed,
   MoreHorizontal,
   Pin,
-  PinOff,
-  Plus,
-  Puzzle,
   RefreshCw,
   Search,
-  Server,
   Settings2,
-  SlidersHorizontal,
-  Table2,
-  Trash2,
+  Sparkles,
+  Unplug,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
-import { buildConnectionUrl } from '../../../shared/connection-url';
 import {
-  buildDiagnosticQuery,
   formatConnectionSubtitle,
   getAdministerItemsForDialect,
   getSystemInfoItemsForDialect,
   type DiagnosticKind,
 } from '../../../shared/db-diagnostics';
-import {
-  formatResultSetCsv,
-  formatResultSetJson,
-} from '../../../shared/export-formatters';
-import { qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
+import { qualifyObject } from '../../../shared/sql-mutations';
 import type {
-  BatchResultSet,
   ColumnMeta,
+  ConnectionEnvironment,
   ConnectionProfile,
   DbDialect,
   SchemaObjectSummary,
@@ -70,16 +46,41 @@ import type {
 import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import {
-  buildCloneTableStatement,
+  buildCreateDatabaseStatement,
+  buildNewObjectTemplateSql,
+  dialectUsesSchemas,
+  groupSchemaObjectsByCategory,
+  type ExplorerCategoryKind,
+} from './explorer-tree';
+import {
   buildDdlActionStatement,
   buildMarkdownDataDictionary,
   buildRenameTableStatement,
   buildTableCrudScript,
-  formatRowsAsSqlInserts,
+  DBVOLT_DRAG_META_MIME,
+  DBVOLT_DRAG_SQL_MIME,
+  formatDragSqlIdentifier,
   generateCodeModel,
   type CodeModelTarget,
+  type DragMetaPayload,
   type TableCrudMode,
 } from '../utils/explorer-actions';
+import {
+  exportFullObjectDataChunked,
+  runBatchedWithProgress,
+} from '../utils/explorer-export';
+import {
+  listUnindexedDatabases,
+  searchCatalogBundles,
+  type CatalogSearchHit,
+} from '../utils/explorer-search';
+import {
+  computeKeyboardTreeAction,
+  computeLocateTabExpansion,
+  groupConnectionsByFolder,
+  planHydrationTargets,
+  type KeyboardTreeNodeDescriptor,
+} from '../utils/explorer-tree-model';
 import {
   applyObjectMutationsWithFallback,
   fetchObjectDataWithFallback,
@@ -88,132 +89,28 @@ import {
   type SchemaTriggerInfo,
   type TableIndexInfo,
 } from '../utils/object-data-client';
+import { ExplorerContextMenu } from './ExplorerContextMenu';
 import {
-  ExplorerContextMenu,
-  type ExplorerMenuEntry,
-} from './ExplorerContextMenu';
-import {
-  buildCreateDatabaseStatement,
-  buildNewObjectTemplateSql,
-  dialectUsesSchemas,
-  groupSchemaObjectsByCategory,
-  type ExplorerCategoryKind,
-} from './explorer-tree';
+  buildExplorerMenuEntries,
+  getDiagnosticNodeLabel,
+  renderDiagnosticNodeIcon,
+  renderObjectKindIcon,
+  type ExplorerContextTarget,
+  type ExplorerPromptConfig,
+  type PendingExplorerSqlPreview,
+} from './explorer-menu-builder';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
-type ExplorerContextTarget =
-  | { nodeType: 'connection'; x: number; y: number; connection: ConnectionProfile }
-  | { nodeType: 'databasesGroup'; x: number; y: number; connection: ConnectionProfile; groupKey: string }
-  | { nodeType: 'database'; x: number; y: number; connection: ConnectionProfile; database: string }
-  | { nodeType: 'schema'; x: number; y: number; connection: ConnectionProfile; database: string; schema: string }
-  | {
-      nodeType: 'category';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      category: ExplorerCategoryKind | 'trigger';
-      nodeKey: string;
-    }
-  | {
-      nodeType: 'object';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      object: SchemaObjectSummary;
-    }
-  | {
-      nodeType: 'triggerItem';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      trigger: SchemaTriggerInfo;
-    }
-  | {
-      nodeType: 'tableSubGroup';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      table: string;
-      subKind: 'columns' | 'indexes' | 'foreignKeys';
-      nodeKey: string;
-    }
-  | {
-      nodeType: 'columnItem';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      table: string;
-      column: ColumnMeta;
-    }
-  | {
-      nodeType: 'indexItem';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      table: string;
-      index: TableIndexInfo;
-    }
-  | {
-      nodeType: 'fkItem';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      schema: string;
-      table: string;
-      column: ColumnMeta;
-    }
-  | {
-      nodeType: 'adminGroup';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      groupKey: string;
-    }
-  | {
-      nodeType: 'sysGroup';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      groupKey: string;
-    }
-  | {
-      nodeType: 'diagnosticItem';
-      x: number;
-      y: number;
-      connection: ConnectionProfile;
-      database: string;
-      diagKind: DiagnosticKind;
-    };
-
-interface PromptModalState {
-  title: string;
-  placeholder: string;
-  initialValue: string;
-  onSubmitName: (value: string) => void;
+interface ExplorerStatusBanner {
+  kind: 'progress' | 'success' | 'warning' | 'error';
+  text: string;
 }
 
-interface PendingSqlPreviewState {
-  connection: ConnectionProfile;
-  database: string;
-  statements: string[];
-  transactional: boolean;
-  nonTransactionalWarning?: boolean;
-  onSuccess?: () => Promise<void> | void;
+interface InteractiveNodeMeta extends KeyboardTreeNodeDescriptor {
+  onToggle?: () => void;
+  onActivate?: () => void;
+  onRename?: () => void;
+  onDelete?: () => void;
 }
 
 const EXPANDED_STORAGE_KEY = 'dbvolt:explorer-expanded';
@@ -252,7 +149,7 @@ function downloadFile(filename: string, content: string, mime: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const DIALECT_DOT: Record<ConnectionProfile['dialect'], string> = {
+const DIALECT_DOT: Record<DbDialect, string> = {
   mssql: '#60a5fa',
   postgres: '#818cf8',
   mysql: '#38bdf8',
@@ -266,26 +163,35 @@ const DIALECT_SHORT_TAG: Record<DbDialect, string> = {
   sqlite: 'SL',
 };
 
-const CATEGORY_COLOR: Record<ExplorerCategoryKind, string> = {
-  table: '#60a5fa',
-  view: '#c084fc',
-  procedure: '#fbbf24',
-  function: '#34d399',
+const ENV_BADGE: Record<
+  ConnectionEnvironment,
+  { short: string; bg: string; fg: string; border: string }
+> = {
+  local: {
+    short: 'LOCAL',
+    bg: 'rgba(52, 211, 153, 0.14)',
+    fg: '#34d399',
+    border: 'rgba(52, 211, 153, 0.35)',
+  },
+  dev: {
+    short: 'DEV',
+    bg: 'rgba(56, 189, 248, 0.14)',
+    fg: '#38bdf8',
+    border: 'rgba(56, 189, 248, 0.35)',
+  },
+  staging: {
+    short: 'STG',
+    bg: 'rgba(251, 191, 36, 0.14)',
+    fg: '#fbbf24',
+    border: 'rgba(251, 191, 36, 0.35)',
+  },
+  production: {
+    short: 'PROD',
+    bg: 'rgba(244, 63, 94, 0.16)',
+    fg: '#fb7185',
+    border: 'rgba(244, 63, 94, 0.45)',
+  },
 };
-
-function renderObjectKindIcon(kind: ExplorerCategoryKind): React.JSX.Element {
-  const color = CATEGORY_COLOR[kind];
-  switch (kind) {
-    case 'table':
-      return <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
-    case 'view':
-      return <Eye className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
-    case 'procedure':
-      return <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
-    case 'function':
-      return <Braces className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
-  }
-}
 
 function getCategoryLabel(kind: ExplorerCategoryKind, t: TranslationDictionary): string {
   switch (kind) {
@@ -300,69 +206,11 @@ function getCategoryLabel(kind: ExplorerCategoryKind, t: TranslationDictionary):
   }
 }
 
-function getNewTemplateMenuLabel(kind: ExplorerCategoryKind, t: TranslationDictionary): string {
-  switch (kind) {
-    case 'table':
-      return t.ctxNewTableSql;
-    case 'view':
-      return t.ctxNewViewSql;
-    case 'procedure':
-      return t.ctxNewProcedureSql;
-    case 'function':
-      return t.ctxNewFunctionSql;
-  }
-}
-
-function getDiagnosticNodeLabel(
-  dialect: DbDialect,
-  kind: DiagnosticKind,
-  t: TranslationDictionary
-): string {
-  switch (kind) {
-    case 'databaseOverview':
-      return t.treeDatabaseOverview;
-    case 'sessions':
-      return t.treeSessionManager;
-    case 'locks':
-      return t.treeLockManager;
-    case 'jobs':
-      return t.treeJobsEvents;
-    case 'serverProperties':
-      return t.treeServerProperties;
-    case 'encodings':
-      return t.treeEncodings;
-    case 'collations':
-      return t.treeCollations;
-    case 'extensions':
-      if (dialect === 'postgres') return t.treeExtensionsPg;
-      if (dialect === 'mssql') return t.treeServerConfigsMssql;
-      if (dialect === 'mysql') return t.treeStorageEnginesMysql;
-      return t.treeCompileOptionsSqlite;
-    case 'availableExtensions':
-      if (dialect === 'postgres') return t.treeAvailableExtensionsPg;
-      return t.treePluginsMysql;
-  }
-}
-
-function renderDiagnosticNodeIcon(kind: DiagnosticKind): React.JSX.Element {
-  switch (kind) {
-    case 'databaseOverview':
-      return <HardDrive className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />;
-    case 'sessions':
-      return <Activity className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />;
-    case 'locks':
-      return <Lock className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />;
-    case 'jobs':
-      return <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: '#a78bfa' }} />;
-    case 'serverProperties':
-      return <Server className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />;
-    case 'encodings':
-    case 'collations':
-      return <Layers className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />;
-    case 'extensions':
-    case 'availableExtensions':
-      return <Puzzle className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />;
-  }
+function attachSqlDragData(e: React.DragEvent, payload: DragMetaPayload): void {
+  e.dataTransfer.effectAllowed = 'copy';
+  e.dataTransfer.setData(DBVOLT_DRAG_SQL_MIME, payload.sql);
+  e.dataTransfer.setData(DBVOLT_DRAG_META_MIME, JSON.stringify(payload));
+  e.dataTransfer.setData('text/plain', payload.sql);
 }
 
 export function ObjectExplorer(): React.JSX.Element {
@@ -374,13 +222,14 @@ export function ObjectExplorer(): React.JSX.Element {
   const schemasByDb = useWorkspaceStore((s) => s.schemasByDb);
   const objectsBySchema = useWorkspaceStore((s) => s.objectsBySchema);
   const columnsByTable = useWorkspaceStore((s) => s.columnsByTable);
+  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const explorerLoading = useWorkspaceStore((s) => s.explorerLoading);
   const explorerErrors = useWorkspaceStore((s) => s.explorerErrors);
+  const disconnectedConnectionIds = useWorkspaceStore((s) => s.disconnectedConnectionIds);
 
   const openConnectionModal = useWorkspaceStore((s) => s.openConnectionModal);
-  const setConnectionDefaultDatabase = useWorkspaceStore(
-    (s) => s.setConnectionDefaultDatabase
-  );
+  const updateConnectionMeta = useWorkspaceStore((s) => s.updateConnectionMeta);
+  const disconnectConnection = useWorkspaceStore((s) => s.disconnectConnection);
   const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
   const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
@@ -413,6 +262,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const [fullMenu, setFullMenu] = useState<boolean>(() =>
     loadStoredJson<boolean>(FULL_MENU_STORAGE_KEY, true)
   );
+  const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
   const [menu, setMenu] = useState<ExplorerContextTarget | null>(null);
 
   const [indexesByTable, setIndexesByTable] = useState<Record<string, TableIndexInfo[]>>({});
@@ -420,18 +270,44 @@ export function ObjectExplorer(): React.JSX.Element {
     Record<string, SchemaTriggerInfo[]>
   >({});
 
-  // Reusable input prompt modal (Create DB, Create Schema, Rename Table, Clone Table)
-  const [promptModal, setPromptModal] = useState<PromptModalState | null>(null);
+  const [promptModal, setPromptModal] = useState<ExplorerPromptConfig | null>(null);
   const [promptInput, setPromptInput] = useState('');
-
-  // Reusable transactional/DDL SQL Preview confirmation modal
-  const [pendingPreview, setPendingPreview] = useState<PendingSqlPreviewState | null>(
+  const [pendingPreview, setPendingPreview] = useState<PendingExplorerSqlPreview | null>(
     null
   );
+  const [statusBanner, setStatusBanner] = useState<ExplorerStatusBanner | null>(null);
 
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const treeScrollRef = useRef<HTMLDivElement | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevConnIdsRef = useRef<Set<string>>(new Set(connections.map((c) => c.id)));
   const hydratedStoredTreeRef = useRef(false);
+
+  const showStatus = (banner: ExplorerStatusBanner, autoClearMs?: number): void => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusBanner(banner);
+    if (autoClearMs) {
+      statusTimerRef.current = setTimeout(() => {
+        setStatusBanner(null);
+      }, autoClearMs);
+    }
+  };
+
+  const runExplorerTask = async (
+    initialProgress: string,
+    work: () => Promise<void>
+  ): Promise<void> => {
+    showStatus({ kind: 'progress', text: initialProgress });
+    try {
+      await work();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showStatus({ kind: 'error', text: msg });
+    }
+  };
 
   useEffect(() => {
     saveStoredJson(EXPANDED_STORAGE_KEY, expanded);
@@ -446,16 +322,104 @@ export function ObjectExplorer(): React.JSX.Element {
     saveStoredJson(FULL_MENU_STORAGE_KEY, next);
   };
 
-  // Re-hydrate data for any persisted expanded nodes once connections load
+  const scrollTreeKeyIntoView = (nodeKey: string): void => {
+    setTimeout(() => {
+      const container = treeScrollRef.current;
+      if (!container) return;
+      const nodes = container.querySelectorAll<HTMLElement>('[data-tree-key]');
+      for (const el of nodes) {
+        if (el.dataset.treeKey === nodeKey) {
+          el.scrollIntoView({ block: 'nearest' });
+          break;
+        }
+      }
+    }, 25);
+  };
+
+  const loadTableMetadataForTree = async (
+    conn: ConnectionProfile,
+    database: string,
+    schema: string,
+    table: string,
+    force = false
+  ): Promise<void> => {
+    const tblKey = `${conn.id}::${database}::${schema}::${table}`;
+    void loadColumns(conn.id, database, schema, table, force);
+    if (!indexesByTable[tblKey] || force) {
+      const idxList = await fetchTableIndexesWithFallback(window.dbvolt, conn.dialect, {
+        connectionId: conn.id,
+        database,
+        schema,
+        table,
+      });
+      setIndexesByTable((prev) => ({ ...prev, [tblKey]: idxList }));
+    }
+  };
+
+  const loadSchemaTriggersForTree = async (
+    conn: ConnectionProfile,
+    database: string,
+    schema: string,
+    force = false
+  ): Promise<void> => {
+    const schKey = `${conn.id}::${database}::${schema}`;
+    if (!triggersBySchema[schKey] || force) {
+      const list = await fetchSchemaTriggersWithFallback(window.dbvolt, conn.dialect, {
+        connectionId: conn.id,
+        database,
+        schema,
+      });
+      setTriggersBySchema((prev) => ({ ...prev, [schKey]: list }));
+    }
+  };
+
+  // Audit Fix #1: Deep startup re-hydration of persisted expanded Connections -> DBs -> Schemas -> Objects -> Table Columns/Indexes
   useEffect(() => {
     if (hydratedStoredTreeRef.current || connections.length === 0) return;
     hydratedStoredTreeRef.current = true;
-    for (const conn of connections) {
-      if (expanded[`conn:${conn.id}`]) {
-        void loadDatabases(conn.id);
-      }
-    }
-  }, [connections, expanded, loadDatabases]);
+
+    const connById = new Map(connections.map((c) => [c.id, c]));
+    const plan = planHydrationTargets({
+      connections,
+      expanded,
+      disconnectedIds: disconnectedConnectionIds,
+    });
+
+    void (async () => {
+      await Promise.all(plan.connectionIds.map((connId) => loadDatabases(connId)));
+
+      await Promise.all(
+        plan.databases.map(async ({ connId, database }) => {
+          const conn = connById.get(connId);
+          if (!conn) return;
+          void loadSchemaBundle(connId, database);
+          if (dialectUsesSchemas(conn.dialect)) {
+            await loadSchemas(connId, database);
+          }
+        })
+      );
+
+      await Promise.all(
+        plan.schemas.map(async ({ connId, database, schema, includeTriggers }) => {
+          const conn = connById.get(connId);
+          if (!conn) return;
+          await loadObjects(connId, database, schema);
+          if (includeTriggers) {
+            await loadSchemaTriggersForTree(conn, database, schema);
+          }
+        })
+      );
+
+      await Promise.all(
+        plan.tables.map(async ({ connId, database, schema, table }) => {
+          const conn = connById.get(connId);
+          if (!conn) return;
+          await loadTableMetadataForTree(conn, database, schema, table);
+        })
+      );
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connections]);
 
   useEffect(() => {
     const prev = prevConnIdsRef.current;
@@ -464,6 +428,9 @@ export function ObjectExplorer(): React.JSX.Element {
       setExpanded((curr) => {
         const next = { ...curr };
         for (const c of newlyAdded) {
+          if (c.groupName?.trim()) {
+            next[`conngroup:${c.groupName.trim()}`] = true;
+          }
           if (next[`conn:${c.id}`] === undefined) {
             next[`conn:${c.id}`] = true;
             next[`dbsgroup:${c.id}`] = true;
@@ -512,7 +479,7 @@ export function ObjectExplorer(): React.JSX.Element {
     }
   };
 
-  const openPrompt = (cfg: PromptModalState): void => {
+  const openPrompt = (cfg: ExplorerPromptConfig): void => {
     setPromptInput(cfg.initialValue);
     setPromptModal(cfg);
   };
@@ -527,41 +494,20 @@ export function ObjectExplorer(): React.JSX.Element {
     setTimeout(() => filterInputRef.current?.focus(), 20);
   };
 
-  const loadTableMetadataForTree = async (
-    conn: ConnectionProfile,
-    database: string,
-    schema: string,
-    table: string,
-    force = false
-  ): Promise<void> => {
-    const tblKey = `${conn.id}::${database}::${schema}::${table}`;
-    void loadColumns(conn.id, database, schema, table, force);
-    if (!indexesByTable[tblKey] || force) {
-      const idxList = await fetchTableIndexesWithFallback(window.dbvolt, conn.dialect, {
-        connectionId: conn.id,
-        database,
-        schema,
-        table,
-      });
-      setIndexesByTable((prev) => ({ ...prev, [tblKey]: idxList }));
+  const handleRequestDisconnect = (conn: ConnectionProfile): void => {
+    const hasOpenTxOrDirty = tabs.some(
+      (tab) =>
+        tab.connectionId === conn.id &&
+        (tab.hasOpenTransaction || (tab.tabType === 'object' && tab.isDirty))
+    );
+    if (hasOpenTxOrDirty && !window.confirm(t.ctxConfirmDisconnectTx)) {
+      return;
     }
-  };
-
-  const loadSchemaTriggersForTree = async (
-    conn: ConnectionProfile,
-    database: string,
-    schema: string,
-    force = false
-  ): Promise<void> => {
-    const schKey = `${conn.id}::${database}::${schema}`;
-    if (!triggersBySchema[schKey] || force) {
-      const list = await fetchSchemaTriggersWithFallback(window.dbvolt, conn.dialect, {
-        connectionId: conn.id,
-        database,
-        schema,
-      });
-      setTriggersBySchema((prev) => ({ ...prev, [schKey]: list }));
-    }
+    void runExplorerTask(`${t.ctxDisconnect} (${conn.name})...`, async () => {
+      await disconnectConnection(conn.id);
+      setExpanded((prev) => ({ ...prev, [`conn:${conn.id}`]: false }));
+      showStatus({ kind: 'success', text: `${t.disconnectedMsg}: ${conn.name}` }, 3200);
+    });
   };
 
   const refreshDatabaseNode = async (
@@ -613,7 +559,7 @@ export function ObjectExplorer(): React.JSX.Element {
 
   const handleRefreshAll = (): void => {
     for (const conn of connections) {
-      if (expanded[`conn:${conn.id}`]) {
+      if (expanded[`conn:${conn.id}`] && !disconnectedConnectionIds[conn.id]) {
         refreshConnectionTree(conn);
       }
     }
@@ -631,6 +577,7 @@ export function ObjectExplorer(): React.JSX.Element {
     conn: ConnectionProfile,
     dbName: string
   ): Promise<void> => {
+    void loadSchemaBundle(conn.id, dbName);
     if (dialectUsesSchemas(conn.dialect)) {
       const loadedSchemas = await loadSchemas(conn.id, dbName);
       if (loadedSchemas.length === 1) {
@@ -648,6 +595,57 @@ export function ObjectExplorer(): React.JSX.Element {
       void loadObjects(conn.id, dbName, implicitSchema);
       void loadSchemaTriggersForTree(conn, dbName, implicitSchema);
     }
+  };
+
+  // Feature 1: Locate Active Tab in Explorer
+  const handleLocateActiveTab = async (): Promise<void> => {
+    if (!activeTab || !activeTab.connectionId) return;
+    const conn = connections.find((c) => c.id === activeTab.connectionId);
+    if (!conn) return;
+
+    const plan = computeLocateTabExpansion({
+      tab: {
+        tabType: activeTab.tabType,
+        connectionId: activeTab.connectionId,
+        database: activeTab.database,
+        objectTarget: activeTab.objectTarget
+          ? {
+              schema: activeTab.objectTarget.schema,
+              name: activeTab.objectTarget.name,
+              kind: activeTab.objectTarget.objectKind,
+            }
+          : undefined,
+        diagnosticKind: activeTab.diagnosticTarget?.kind,
+      },
+      connection: conn,
+    });
+
+    setExpanded((prev) => {
+      const next = { ...prev };
+      for (const k of plan.keysToExpand) {
+        next[k] = true;
+      }
+      return next;
+    });
+
+    await loadDatabases(conn.id);
+    const db =
+      activeTab.database ||
+      conn.database ||
+      (conn.dialect === 'sqlite' ? 'main' : '');
+
+    if (db && activeTab.tabType === 'object' && activeTab.objectTarget) {
+      if (dialectUsesSchemas(conn.dialect)) {
+        await loadSchemas(conn.id, db);
+        await loadObjects(conn.id, db, activeTab.objectTarget.schema);
+      } else {
+        const implicitSch = conn.dialect === 'sqlite' ? 'main' : db;
+        await loadObjects(conn.id, db, implicitSch);
+      }
+    }
+
+    setSelectedNodeKey(plan.targetNodeKey);
+    scrollTreeKeyIntoView(plan.targetNodeKey);
   };
 
   const openTemplateTab = (
@@ -680,7 +678,6 @@ export function ObjectExplorer(): React.JSX.Element {
     });
   };
 
-  // Async actions for Table & Database exports / code-gen / SQL-gen
   const ensureTableColumns = async (
     connId: string,
     database: string,
@@ -688,6 +685,32 @@ export function ObjectExplorer(): React.JSX.Element {
     table: string
   ): Promise<ColumnMeta[]> => {
     return loadColumns(connId, database, schema, table);
+  };
+
+  const handleScriptObjectToNewTab = async (
+    conn: ConnectionProfile,
+    database: string,
+    schema: string,
+    name: string,
+    kind: ExplorerCategoryKind
+  ): Promise<void> => {
+    await runExplorerTask(`${t.scriptAsCreate}: ${name}...`, async () => {
+      const ddl = await window.dbvolt.explorer.scriptObject({
+        connectionId: conn.id,
+        database,
+        schema,
+        name,
+        kind,
+        scriptKind: 'CREATE',
+      });
+      openNewTab({
+        title: `${name}.sql`,
+        connectionId: conn.id,
+        database,
+        sql: ddl,
+      });
+      setStatusBanner(null);
+    });
   };
 
   const handleTableSqlAction = async (
@@ -699,36 +722,41 @@ export function ObjectExplorer(): React.JSX.Element {
     dest: 'tab' | 'copy' | 'download',
     autoExecute = false
   ): Promise<void> => {
-    const cols = await ensureTableColumns(conn.id, database, schema, table);
-    const sql =
-      mode === 'CREATE'
-        ? await window.dbvolt.explorer.scriptObject({
-            connectionId: conn.id,
-            database,
-            schema,
-            name: table,
-            kind: 'table',
-            scriptKind: 'CREATE',
-          })
-        : buildTableCrudScript(conn.dialect, schema, table, cols, mode);
+    await runExplorerTask(`${t.exportingProgress} ${table}...`, async () => {
+      const cols = await ensureTableColumns(conn.id, database, schema, table);
+      const sql =
+        mode === 'CREATE'
+          ? await window.dbvolt.explorer.scriptObject({
+              connectionId: conn.id,
+              database,
+              schema,
+              name: table,
+              kind: 'table',
+              scriptKind: 'CREATE',
+            })
+          : buildTableCrudScript(conn.dialect, schema, table, cols, mode);
 
-    if (dest === 'copy') {
-      copyText(sql);
-      return;
-    }
-    if (dest === 'download') {
-      downloadFile(`${table}_ddl.sql`, sql, 'text/plain;charset=utf-8');
-      return;
-    }
-    openNewTab({
-      title: `${table}.sql`,
-      connectionId: conn.id,
-      database,
-      sql,
+      if (dest === 'copy') {
+        copyText(sql);
+        showStatus({ kind: 'success', text: `${t.objCopiedSql}: ${table}` }, 2400);
+        return;
+      }
+      if (dest === 'download') {
+        downloadFile(`${table}_ddl.sql`, sql, 'text/plain;charset=utf-8');
+        showStatus({ kind: 'success', text: `${t.exportCompletedMsg}: ${table}_ddl.sql` }, 3000);
+        return;
+      }
+      setStatusBanner(null);
+      openNewTab({
+        title: `${table}.sql`,
+        connectionId: conn.id,
+        database,
+        sql,
+      });
+      if (autoExecute) {
+        await runActiveQuery();
+      }
     });
-    if (autoExecute) {
-      await runActiveQuery();
-    }
   };
 
   const handleGenerateModelAction = async (
@@ -738,17 +766,21 @@ export function ObjectExplorer(): React.JSX.Element {
     table: string,
     lang: CodeModelTarget
   ): Promise<void> => {
-    const cols = await ensureTableColumns(conn.id, database, schema, table);
-    const code = generateCodeModel(table, cols, lang);
-    copyText(code);
-    openNewTab({
-      title: `${table}_model.${lang === 'typescript' ? 'ts' : lang === 'csharp' ? 'cs' : lang}`,
-      connectionId: conn.id,
-      database,
-      sql: `/* Generated ${lang.toUpperCase()} Model (also copied to clipboard) */\n${code}`,
+    await runExplorerTask(`${t.ctxGenerateModel}: ${table}...`, async () => {
+      const cols = await ensureTableColumns(conn.id, database, schema, table);
+      const code = generateCodeModel(table, cols, lang);
+      copyText(code);
+      openNewTab({
+        title: `${table}_model.${lang === 'typescript' ? 'ts' : lang === 'csharp' ? 'cs' : lang}`,
+        connectionId: conn.id,
+        database,
+        sql: `/* Generated ${lang.toUpperCase()} Model (also copied to clipboard) */\n${code}`,
+      });
+      showStatus({ kind: 'success', text: `${t.objCopiedSql}: ${table} (${lang})` }, 2400);
     });
   };
 
+  // Audit Fix #3 & #4: Chunked multi-page export up to 50,000 rows with live row counter & explicit cap warning
   const handleExportTableData = async (
     conn: ConnectionProfile,
     database: string,
@@ -756,35 +788,46 @@ export function ObjectExplorer(): React.JSX.Element {
     table: string,
     format: 'csv' | 'json' | 'sql'
   ): Promise<void> => {
-    const data = await fetchObjectDataWithFallback(window.dbvolt, conn.dialect, {
-      connectionId: conn.id,
-      database,
-      schema,
-      table,
-      page: 1,
-      pageSize: 5000,
-    });
-    const batch: BatchResultSet = {
-      index: 0,
-      columns: data.columns,
-      rows: data.rows,
-      truncated: false,
-      elapsedMs: data.elapsedMs,
-    };
-    if (format === 'csv') {
-      downloadFile(`${table}.csv`, formatResultSetCsv(batch), 'text/csv;charset=utf-8');
-    } else if (format === 'json') {
-      downloadFile(`${table}.json`, formatResultSetJson(batch), 'application/json;charset=utf-8');
-    } else {
-      const sqlInserts = formatRowsAsSqlInserts(
-        conn.dialect,
+    await runExplorerTask(`${t.exportingProgress} ${table}...`, async () => {
+      const result = await exportFullObjectDataChunked({
+        dialect: conn.dialect,
         schema,
         table,
-        data.columns,
-        data.rows
-      );
-      downloadFile(`${table}_insert.sql`, sqlInserts, 'text/plain;charset=utf-8');
-    }
+        format,
+        pageSize: 5000,
+        maxRows: 50000,
+        fetchPage: (page, pageSize) =>
+          fetchObjectDataWithFallback(window.dbvolt, conn.dialect, {
+            connectionId: conn.id,
+            database,
+            schema,
+            table,
+            page,
+            pageSize,
+          }),
+        onProgress: (loadedRows) =>
+          showStatus({
+            kind: 'progress',
+            text: `${t.exportingProgress} ${table} (${loadedRows.toLocaleString()} ${t.rowsUnit})...`,
+          }),
+      });
+
+      downloadFile(result.filename, result.content, result.mime);
+      if (result.capped) {
+        showStatus({
+          kind: 'warning',
+          text: `${result.filename}: ${t.exportCappedWarningMsg}`,
+        });
+      } else {
+        showStatus(
+          {
+            kind: 'success',
+            text: `${t.exportCompletedMsg}: ${result.filename} (${result.rowCount.toLocaleString()} ${t.rowsUnit})`,
+          },
+          3600
+        );
+      }
+    });
   };
 
   const handleExportSingleTableDictionary = async (
@@ -793,67 +836,99 @@ export function ObjectExplorer(): React.JSX.Element {
     schema: string,
     table: string
   ): Promise<void> => {
-    const cols = await ensureTableColumns(conn.id, database, schema, table);
-    const md = buildMarkdownDataDictionary(`${database}.${table}`, [
-      { schema, name: table, columns: cols },
-    ]);
-    downloadFile(`${table}_dictionary.md`, md, 'text/markdown;charset=utf-8');
+    await runExplorerTask(`${t.exportingProgress} ${table}...`, async () => {
+      const cols = await ensureTableColumns(conn.id, database, schema, table);
+      const md = buildMarkdownDataDictionary(`${database}.${table}`, [
+        { schema, name: table, columns: cols },
+      ]);
+      downloadFile(`${table}_dictionary.md`, md, 'text/markdown;charset=utf-8');
+      showStatus({ kind: 'success', text: `${t.exportCompletedMsg}: ${table}_dictionary.md` }, 3200);
+    });
   };
 
+  // Audit Fix #6: Bounded-concurrency batching (5 tables in parallel) with live done/total progress
   const handleExportDatabaseDictionary = async (
     conn: ConnectionProfile,
     database: string,
     onlySchema?: string
   ): Promise<void> => {
-    const bundle = await loadSchemaBundle(conn.id, database, true);
-    const tableSummaries = (bundle?.objects ?? []).filter(
-      (o) =>
-        o.kind === 'table' &&
-        (!onlySchema || o.schema.toLowerCase() === onlySchema.toLowerCase())
-    );
-    const tablesWithCols: Array<{ schema: string; name: string; columns: ColumnMeta[] }> = [];
-    for (const tbl of tableSummaries) {
-      const cols = await loadColumns(conn.id, database, tbl.schema, tbl.name);
-      tablesWithCols.push({ schema: tbl.schema, name: tbl.name, columns: cols });
-    }
     const label = onlySchema ? `${database}.${onlySchema}` : database;
-    const md = buildMarkdownDataDictionary(label, tablesWithCols);
-    downloadFile(`${label}_dictionary.md`, md, 'text/markdown;charset=utf-8');
+    await runExplorerTask(`${t.exportingProgress} ${label}...`, async () => {
+      const bundle = await loadSchemaBundle(conn.id, database, true);
+      const tableSummaries = (bundle?.objects ?? []).filter(
+        (o) =>
+          o.kind === 'table' &&
+          (!onlySchema || o.schema.toLowerCase() === onlySchema.toLowerCase())
+      );
+
+      const tablesWithCols = await runBatchedWithProgress(
+        tableSummaries,
+        5,
+        async (tbl) => {
+          const cols = await loadColumns(conn.id, database, tbl.schema, tbl.name);
+          return { schema: tbl.schema, name: tbl.name, columns: cols };
+        },
+        (done, total) =>
+          showStatus({
+            kind: 'progress',
+            text: `${t.exportingProgress} ${label} (${done}/${total})...`,
+          })
+      );
+
+      const md = buildMarkdownDataDictionary(label, tablesWithCols);
+      downloadFile(`${label}_dictionary.md`, md, 'text/markdown;charset=utf-8');
+      showStatus({ kind: 'success', text: `${t.exportCompletedMsg}: ${label}_dictionary.md` }, 3600);
+    });
   };
 
   const handleExportDatabaseDdl = async (
     conn: ConnectionProfile,
     database: string
   ): Promise<void> => {
-    const bundle = await loadSchemaBundle(conn.id, database, true);
-    const scripts: string[] = [`-- Database DDL Export: ${database}`];
-    for (const obj of bundle?.objects ?? []) {
-      const ddl = await window.dbvolt.explorer.scriptObject({
-        connectionId: conn.id,
-        database,
-        schema: obj.schema,
-        name: obj.name,
-        kind: obj.kind,
-        scriptKind: 'CREATE',
-      });
-      scripts.push(ddl);
-    }
-    downloadFile(`${database}_schema.sql`, scripts.join('\n\n'), 'text/plain;charset=utf-8');
+    await runExplorerTask(`${t.exportingProgress} ${database} DDL...`, async () => {
+      const bundle = await loadSchemaBundle(conn.id, database, true);
+      const objects = bundle?.objects ?? [];
+      const ddls = await runBatchedWithProgress(
+        objects,
+        5,
+        async (obj) =>
+          window.dbvolt.explorer.scriptObject({
+            connectionId: conn.id,
+            database,
+            schema: obj.schema,
+            name: obj.name,
+            kind: obj.kind,
+            scriptKind: 'CREATE',
+          }),
+        (done, total) =>
+          showStatus({
+            kind: 'progress',
+            text: `${t.exportingProgress} ${database} DDL (${done}/${total})...`,
+          })
+      );
+
+      const scripts = [`-- Database DDL Export: ${database}`, ...ddls];
+      downloadFile(`${database}_schema.sql`, scripts.join('\n\n'), 'text/plain;charset=utf-8');
+      showStatus({ kind: 'success', text: `${t.exportCompletedMsg}: ${database}_schema.sql` }, 3600);
+    });
   };
 
   const handleExecuteSqlFileOnDb = async (
     conn: ConnectionProfile,
     database: string
   ): Promise<void> => {
-    const opened = await window.dbvolt.files.openSql();
-    if (!opened) return;
-    const parts = opened.filePath.split(/[/\\]/);
-    openNewTab({
-      title: parts[parts.length - 1] || 'script.sql',
-      connectionId: conn.id,
-      database,
-      sql: opened.content,
-      filePath: opened.filePath,
+    await runExplorerTask(`${t.ctxExecuteSqlFile}`, async () => {
+      const opened = await window.dbvolt.files.openSql();
+      setStatusBanner(null);
+      if (!opened) return;
+      const parts = opened.filePath.split(/[/\\]/);
+      openNewTab({
+        title: parts[parts.length - 1] || 'script.sql',
+        connectionId: conn.id,
+        database,
+        sql: opened.content,
+        filePath: opened.filePath,
+      });
     });
   };
 
@@ -906,1671 +981,204 @@ export function ObjectExplorer(): React.JSX.Element {
     });
   };
 
-  // Build context menu entries dynamically for EVERY tree node type!
-  const buildMenuEntries = (ctx: ExplorerContextTarget): ExplorerMenuEntry[] => {
-    if (ctx.nodeType === 'connection') {
-      const c = ctx.connection;
-      const firstDb = c.database || databasesByConn[c.id]?.[0] || '';
-      const connUrl = buildConnectionUrl({
-        dialect: c.dialect,
-        host: c.host,
-        port: c.port,
-        username: c.username,
-        database: c.database,
-        ssl: c.ssl,
-        authType: c.authType,
-        sqlitePath: c.sqlitePath,
-      });
-
-      return [
-        {
-          kind: 'item',
-          id: 'new-query',
-          label: t.ctxNewQueryHere,
-          icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-          shortcut: 'Ctrl+T',
-          bold: true,
-          onSelect: () => openNewTab({ connectionId: c.id, database: firstDb || null }),
-        },
-        {
-          kind: 'item',
-          id: 'copy-conn-info',
-          label: t.ctxCopyConnInfo,
-          icon: <Link2 className="h-3.5 w-3.5" />,
-          children: [
-            {
-              kind: 'item',
-              id: 'copy-url',
-              label: t.ctxCopyConnUrl,
-              onSelect: () => copyText(connUrl),
-            },
-            {
-              kind: 'item',
-              id: 'copy-host',
-              label: t.ctxCopyPlainName,
-              onSelect: () => copyText(formatConnectionSubtitle(c)),
-            },
-          ],
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'srv-props',
-          label: t.treeServerProperties,
-          icon: <Server className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
-          onSelect: () => openDiagnosticView(c, firstDb, 'serverProperties'),
-        },
-        {
-          kind: 'item',
-          id: 'srv-sessions',
-          label: t.treeSessionManager,
-          icon: <Activity className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />,
-          compactHidden: true,
-          onSelect: () => openDiagnosticView(c, firstDb, 'sessions'),
-        },
-        {
-          kind: 'item',
-          id: 'srv-locks',
-          label: t.treeLockManager,
-          icon: <Lock className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
-          compactHidden: true,
-          onSelect: () => openDiagnosticView(c, firstDb, 'locks'),
-        },
-        ...(c.dialect !== 'sqlite'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'create-db',
-                label: t.ctxCreateDatabase,
-                icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-                onSelect: () => promptCreateDatabase(c),
-              },
-            ]
-          : []),
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-conn',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          shortcut: 'F5',
-          onSelect: () => {
-            setExpanded((prev) => ({
-              ...prev,
-              [`conn:${c.id}`]: true,
-              [`dbsgroup:${c.id}`]: true,
-            }));
-            refreshConnectionTree(c);
+  const promptRenameTable = (
+    conn: ConnectionProfile,
+    database: string,
+    schema: string,
+    oldName: string
+  ): void => {
+    openPrompt({
+      title: `${t.ctxRenameTable} (${oldName})`,
+      placeholder: oldName,
+      initialValue: oldName,
+      onSubmitName: (newName) => {
+        if (newName.trim() === oldName) return;
+        setPendingPreview({
+          connection: conn,
+          database,
+          statements: [buildRenameTableStatement(conn.dialect, schema, oldName, newName)],
+          transactional: conn.dialect !== 'mysql',
+          onSuccess: async () => {
+            await loadObjects(conn.id, database, schema, true);
+            void loadSchemaBundle(conn.id, database, true);
           },
-        },
-        {
-          kind: 'item',
-          id: 'edit-conn',
-          label: t.editConnectionTitle,
-          icon: <Settings2 className="h-3.5 w-3.5" />,
-          onSelect: () => openConnectionModal(c),
-        },
-        {
-          kind: 'item',
-          id: 'dup-conn',
-          label: t.duplicateBtn,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => void duplicateConnection(c.id),
-        },
-        {
-          kind: 'item',
-          id: 'del-conn',
-          label: t.deleteBtn,
-          icon: <Trash2 className="h-3.5 w-3.5" />,
-          danger: true,
-          onSelect: () => {
-            if (window.confirm(t.ctxConfirmDeleteConn)) {
-              void deleteConnection(c.id);
-            }
-          },
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'databasesGroup') {
-      const c = ctx.connection;
-      const isOpen = expanded[ctx.groupKey] ?? true;
-      return [
-        {
-          kind: 'item',
-          id: 'toggle-dbs',
-          label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
-          icon: <HardDrive className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />,
-          onSelect: () =>
-            setExpanded((prev) => ({ ...prev, [ctx.groupKey]: !isOpen })),
-        },
-        ...(c.dialect !== 'sqlite'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'create-db',
-                label: t.ctxCreateDatabase,
-                icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-                bold: true,
-                onSelect: () => promptCreateDatabase(c),
-              },
-            ]
-          : []),
-        {
-          kind: 'item',
-          id: 'search-dbs',
-          label: t.ctxSearchInTree,
-          icon: <Search className="h-3.5 w-3.5" />,
-          onSelect: () => focusSidebarFilter(),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-dbs',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          shortcut: 'F5',
-          onSelect: () => void loadDatabases(c.id, true),
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'database') {
-      const { connection: c, database: db } = ctx;
-      const pinKey = `pin:db:${c.id}::${db}`;
-      const isPinned = Boolean(pinnedMap[pinKey]);
-      const isDefaultDb = c.database === db;
-      const defaultSch =
-        c.dialect === 'mssql'
-          ? 'dbo'
-          : c.dialect === 'postgres'
-            ? 'public'
-            : c.dialect === 'sqlite'
-              ? 'main'
-              : db;
-      const connUrl = buildConnectionUrl({
-        dialect: c.dialect,
-        host: c.host,
-        port: c.port,
-        username: c.username,
-        database: db,
-        ssl: c.ssl,
-        authType: c.authType,
-        sqlitePath: c.sqlitePath,
-      });
-
-      return [
-        {
-          kind: 'item',
-          id: 'pin-db',
-          label: isPinned ? t.ctxUnpin : t.ctxPin,
-          icon: isPinned ? (
-            <PinOff className="h-3.5 w-3.5" />
-          ) : (
-            <Pin className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
-          ),
-          onSelect: () => togglePin(pinKey),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'copy-db-name',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          children: [
-            {
-              kind: 'item',
-              id: 'cp-plain',
-              label: `${t.ctxCopyPlainName} (${db})`,
-              onSelect: () => copyText(db),
-            },
-            {
-              kind: 'item',
-              id: 'cp-quoted',
-              label: `${t.ctxCopyQuotedName} (${quoteIdent(c.dialect, db)})`,
-              onSelect: () => copyText(quoteIdent(c.dialect, db)),
-            },
-          ],
-        },
-        {
-          kind: 'item',
-          id: 'copy-db-conn',
-          label: t.ctxCopyConnInfo,
-          icon: <Link2 className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          children: [
-            {
-              kind: 'item',
-              id: 'cp-url',
-              label: t.ctxCopyConnUrl,
-              onSelect: () => copyText(connUrl),
-            },
-            {
-              kind: 'item',
-              id: 'cp-json',
-              label: t.ctxCopyHostDbJson,
-              onSelect: () =>
-                copyText(
-                  JSON.stringify(
-                    {
-                      connection: c.name,
-                      dialect: c.dialect,
-                      host: c.host || 'localhost',
-                      port: c.port,
-                      database: db,
-                    },
-                    null,
-                    2
-                  )
-                ),
-            },
-          ],
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'browse-db',
-          label: t.ctxBrowseObjects,
-          icon: <HardDrive className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />,
-          bold: true,
-          onSelect: () => {
-            void refreshDatabaseNode(c, db);
-            openDiagnosticView(c, db, 'databaseOverview');
-          },
-        },
-        {
-          kind: 'item',
-          id: 'new-query-db',
-          label: t.ctxNewQueryHere,
-          icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-          shortcut: 'Ctrl+T',
-          onSelect: () =>
-            openNewTab({ title: `${db}.sql`, connectionId: c.id, database: db }),
-        },
-        ...(activeQueryTab
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'use-in-active',
-                label: t.ctxUseInActiveTab,
-                icon: (
-                  <ArrowRightCircle
-                    className="h-3.5 w-3.5"
-                    style={{ color: '#38bdf8' }}
-                  />
-                ),
-                onSelect: () => void updateTabTarget(activeQueryTab.id, c.id, db),
-              },
-            ]
-          : []),
-        ...(c.dialect !== 'sqlite'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'toggle-default-db',
-                label: isDefaultDb ? t.ctxClearDefaultDb : t.ctxSetDefaultDb,
-                icon: <Database className="h-3.5 w-3.5" />,
-                compactHidden: true,
-                onSelect: () =>
-                  void setConnectionDefaultDatabase(c.id, isDefaultDb ? '' : db),
-              },
-            ]
-          : []),
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'create-tbl',
-          label: t.ctxNewTableSql,
-          icon: <Plus className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
-          onSelect: () => openTemplateTab(c, db, defaultSch, 'table'),
-        },
-        ...(c.dialect !== 'sqlite'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'create-db',
-                label: t.ctxCreateDatabase,
-                icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-                compactHidden: true,
-                onSelect: () => promptCreateDatabase(c),
-              },
-            ]
-          : []),
-        ...(dialectUsesSchemas(c.dialect)
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'create-sch',
-                label: t.ctxCreateSchema,
-                icon: <Plus className="h-3.5 w-3.5" />,
-                compactHidden: true,
-                onSelect: () => promptCreateSchema(c, db),
-              },
-            ]
-          : []),
-        {
-          kind: 'item',
-          id: 'exec-sql-file',
-          label: t.ctxExecuteSqlFile,
-          icon: <FolderOpen className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => void handleExecuteSqlFileOnDb(c, db),
-        },
-        {
-          kind: 'item',
-          id: 'search-db',
-          label: t.ctxSearchInTree,
-          icon: <Search className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => focusSidebarFilter(),
-        },
-        { kind: 'separator', compactHidden: true },
-        {
-          kind: 'item',
-          id: 'exp-db-ddl',
-          label: t.ctxExportDbStructure,
-          icon: <Download className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => void handleExportDatabaseDdl(c, db),
-        },
-        {
-          kind: 'item',
-          id: 'exp-db-dict',
-          label: t.ctxExportDataDict,
-          icon: <BookOpen className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => void handleExportDatabaseDictionary(c, db),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-db',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          shortcut: 'F5',
-          onSelect: () => void refreshDatabaseNode(c, db),
-        },
-        ...(c.dialect !== 'sqlite'
-          ? [
-              { kind: 'separator' as const, compactHidden: true },
-              {
-                kind: 'item' as const,
-                id: 'more-db',
-                label: t.ctxMoreDangerMenu,
-                icon: <AlertTriangle className="h-3.5 w-3.5" />,
-                danger: true,
-                compactHidden: true,
-                children: [
-                  {
-                    kind: 'item' as const,
-                    id: 'drop-db',
-                    label: `${t.ctxDropObject} Database (${db})...`,
-                    icon: <Trash2 className="h-3.5 w-3.5" />,
-                    danger: true,
-                    onSelect: () =>
-                      setPendingPreview({
-                        connection: c,
-                        database: c.dialect === 'mssql' ? 'master' : c.dialect === 'postgres' ? 'postgres' : '',
-                        statements: [
-                          buildDdlActionStatement(c.dialect, 'DROP_DATABASE', {
-                            name: db,
-                          }),
-                        ],
-                        transactional: false,
-                        nonTransactionalWarning: true,
-                        onSuccess: async () => {
-                          await loadDatabases(c.id, true);
-                        },
-                      }),
-                  },
-                ],
-              },
-            ]
-          : []),
-      ];
-    }
-
-    if (ctx.nodeType === 'schema') {
-      const { connection: c, database: db, schema: sch } = ctx;
-      return [
-        {
-          kind: 'item',
-          id: 'new-q-sch',
-          label: t.ctxNewQueryHere,
-          icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-          shortcut: 'Ctrl+T',
-          bold: true,
-          onSelect: () =>
-            openNewTab({
-              title: `${db}_${sch}.sql`,
-              connectionId: c.id,
-              database: db,
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'copy-sch',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          children: [
-            {
-              kind: 'item',
-              id: 'cp-sch-plain',
-              label: `${t.ctxCopyPlainName} (${sch})`,
-              onSelect: () => copyText(sch),
-            },
-            {
-              kind: 'item',
-              id: 'cp-sch-q',
-              label: `${t.ctxCopyQuotedName} (${quoteIdent(c.dialect, sch)})`,
-              onSelect: () => copyText(quoteIdent(c.dialect, sch)),
-            },
-          ],
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'new-tbl-sch',
-          label: t.ctxNewTableSql,
-          icon: <Table2 className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
-          onSelect: () => openTemplateTab(c, db, sch, 'table'),
-        },
-        {
-          kind: 'item',
-          id: 'new-vw-sch',
-          label: t.ctxNewViewSql,
-          icon: <Eye className="h-3.5 w-3.5" style={{ color: '#c084fc' }} />,
-          compactHidden: true,
-          onSelect: () => openTemplateTab(c, db, sch, 'view'),
-        },
-        {
-          kind: 'item',
-          id: 'new-proc-sch',
-          label: t.ctxNewProcedureSql,
-          icon: <FileCode2 className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
-          compactHidden: true,
-          onSelect: () => openTemplateTab(c, db, sch, 'procedure'),
-        },
-        {
-          kind: 'item',
-          id: 'new-fn-sch',
-          label: t.ctxNewFunctionSql,
-          icon: <Braces className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-          compactHidden: true,
-          onSelect: () => openTemplateTab(c, db, sch, 'function'),
-        },
-        {
-          kind: 'item',
-          id: 'create-another-sch',
-          label: t.ctxCreateSchema,
-          icon: <Plus className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => promptCreateSchema(c, db),
-        },
-        { kind: 'separator', compactHidden: true },
-        {
-          kind: 'item',
-          id: 'exp-sch-dict',
-          label: t.ctxExportDataDict,
-          icon: <BookOpen className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => void handleExportDatabaseDictionary(c, db, sch),
-        },
-        {
-          kind: 'item',
-          id: 'search-sch',
-          label: t.ctxSearchInTree,
-          icon: <Search className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => focusSidebarFilter(),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-sch',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          shortcut: 'F5',
-          onSelect: () => {
-            void loadObjects(c.id, db, sch, true);
-            void loadSchemaTriggersForTree(c, db, sch, true);
-            void loadSchemaBundle(c.id, db, true);
-          },
-        },
-        ...(sch.toLowerCase() !== 'dbo' && sch.toLowerCase() !== 'public'
-          ? [
-              { kind: 'separator' as const, compactHidden: true },
-              {
-                kind: 'item' as const,
-                id: 'more-sch',
-                label: t.ctxMoreDangerMenu,
-                icon: <AlertTriangle className="h-3.5 w-3.5" />,
-                danger: true,
-                compactHidden: true,
-                children: [
-                  {
-                    kind: 'item' as const,
-                    id: 'drop-sch',
-                    label: `${t.ctxDropObject} Schema (${sch})...`,
-                    icon: <Trash2 className="h-3.5 w-3.5" />,
-                    danger: true,
-                    onSelect: () =>
-                      setPendingPreview({
-                        connection: c,
-                        database: db,
-                        statements: [
-                          buildDdlActionStatement(c.dialect, 'DROP_SCHEMA', {
-                            name: sch,
-                          }),
-                        ],
-                        transactional: c.dialect !== 'mysql',
-                        onSuccess: async () => {
-                          await loadSchemas(c.id, db, true);
-                        },
-                      }),
-                  },
-                ],
-              },
-            ]
-          : []),
-      ];
-    }
-
-    if (ctx.nodeType === 'category') {
-      const { connection: c, database: db, schema: sch, category, nodeKey } = ctx;
-      const isOpen = Boolean(expanded[nodeKey]);
-      return [
-        {
-          kind: 'item',
-          id: 'toggle-cat',
-          label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
-          icon:
-            category === 'trigger' ? (
-              <Zap className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />
-            ) : (
-              renderObjectKindIcon(category)
-            ),
-          onSelect: () => toggleNode(nodeKey),
-        },
-        ...(category !== 'trigger'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'new-in-cat',
-                label: getNewTemplateMenuLabel(category, t),
-                icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-                bold: true,
-                onSelect: () => openTemplateTab(c, db, sch, category),
-              },
-            ]
-          : []),
-        {
-          kind: 'item',
-          id: 'new-q-cat',
-          label: t.ctxNewQueryHere,
-          icon: <FilePlus2 className="h-3.5 w-3.5" />,
-          onSelect: () =>
-            openNewTab({ title: `${db}.sql`, connectionId: c.id, database: db }),
-        },
-        {
-          kind: 'item',
-          id: 'filter-cat',
-          label: t.ctxSearchInTree,
-          icon: <Search className="h-3.5 w-3.5" />,
-          compactHidden: true,
-          onSelect: () => focusSidebarFilter(),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-cat',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          shortcut: 'F5',
-          onSelect: () => {
-            if (category === 'trigger') {
-              void loadSchemaTriggersForTree(c, db, sch, true);
-            } else {
-              void loadObjects(c.id, db, sch, true);
-              void loadSchemaBundle(c.id, db, true);
-            }
-          },
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'object') {
-      const { connection: c, database: db, schema: sch, object: obj } = ctx;
-      const pinKey = `pin:obj:${c.id}::${db}::${sch}::${obj.kind}::${obj.name}`;
-      const isPinned = Boolean(pinnedMap[pinKey]);
-      const qualified = qualifyObject(c.dialect, sch, obj.name);
-      const threePart =
-        c.dialect === 'mssql' || c.dialect === 'postgres'
-          ? `${quoteIdent(c.dialect, db)}.${qualified}`
-          : qualified;
-
-      if (obj.kind === 'table') {
-        return [
-          {
-            kind: 'item',
-            id: 'pin-tbl',
-            label: isPinned ? t.ctxUnpin : t.ctxPin,
-            icon: isPinned ? (
-              <PinOff className="h-3.5 w-3.5" />
-            ) : (
-              <Pin className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
-            ),
-            onSelect: () => togglePin(pinKey),
-          },
-          {
-            kind: 'item',
-            id: 'copy-tbl-names',
-            label: t.ctxCopyName,
-            icon: <Copy className="h-3.5 w-3.5" />,
-            children: [
-              {
-                kind: 'item',
-                id: 'cp-bare',
-                label: `${t.ctxCopyPlainName} (${obj.name})`,
-                onSelect: () => copyText(obj.name),
-              },
-              {
-                kind: 'item',
-                id: 'cp-qual',
-                label: `${t.ctxCopyQualifiedName} (${qualified})`,
-                onSelect: () => copyText(qualified),
-              },
-              {
-                kind: 'item',
-                id: 'cp-3part',
-                label: threePart,
-                onSelect: () => copyText(threePart),
-              },
-              { kind: 'separator' },
-              {
-                kind: 'item',
-                id: 'cp-all-cols',
-                label: t.ctxCopyAllColumns,
-                onSelect: () =>
-                  void ensureTableColumns(c.id, db, sch, obj.name).then((cols) =>
-                    copyText(cols.map((col) => col.name).join(', '))
-                  ),
-              },
-            ],
-          },
-          {
-            kind: 'item',
-            id: 'new-q-tbl',
-            label: t.ctxNewQueryHere,
-            icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-            shortcut: 'Ctrl+T',
-            onSelect: () =>
-              openNewTab({ title: `${obj.name}.sql`, connectionId: c.id, database: db }),
-          },
-          { kind: 'separator' },
-          {
-            kind: 'item',
-            id: 'view-data',
-            label: t.ctxViewData,
-            icon: <Table2 className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
-            bold: true,
-            onSelect: () =>
-              openObjectTab({
-                connectionId: c.id,
-                database: db,
-                schema: sch,
-                name: obj.name,
-                objectKind: 'table',
-                activeSection: 'data',
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'view-ddl',
-            label: t.ctxViewDdl,
-            icon: <FileText className="h-3.5 w-3.5" />,
-            onSelect: () =>
-              openObjectTab({
-                connectionId: c.id,
-                database: db,
-                schema: sch,
-                name: obj.name,
-                objectKind: 'table',
-                activeSection: 'ddl',
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'edit-struct',
-            label: t.objEditStructure,
-            icon: <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-            onSelect: () =>
-              openObjectTab({
-                connectionId: c.id,
-                database: db,
-                schema: sch,
-                name: obj.name,
-                objectKind: 'table',
-                activeSection: 'structure',
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'rename-tbl',
-            label: t.ctxRenameTable,
-            icon: <Edit3 className="h-3.5 w-3.5" />,
-            shortcut: 'F2',
-            compactHidden: true,
-            onSelect: () =>
-              openPrompt({
-                title: `${t.ctxRenameTable} (${obj.name})`,
-                placeholder: obj.name,
-                initialValue: obj.name,
-                onSubmitName: (newName) => {
-                  if (newName.trim() === obj.name) return;
-                  setPendingPreview({
-                    connection: c,
-                    database: db,
-                    statements: [
-                      buildRenameTableStatement(c.dialect, sch, obj.name, newName),
-                    ],
-                    transactional: c.dialect !== 'mysql',
-                    onSuccess: async () => {
-                      await loadObjects(c.id, db, sch, true);
-                      void loadSchemaBundle(c.id, db, true);
-                    },
-                  });
-                },
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'gen-model',
-            label: t.ctxGenerateModel,
-            icon: <Code2 className="h-3.5 w-3.5" style={{ color: '#a78bfa' }} />,
-            compactHidden: true,
-            children: [
-              {
-                kind: 'item',
-                id: 'gm-ts',
-                label: 'TypeScript Interface',
-                onSelect: () =>
-                  void handleGenerateModelAction(c, db, sch, obj.name, 'typescript'),
-              },
-              {
-                kind: 'item',
-                id: 'gm-cs',
-                label: 'C# Entity Class',
-                onSelect: () =>
-                  void handleGenerateModelAction(c, db, sch, obj.name, 'csharp'),
-              },
-              {
-                kind: 'item',
-                id: 'gm-php',
-                label: 'PHP / Laravel Eloquent',
-                onSelect: () =>
-                  void handleGenerateModelAction(c, db, sch, obj.name, 'php'),
-              },
-              {
-                kind: 'item',
-                id: 'gm-go',
-                label: 'Go Struct',
-                onSelect: () =>
-                  void handleGenerateModelAction(c, db, sch, obj.name, 'go'),
-              },
-            ],
-          },
-          {
-            kind: 'item',
-            id: 'gen-sql',
-            label: t.ctxGenerateSqlMenu,
-            icon: <FileCode2 className="h-3.5 w-3.5" />,
-            children: [
-              {
-                kind: 'item',
-                id: 'gs-top',
-                label: t.selectTop1000,
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'SELECT_TOP', 'tab', true),
-              },
-              {
-                kind: 'item',
-                id: 'gs-sel',
-                label: 'SELECT',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'SELECT_ALL', 'tab'),
-              },
-              {
-                kind: 'item',
-                id: 'gs-ins',
-                label: 'INSERT',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'INSERT', 'tab'),
-              },
-              {
-                kind: 'item',
-                id: 'gs-upd',
-                label: 'UPDATE',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'UPDATE', 'tab'),
-              },
-              {
-                kind: 'item',
-                id: 'gs-del',
-                label: 'DELETE',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'DELETE', 'tab'),
-              },
-              {
-                kind: 'item',
-                id: 'gs-ddl',
-                label: 'CREATE TABLE (DDL)',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'CREATE', 'tab'),
-              },
-            ],
-          },
-          {
-            kind: 'item',
-            id: 'copy-gen-sql',
-            label: t.ctxCopyGeneratedSqlMenu,
-            icon: <Copy className="h-3.5 w-3.5" />,
-            compactHidden: true,
-            children: [
-              {
-                kind: 'item',
-                id: 'cgs-sel',
-                label: 'SELECT',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'SELECT_ALL', 'copy'),
-              },
-              {
-                kind: 'item',
-                id: 'cgs-ins',
-                label: 'INSERT',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'INSERT', 'copy'),
-              },
-              {
-                kind: 'item',
-                id: 'cgs-upd',
-                label: 'UPDATE',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'UPDATE', 'copy'),
-              },
-              {
-                kind: 'item',
-                id: 'cgs-ddl',
-                label: 'CREATE TABLE (DDL)',
-                onSelect: () =>
-                  void handleTableSqlAction(c, db, sch, obj.name, 'CREATE', 'copy'),
-              },
-            ],
-          },
-          { kind: 'separator', compactHidden: true },
-          {
-            kind: 'item',
-            id: 'exp-data',
-            label: t.ctxExportDataMenu,
-            icon: <Download className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />,
-            compactHidden: true,
-            children: [
-              {
-                kind: 'item',
-                id: 'ed-csv',
-                label: 'CSV (.csv)',
-                onSelect: () => void handleExportTableData(c, db, sch, obj.name, 'csv'),
-              },
-              {
-                kind: 'item',
-                id: 'ed-json',
-                label: 'JSON (.json)',
-                onSelect: () => void handleExportTableData(c, db, sch, obj.name, 'json'),
-              },
-              {
-                kind: 'item',
-                id: 'ed-sql',
-                label: t.ctxExportSqlInsert,
-                onSelect: () => void handleExportTableData(c, db, sch, obj.name, 'sql'),
-              },
-            ],
-          },
-          {
-            kind: 'item',
-            id: 'exp-struct',
-            label: t.ctxExportStructureSql,
-            icon: <FileCode2 className="h-3.5 w-3.5" />,
-            compactHidden: true,
-            onSelect: () =>
-              void handleTableSqlAction(c, db, sch, obj.name, 'CREATE', 'download'),
-          },
-          {
-            kind: 'item',
-            id: 'exp-tbl-dict',
-            label: t.ctxExportDataDict,
-            icon: <BookOpen className="h-3.5 w-3.5" />,
-            compactHidden: true,
-            onSelect: () =>
-              void handleExportSingleTableDictionary(c, db, sch, obj.name),
-          },
-          { kind: 'separator', compactHidden: true },
-          {
-            kind: 'item',
-            id: 'clone-empty',
-            label: t.ctxCloneTableEmpty,
-            icon: <Copy className="h-3.5 w-3.5" />,
-            compactHidden: true,
-            onSelect: () =>
-              openPrompt({
-                title: t.ctxCloneTableEmpty,
-                placeholder: `${obj.name}_copy`,
-                initialValue: `${obj.name}_copy`,
-                onSubmitName: (targetName) =>
-                  setPendingPreview({
-                    connection: c,
-                    database: db,
-                    statements: [
-                      buildCloneTableStatement(
-                        c.dialect,
-                        sch,
-                        obj.name,
-                        targetName,
-                        false
-                      ),
-                    ],
-                    transactional: c.dialect !== 'mysql',
-                    onSuccess: async () => {
-                      await loadObjects(c.id, db, sch, true);
-                      void loadSchemaBundle(c.id, db, true);
-                    },
-                  }),
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'clone-data',
-            label: t.ctxCloneTableWithData,
-            icon: <Copy className="h-3.5 w-3.5" />,
-            compactHidden: true,
-            onSelect: () =>
-              openPrompt({
-                title: t.ctxCloneTableWithData,
-                placeholder: `${obj.name}_backup`,
-                initialValue: `${obj.name}_backup`,
-                onSubmitName: (targetName) =>
-                  setPendingPreview({
-                    connection: c,
-                    database: db,
-                    statements: [
-                      buildCloneTableStatement(
-                        c.dialect,
-                        sch,
-                        obj.name,
-                        targetName,
-                        true
-                      ),
-                    ],
-                    transactional: c.dialect !== 'mysql',
-                    onSuccess: async () => {
-                      await loadObjects(c.id, db, sch, true);
-                      void loadSchemaBundle(c.id, db, true);
-                    },
-                  }),
-              }),
-          },
-          {
-            kind: 'item',
-            id: 'more-tbl',
-            label: t.ctxMoreDangerMenu,
-            icon: <AlertTriangle className="h-3.5 w-3.5" />,
-            danger: true,
-            compactHidden: true,
-            children: [
-              {
-                kind: 'item',
-                id: 'trunc-tbl',
-                label: t.ctxTruncateTable,
-                icon: <AlertTriangle className="h-3.5 w-3.5" />,
-                danger: true,
-                onSelect: () =>
-                  setPendingPreview({
-                    connection: c,
-                    database: db,
-                    statements: [
-                      buildDdlActionStatement(c.dialect, 'TRUNCATE_TABLE', {
-                        schema: sch,
-                        name: obj.name,
-                      }),
-                    ],
-                    transactional: c.dialect !== 'mysql',
-                    nonTransactionalWarning: c.dialect === 'mysql',
-                  }),
-              },
-              {
-                kind: 'item',
-                id: 'drop-tbl',
-                label: `${t.ctxDropObject} Table (${obj.name})...`,
-                icon: <Trash2 className="h-3.5 w-3.5" />,
-                danger: true,
-                onSelect: () =>
-                  setPendingPreview({
-                    connection: c,
-                    database: db,
-                    statements: [
-                      buildDdlActionStatement(c.dialect, 'DROP_TABLE', {
-                        schema: sch,
-                        name: obj.name,
-                      }),
-                    ],
-                    transactional: c.dialect !== 'mysql',
-                    nonTransactionalWarning: c.dialect === 'mysql',
-                    onSuccess: async () => {
-                      await loadObjects(c.id, db, sch, true);
-                      void loadSchemaBundle(c.id, db, true);
-                    },
-                  }),
-              },
-            ],
-          },
-          { kind: 'separator' },
-          {
-            kind: 'item',
-            id: 'refresh-tbl',
-            label: t.ctxRefreshNode,
-            icon: <RefreshCw className="h-3.5 w-3.5" />,
-            shortcut: 'F5',
-            onSelect: () =>
-              void loadTableMetadataForTree(c, db, sch, obj.name, true),
-          },
-        ];
-      }
-
-      // View, Procedure, or Function right-click menu
-      const dropKind =
-        obj.kind === 'view'
-          ? 'DROP_VIEW'
-          : obj.kind === 'procedure'
-            ? 'DROP_PROCEDURE'
-            : 'DROP_FUNCTION';
-
-      return [
-        {
-          kind: 'item',
-          id: 'pin-obj',
-          label: isPinned ? t.ctxUnpin : t.ctxPin,
-          icon: isPinned ? (
-            <PinOff className="h-3.5 w-3.5" />
-          ) : (
-            <Pin className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
-          ),
-          onSelect: () => togglePin(pinKey),
-        },
-        {
-          kind: 'item',
-          id: 'copy-obj-name',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          children: [
-            {
-              kind: 'item',
-              id: 'cp-o-bare',
-              label: `${t.ctxCopyPlainName} (${obj.name})`,
-              onSelect: () => copyText(obj.name),
-            },
-            {
-              kind: 'item',
-              id: 'cp-o-qual',
-              label: `${t.ctxCopyQualifiedName} (${qualified})`,
-              onSelect: () => copyText(qualified),
-            },
-          ],
-        },
-        { kind: 'separator' },
-        ...(obj.kind === 'view'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'vw-data',
-                label: t.ctxViewData,
-                icon: <Eye className="h-3.5 w-3.5" style={{ color: '#c084fc' }} />,
-                bold: true,
-                onSelect: () =>
-                  openObjectTab({
-                    connectionId: c.id,
-                    database: db,
-                    schema: sch,
-                    name: obj.name,
-                    objectKind: 'view',
-                    activeSection: 'data',
-                  }),
-              },
-              {
-                kind: 'item' as const,
-                id: 'vw-cols',
-                label: t.ctxViewStructure,
-                icon: <Columns3 className="h-3.5 w-3.5" />,
-                compactHidden: true,
-                onSelect: () =>
-                  openObjectTab({
-                    connectionId: c.id,
-                    database: db,
-                    schema: sch,
-                    name: obj.name,
-                    objectKind: 'view',
-                    activeSection: 'columns',
-                  }),
-              },
-            ]
-          : []),
-        {
-          kind: 'item',
-          id: 'edit-def',
-          label: t.objDefinition,
-          icon: renderObjectKindIcon(obj.kind),
-          bold: obj.kind !== 'view',
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: obj.name,
-              objectKind: obj.kind,
-              activeSection: 'definition',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'script-create-tab',
-          label: t.scriptAsCreate,
-          icon: <ExternalLink className="h-3.5 w-3.5" />,
-          onSelect: () =>
-            void window.dbvolt.explorer
-              .scriptObject({
-                connectionId: c.id,
-                database: db,
-                schema: sch,
-                name: obj.name,
-                kind: obj.kind,
-                scriptKind: 'CREATE',
-              })
-              .then((ddl) =>
-                openNewTab({
-                  title: `${obj.name}.sql`,
-                  connectionId: c.id,
-                  database: db,
-                  sql: ddl,
-                })
-              ),
-        },
-        ...(obj.kind === 'view'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'exp-vw-data',
-                label: t.ctxExportDataMenu,
-                icon: <Download className="h-3.5 w-3.5" />,
-                compactHidden: true,
-                children: [
-                  {
-                    kind: 'item' as const,
-                    id: 'evw-csv',
-                    label: 'CSV (.csv)',
-                    onSelect: () =>
-                      void handleExportTableData(c, db, sch, obj.name, 'csv'),
-                  },
-                  {
-                    kind: 'item' as const,
-                    id: 'evw-json',
-                    label: 'JSON (.json)',
-                    onSelect: () =>
-                      void handleExportTableData(c, db, sch, obj.name, 'json'),
-                  },
-                ],
-              },
-            ]
-          : []),
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'more-obj',
-          label: t.ctxMoreDangerMenu,
-          icon: <AlertTriangle className="h-3.5 w-3.5" />,
-          danger: true,
-          compactHidden: true,
-          children: [
-            {
-              kind: 'item',
-              id: 'drop-obj',
-              label: `${t.ctxDropObject} ${obj.name}...`,
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              danger: true,
-              onSelect: () =>
-                setPendingPreview({
-                  connection: c,
-                  database: db,
-                  statements: [
-                    buildDdlActionStatement(c.dialect, dropKind, {
-                      schema: sch,
-                      name: obj.name,
-                    }),
-                  ],
-                  transactional: c.dialect !== 'mysql',
-                  nonTransactionalWarning: c.dialect === 'mysql',
-                  onSuccess: async () => {
-                    await loadObjects(c.id, db, sch, true);
-                    void loadSchemaBundle(c.id, db, true);
-                  },
-                }),
-            },
-          ],
-        },
-        {
-          kind: 'item',
-          id: 'refresh-obj',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          onSelect: () => void loadObjects(c.id, db, sch, true),
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'triggerItem') {
-      const { connection: c, database: db, schema: sch, trigger: tr } = ctx;
-      return [
-        {
-          kind: 'item',
-          id: 'open-trig-sql',
-          label: t.scriptAsCreate,
-          icon: <Zap className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />,
-          bold: true,
-          onSelect: () =>
-            openNewTab({
-              title: `${tr.name}.sql`,
-              connectionId: c.id,
-              database: db,
-              sql: tr.ddl || `-- Trigger ${tr.name} on ${tr.tableName}`,
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'open-parent-tbl',
-          label: `${t.openObjectDetails} (${tr.tableName})`,
-          icon: <Table2 className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: tr.tableName,
-              objectKind: 'table',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'cp-trig',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          onSelect: () => copyText(tr.name),
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'more-trig',
-          label: t.ctxMoreDangerMenu,
-          icon: <AlertTriangle className="h-3.5 w-3.5" />,
-          danger: true,
-          compactHidden: true,
-          children: [
-            {
-              kind: 'item',
-              id: 'drop-trig',
-              label: `${t.ctxDropObject} Trigger (${tr.name})...`,
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              danger: true,
-              onSelect: () =>
-                setPendingPreview({
-                  connection: c,
-                  database: db,
-                  statements: [
-                    buildDdlActionStatement(c.dialect, 'DROP_TRIGGER', {
-                      schema: sch,
-                      name: tr.name,
-                    }),
-                  ],
-                  transactional: c.dialect !== 'mysql',
-                  onSuccess: async () => {
-                    await loadSchemaTriggersForTree(c, db, sch, true);
-                  },
-                }),
-            },
-          ],
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'tableSubGroup') {
-      const { connection: c, database: db, schema: sch, table, subKind, nodeKey } = ctx;
-      const isOpen = subKind === 'columns' ? expanded[nodeKey] ?? true : Boolean(expanded[nodeKey]);
-      return [
-        {
-          kind: 'item',
-          id: 'toggle-sub',
-          label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
-          icon: <Columns3 className="h-3.5 w-3.5" />,
-          onSelect: () =>
-            setExpanded((prev) => ({ ...prev, [nodeKey]: !isOpen })),
-        },
-        {
-          kind: 'item',
-          id: 'open-struct',
-          label: t.objEditStructure,
-          icon: <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-          bold: true,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: table,
-              objectKind: 'table',
-              activeSection: 'structure',
-            }),
-        },
-        ...(subKind === 'columns'
-          ? [
-              {
-                kind: 'item' as const,
-                id: 'cp-cols',
-                label: t.ctxCopyAllColumns,
-                icon: <Copy className="h-3.5 w-3.5" />,
-                onSelect: () =>
-                  void ensureTableColumns(c.id, db, sch, table).then((cols) =>
-                    copyText(cols.map((col) => col.name).join(', '))
-                  ),
-              },
-            ]
-          : []),
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'refresh-sub',
-          label: t.ctxRefreshNode,
-          icon: <RefreshCw className="h-3.5 w-3.5" />,
-          onSelect: () => void loadTableMetadataForTree(c, db, sch, table, true),
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'columnItem') {
-      const { connection: c, database: db, schema: sch, table, column } = ctx;
-      const tblQual = qualifyObject(c.dialect, sch, table);
-      const colQual = quoteIdent(c.dialect, column.name);
-      return [
-        {
-          kind: 'item',
-          id: 'edit-col-struct',
-          label: t.objEditStructure,
-          icon: <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
-          bold: true,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: table,
-              objectKind: 'table',
-              activeSection: 'structure',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'filter-by-col',
-          label: t.ctxFilterByColumn,
-          icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-          onSelect: () =>
-            openNewTab({
-              title: `${table}_${column.name}.sql`,
-              connectionId: c.id,
-              database: db,
-              sql:
-                c.dialect === 'mssql'
-                  ? `SELECT TOP (100) *\nFROM ${tblQual}\nWHERE ${colQual} IS NOT NULL;`
-                  : `SELECT *\nFROM ${tblQual}\nWHERE ${colQual} IS NOT NULL\nLIMIT 100;`,
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'cp-col',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          children: [
-            {
-              kind: 'item',
-              id: 'cpc-plain',
-              label: column.name,
-              onSelect: () => copyText(column.name),
-            },
-            {
-              kind: 'item',
-              id: 'cpc-q',
-              label: colQual,
-              onSelect: () => copyText(colQual),
-            },
-            {
-              kind: 'item',
-              id: 'cpc-type',
-              label: `${column.name} ${column.dataType}`,
-              onSelect: () => copyText(`${column.name} ${column.dataType}`),
-            },
-          ],
-        },
-        { kind: 'separator' },
-        {
-          kind: 'item',
-          id: 'more-col',
-          label: t.ctxMoreDangerMenu,
-          icon: <AlertTriangle className="h-3.5 w-3.5" />,
-          danger: true,
-          compactHidden: true,
-          children: [
-            {
-              kind: 'item',
-              id: 'drop-col',
-              label: `${t.objDropColumn} (${column.name})...`,
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              danger: true,
-              onSelect: () => {
-                const stmts: string[] = [];
-                if (c.dialect === 'mssql' && column.defaultConstraintName) {
-                  stmts.push(
-                    `ALTER TABLE ${tblQual} DROP CONSTRAINT ${quoteIdent(
-                      'mssql',
-                      column.defaultConstraintName
-                    )};`
-                  );
-                }
-                stmts.push(`ALTER TABLE ${tblQual} DROP COLUMN ${colQual};`);
-                setPendingPreview({
-                  connection: c,
-                  database: db,
-                  statements: stmts,
-                  transactional: c.dialect !== 'mysql',
-                  onSuccess: async () => {
-                    await loadTableMetadataForTree(c, db, sch, table, true);
-                  },
-                });
-              },
-            },
-          ],
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'indexItem') {
-      const { connection: c, database: db, schema: sch, table, index } = ctx;
-      return [
-        {
-          kind: 'item',
-          id: 'view-idx-struct',
-          label: t.objEditStructure,
-          icon: <Layers className="h-3.5 w-3.5" style={{ color: '#a78bfa' }} />,
-          bold: true,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: table,
-              objectKind: 'table',
-              activeSection: 'structure',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'cp-idx',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          onSelect: () => copyText(index.name),
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'fkItem') {
-      const { connection: c, database: db, schema: sch, table, column } = ctx;
-      const fk = column.foreignKey!;
-      return [
-        {
-          kind: 'item',
-          id: 'jump-fk-tbl',
-          label: `${t.openObjectDetails} (${fk.referencedTable})`,
-          icon: <Link2 className="h-3.5 w-3.5" style={{ color: 'var(--fk-link)' }} />,
-          bold: true,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: fk.referencedSchema,
-              name: fk.referencedTable,
-              objectKind: 'table',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'view-fk-struct',
-          label: t.objEditStructure,
-          icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
-          onSelect: () =>
-            openObjectTab({
-              connectionId: c.id,
-              database: db,
-              schema: sch,
-              name: table,
-              objectKind: 'table',
-              activeSection: 'structure',
-            }),
-        },
-        {
-          kind: 'item',
-          id: 'cp-fk-name',
-          label: t.ctxCopyName,
-          icon: <Copy className="h-3.5 w-3.5" />,
-          onSelect: () => copyText(fk.constraintName),
-        },
-      ];
-    }
-
-    if (ctx.nodeType === 'adminGroup') {
-      const { connection: c, database: db, groupKey } = ctx;
-      const isOpen = Boolean(expanded[groupKey]);
-      return [
-        {
-          kind: 'item',
-          id: 'toggle-admin',
-          label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
-          icon: <Wrench className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />,
-          onSelect: () => toggleNode(groupKey),
-        },
-        { kind: 'separator' },
-        ...getAdministerItemsForDialect(c.dialect).map((kind) => ({
-          kind: 'item' as const,
-          id: `adm-${kind}`,
-          label: getDiagnosticNodeLabel(c.dialect, kind, t),
-          icon: renderDiagnosticNodeIcon(kind),
-          onSelect: () => openDiagnosticView(c, db, kind),
-        })),
-      ];
-    }
-
-    if (ctx.nodeType === 'sysGroup') {
-      const { connection: c, database: db, groupKey } = ctx;
-      const isOpen = Boolean(expanded[groupKey]);
-      return [
-        {
-          kind: 'item',
-          id: 'toggle-sys',
-          label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
-          icon: <Info className="h-3.5 w-3.5" style={{ color: '#fb923c' }} />,
-          onSelect: () => toggleNode(groupKey),
-        },
-        { kind: 'separator' },
-        ...getSystemInfoItemsForDialect(c.dialect).map((kind) => ({
-          kind: 'item' as const,
-          id: `sys-${kind}`,
-          label: getDiagnosticNodeLabel(c.dialect, kind, t),
-          icon: renderDiagnosticNodeIcon(kind),
-          onSelect: () => openDiagnosticView(c, db, kind),
-        })),
-      ];
-    }
-
-    // diagnosticItem (Session Manager, Lock Manager, Jobs, Server Properties, Collations, Encodings, Extensions)
-    const { connection: c, database: db, diagKind } = ctx;
-    const diagLabel = getDiagnosticNodeLabel(c.dialect, diagKind, t);
-    const diagSql = buildDiagnosticQuery({
-      dialect: c.dialect,
-      kind: diagKind,
-      database: db,
+        });
+      },
     });
-    return [
-      {
-        kind: 'item',
-        id: 'open-diag',
-        label: diagLabel,
-        icon: renderDiagnosticNodeIcon(diagKind),
-        bold: true,
-        onSelect: () => openDiagnosticView(c, db, diagKind),
-      },
-      {
-        kind: 'item',
-        id: 'open-diag-sql',
-        label: t.ctxOpenDiagInQueryTab,
-        icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
-        onSelect: () =>
-          openNewTab({
-            title: `${diagKind}.sql`,
-            connectionId: c.id,
-            database: db || null,
-            sql: diagSql,
-          }),
-      },
-      {
-        kind: 'item',
-        id: 'copy-diag-sql',
-        label: t.ctxCopyDiagSql,
-        icon: <Copy className="h-3.5 w-3.5" />,
-        onSelect: () => copyText(diagSql),
-      },
-    ];
   };
 
+  const existingGroups = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of connections) {
+      if (c.groupName?.trim()) set.add(c.groupName.trim());
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [connections]);
+
+  const groupedConnections = useMemo(
+    () => groupConnectionsByFolder(connections),
+    [connections]
+  );
+
+  // Feature 2: Global Catalog Search across loaded SchemaBundles
   const lowerFilter = filterText.trim().toLowerCase();
+  const catalogHits = useMemo(
+    () =>
+      searchCatalogBundles({
+        query: filterText,
+        connections,
+        schemaBundles,
+        limit: 50,
+      }),
+    [filterText, connections, schemaBundles]
+  );
+
+  const unindexedDatabases = useMemo(
+    () =>
+      listUnindexedDatabases({
+        connections,
+        databasesByConn,
+        schemaBundles,
+        disconnectedIds: disconnectedConnectionIds,
+      }),
+    [connections, databasesByConn, schemaBundles, disconnectedConnectionIds]
+  );
+
+  const handleIndexUnloadedDatabases = async (): Promise<void> => {
+    if (unindexedDatabases.length === 0) return;
+    await runExplorerTask(
+      `${t.indexingCatalogProgress} (0/${unindexedDatabases.length})...`,
+      async () => {
+        await runBatchedWithProgress(
+          unindexedDatabases,
+          3,
+          async (item) => {
+            await loadSchemaBundle(item.connectionId, item.database);
+          },
+          (done, total) =>
+            showStatus({
+              kind: 'progress',
+              text: `${t.indexingCatalogProgress} (${done}/${total})...`,
+            })
+        );
+        showStatus(
+          {
+            kind: 'success',
+            text: `${t.indexingCatalogProgress}: ${unindexedDatabases.length} DB`,
+          },
+          2600
+        );
+      }
+    );
+  };
+
+  const menuBuilderDeps = {
+    t,
+    expanded,
+    pinnedMap,
+    databasesByConn,
+    disconnectedConnectionIds,
+    existingGroups,
+    activeQueryTab,
+    copyText,
+    togglePin,
+    toggleNode,
+    setExpanded,
+    focusSidebarFilter,
+    openPrompt,
+    setPendingPreview,
+    openNewTab,
+    openObjectTab,
+    openDiagnosticView,
+    openConnectionModal,
+    duplicateConnection,
+    deleteConnection,
+    handleRequestDisconnect,
+    updateConnectionMeta,
+    updateTabTarget,
+    loadDatabases,
+    loadSchemas,
+    loadObjects,
+    loadSchemaBundle,
+    ensureTableColumns,
+    loadTableMetadataForTree,
+    loadSchemaTriggersForTree,
+    refreshConnectionTree,
+    refreshDatabaseNode,
+    openTemplateTab,
+    promptCreateDatabase,
+    promptCreateSchema,
+    handleExecuteSqlFileOnDb,
+    handleExportDatabaseDdl,
+    handleExportDatabaseDictionary,
+    handleExportSingleTableDictionary,
+    handleExportTableData,
+    handleGenerateModelAction,
+    handleTableSqlAction,
+    handleScriptObjectToNewTab,
+  };
+
+  // Ordered visible tree registry populated synchronously during render for keyboard navigation
+  const visibleNodes: InteractiveNodeMeta[] = [];
+  const registerVisibleNode = (meta: InteractiveNodeMeta): void => {
+    visibleNodes.push(meta);
+  };
+
+  const rowSelectionStyle = (nodeKey: string): React.CSSProperties =>
+    selectedNodeKey === nodeKey
+      ? {
+          backgroundColor: 'var(--accent-soft)',
+          boxShadow: 'inset 0 0 0 1px var(--accent)',
+        }
+      : {};
+
+  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (
+      e.key !== 'ArrowDown' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'ArrowRight' &&
+      e.key !== 'Enter' &&
+      e.key !== 'F2' &&
+      e.key !== 'Delete'
+    ) {
+      return;
+    }
+
+    const action = computeKeyboardTreeAction({
+      key: e.key,
+      nodes: visibleNodes,
+      selectedKey: selectedNodeKey,
+    });
+
+    if (action.type === 'none') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const targetMeta = visibleNodes.find((n) => n.key === action.targetKey);
+    if (!targetMeta) return;
+
+    if (action.type === 'select') {
+      setSelectedNodeKey(targetMeta.key);
+      scrollTreeKeyIntoView(targetMeta.key);
+    } else if (action.type === 'expand' || action.type === 'collapse') {
+      targetMeta.onToggle?.();
+    } else if (action.type === 'activate') {
+      if (targetMeta.onActivate) targetMeta.onActivate();
+      else targetMeta.onToggle?.();
+    } else if (action.type === 'rename') {
+      targetMeta.onRename?.();
+    } else if (action.type === 'delete') {
+      targetMeta.onDelete?.();
+    }
+  };
 
   const renderTableSubFolders = (
     conn: ConnectionProfile,
     dbName: string,
     schemaName: string,
-    obj: SchemaObjectSummary
+    obj: SchemaObjectSummary,
+    parentObjKey: string
   ): React.JSX.Element => {
     const tblCacheKey = `${conn.id}::${dbName}::${schemaName}::${obj.name}`;
     const cols = columnsByTable[tblCacheKey] ?? [];
@@ -2585,56 +1193,133 @@ export function ObjectExplorer(): React.JSX.Element {
     const isIdxOpen = Boolean(expanded[idxKey]);
     const isFkOpen = Boolean(expanded[fkKey]);
 
+    const renderColumnRow = (col: ColumnMeta, parentKey: string): React.JSX.Element => {
+      const colKey = `colitem:${tblCacheKey}::${col.name}`;
+      const colDragSql = formatDragSqlIdentifier({
+        dialect: conn.dialect,
+        kind: 'column',
+        schema: schemaName,
+        objectName: obj.name,
+        columnName: col.name,
+      });
+
+      registerVisibleNode({
+        key: colKey,
+        parentKey,
+        expandable: false,
+        expanded: false,
+        onActivate: () =>
+          openObjectTab({
+            connectionId: conn.id,
+            database: dbName,
+            schema: schemaName,
+            name: obj.name,
+            objectKind: obj.kind,
+            activeSection: obj.kind === 'table' ? 'structure' : 'columns',
+          }),
+      });
+
+      return (
+        <div
+          key={col.name}
+          data-tree-key={colKey}
+          draggable
+          onDragStart={(e) =>
+            attachSqlDragData(e, {
+              connectionId: conn.id,
+              database: dbName,
+              sql: colDragSql,
+            })
+          }
+          onClick={() => setSelectedNodeKey(colKey)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectedNodeKey(colKey);
+            setMenu({
+              nodeType: 'columnItem',
+              x: e.clientX,
+              y: e.clientY,
+              connection: conn,
+              database: dbName,
+              schema: schemaName,
+              table: obj.name,
+              column: col,
+            });
+          }}
+          style={rowSelectionStyle(colKey)}
+          className="flex cursor-grab items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            {col.isPrimaryKey ? (
+              <KeyRound
+                className="h-3 w-3 shrink-0"
+                style={{ color: 'var(--status-warn)' }}
+                aria-label="Primary Key"
+              />
+            ) : col.foreignKey ? (
+              <Link2
+                className="h-3 w-3 shrink-0"
+                style={{ color: 'var(--fk-link)' }}
+                aria-label="Foreign Key"
+              />
+            ) : (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{
+                  backgroundColor:
+                    col.nullable === false
+                      ? 'var(--accent-text)'
+                      : 'var(--border-popover)',
+                }}
+                title={col.nullable === false ? 'NOT NULL' : 'NULL'}
+              />
+            )}
+            <span className="truncate">{col.name}</span>
+          </span>
+          <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {col.dataType}
+          </span>
+        </div>
+      );
+    };
+
     if (obj.kind === 'view') {
       return (
         <div
           className="ml-4 border-l pl-2.5 py-0.5"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          {cols.map((col) => (
-            <div
-              key={col.name}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setMenu({
-                  nodeType: 'columnItem',
-                  x: e.clientX,
-                  y: e.clientY,
-                  connection: conn,
-                  database: dbName,
-                  schema: schemaName,
-                  table: obj.name,
-                  column: col,
-                });
-              }}
-              className="flex items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
-            >
-              <span className="truncate">{col.name}</span>
-              <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {col.dataType}
-              </span>
-            </div>
-          ))}
+          {cols.map((col) => renderColumnRow(col, parentObjKey))}
         </div>
       );
     }
+
+    registerVisibleNode({
+      key: colsKey,
+      parentKey: parentObjKey,
+      expandable: true,
+      expanded: isColsOpen,
+      onToggle: () => setExpanded((prev) => ({ ...prev, [colsKey]: !isColsOpen })),
+    });
 
     return (
       <div
         className="ml-3.5 space-y-0.5 border-l pl-2 py-0.5"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        {/* 1. Columns Subfolder */}
         <div>
           <button
             type="button"
-            onClick={() =>
-              setExpanded((prev) => ({ ...prev, [colsKey]: !isColsOpen }))
-            }
+            data-tree-key={colsKey}
+            onClick={() => {
+              setSelectedNodeKey(colsKey);
+              setExpanded((prev) => ({ ...prev, [colsKey]: !isColsOpen }));
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              setSelectedNodeKey(colsKey);
               setMenu({
                 nodeType: 'tableSubGroup',
                 x: e.clientX,
@@ -2647,6 +1332,7 @@ export function ObjectExplorer(): React.JSX.Element {
                 nodeKey: colsKey,
               });
             }}
+            style={rowSelectionStyle(colsKey)}
             className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
           >
             <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
@@ -2658,10 +1344,7 @@ export function ObjectExplorer(): React.JSX.Element {
               <Columns3 className="h-3 w-3 shrink-0" style={{ color: '#60a5fa' }} />
               <span>{t.objStructTabColumns}</span>
             </span>
-            <span
-              className="font-mono-tabular text-[10px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
+            <span className="font-mono-tabular text-[10px]" style={{ color: 'var(--text-muted)' }}>
               {cols.length}
             </span>
           </button>
@@ -2671,246 +1354,243 @@ export function ObjectExplorer(): React.JSX.Element {
               className="ml-3.5 border-l pl-2 py-0.5"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
-              {cols.map((col) => (
+              {cols.map((col) => renderColumnRow(col, colsKey))}
+            </div>
+          )}
+        </div>
+
+        {/* Indexes */}
+        {(() => {
+          registerVisibleNode({
+            key: idxKey,
+            parentKey: parentObjKey,
+            expandable: true,
+            expanded: isIdxOpen,
+            onToggle: () => toggleNode(idxKey),
+          });
+          return (
+            <div>
+              <button
+                type="button"
+                data-tree-key={idxKey}
+                onClick={() => {
+                  setSelectedNodeKey(idxKey);
+                  toggleNode(idxKey);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelectedNodeKey(idxKey);
+                  setMenu({
+                    nodeType: 'tableSubGroup',
+                    x: e.clientX,
+                    y: e.clientY,
+                    connection: conn,
+                    database: dbName,
+                    schema: schemaName,
+                    table: obj.name,
+                    subKind: 'indexes',
+                    nodeKey: idxKey,
+                  });
+                }}
+                style={rowSelectionStyle(idxKey)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  {isIdxOpen ? (
+                    <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  )}
+                  <Layers className="h-3 w-3 shrink-0" style={{ color: '#a78bfa' }} />
+                  <span>{t.objStructTabIndexes}</span>
+                </span>
+                <span className="font-mono-tabular text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  {idxList.length}
+                </span>
+              </button>
+
+              {isIdxOpen && (
                 <div
-                  key={col.name}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setMenu({
-                      nodeType: 'columnItem',
-                      x: e.clientX,
-                      y: e.clientY,
-                      connection: conn,
-                      database: dbName,
-                      schema: schemaName,
-                      table: obj.name,
-                      column: col,
-                    });
-                  }}
-                  className="flex items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
+                  className="ml-3.5 border-l pl-2 py-0.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    {col.isPrimaryKey ? (
-                      <KeyRound
-                        className="h-3 w-3 shrink-0"
-                        style={{ color: 'var(--status-warn)' }}
-                        aria-label="Primary Key"
-                      />
-                    ) : col.foreignKey ? (
-                      <Link2
-                        className="h-3 w-3 shrink-0"
-                        style={{ color: 'var(--fk-link)' }}
-                        aria-label="Foreign Key"
-                      />
-                    ) : (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor:
-                            col.nullable === false
-                              ? 'var(--accent-text)'
-                              : 'var(--border-popover)',
-                        }}
-                        title={col.nullable === false ? 'NOT NULL' : 'NULL'}
-                      />
-                    )}
-                    <span className="truncate">{col.name}</span>
-                  </span>
-                  <span
-                    className="shrink-0 text-[10px]"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    {col.dataType}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 2. Indexes Subfolder */}
-        <div>
-          <button
-            type="button"
-            onClick={() => toggleNode(idxKey)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenu({
-                nodeType: 'tableSubGroup',
-                x: e.clientX,
-                y: e.clientY,
-                connection: conn,
-                database: dbName,
-                schema: schemaName,
-                table: obj.name,
-                subKind: 'indexes',
-                nodeKey: idxKey,
-              });
-            }}
-            className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
-              {isIdxOpen ? (
-                <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              ) : (
-                <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              )}
-              <Layers className="h-3 w-3 shrink-0" style={{ color: '#a78bfa' }} />
-              <span>{t.objStructTabIndexes}</span>
-            </span>
-            <span
-              className="font-mono-tabular text-[10px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {idxList.length}
-            </span>
-          </button>
-
-          {isIdxOpen && (
-            <div
-              className="ml-3.5 border-l pl-2 py-0.5"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              {idxList.length === 0 ? (
-                <div className="py-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                  {t.emptyCategory}
-                </div>
-              ) : (
-                idxList.map((ix) => (
-                  <div
-                    key={ix.name}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMenu({
-                        nodeType: 'indexItem',
-                        x: e.clientX,
-                        y: e.clientY,
-                        connection: conn,
-                        database: dbName,
-                        schema: schemaName,
-                        table: obj.name,
-                        index: ix,
+                  {idxList.length === 0 ? (
+                    <div className="py-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.emptyCategory}
+                    </div>
+                  ) : (
+                    idxList.map((ix) => {
+                      const ixNodeKey = `idxitem:${tblCacheKey}::${ix.name}`;
+                      registerVisibleNode({
+                        key: ixNodeKey,
+                        parentKey: idxKey,
+                        expandable: false,
+                        expanded: false,
                       });
-                    }}
-                    className="flex items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
-                    title={`${ix.name} (${ix.columns})`}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      {ix.isPrimary && (
-                        <KeyRound
-                          className="h-3 w-3 shrink-0"
-                          style={{ color: 'var(--status-warn)' }}
-                        />
-                      )}
-                      <span className="truncate">{ix.name}</span>
-                    </span>
-                    <span
-                      className="shrink-0 text-[9.5px]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {ix.isPrimary ? 'PK' : ix.isUnique ? 'UNQ' : ix.type}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 3. Foreign Keys Subfolder */}
-        <div>
-          <button
-            type="button"
-            onClick={() => toggleNode(fkKey)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenu({
-                nodeType: 'tableSubGroup',
-                x: e.clientX,
-                y: e.clientY,
-                connection: conn,
-                database: dbName,
-                schema: schemaName,
-                table: obj.name,
-                subKind: 'foreignKeys',
-                nodeKey: fkKey,
-              });
-            }}
-            className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
-              {isFkOpen ? (
-                <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              ) : (
-                <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              )}
-              <Link2 className="h-3 w-3 shrink-0" style={{ color: 'var(--fk-link)' }} />
-              <span>{t.objStructTabForeignKeys}</span>
-            </span>
-            <span
-              className="font-mono-tabular text-[10px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {fkCols.length}
-            </span>
-          </button>
-
-          {isFkOpen && (
-            <div
-              className="ml-3.5 border-l pl-2 py-0.5"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              {fkCols.length === 0 ? (
-                <div className="py-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                  {t.emptyCategory}
+                      return (
+                        <div
+                          key={ix.name}
+                          data-tree-key={ixNodeKey}
+                          onClick={() => setSelectedNodeKey(ixNodeKey)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSelectedNodeKey(ixNodeKey);
+                            setMenu({
+                              nodeType: 'indexItem',
+                              x: e.clientX,
+                              y: e.clientY,
+                              connection: conn,
+                              database: dbName,
+                              schema: schemaName,
+                              table: obj.name,
+                              index: ix,
+                            });
+                          }}
+                          style={rowSelectionStyle(ixNodeKey)}
+                          className="flex items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
+                          title={`${ix.name} (${ix.columns})`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            {ix.isPrimary && (
+                              <KeyRound
+                                className="h-3 w-3 shrink-0"
+                                style={{ color: 'var(--status-warn)' }}
+                              />
+                            )}
+                            <span className="truncate">{ix.name}</span>
+                          </span>
+                          <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                            {ix.isPrimary ? 'PK' : ix.isUnique ? 'UNQ' : ix.type}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
-              ) : (
-                fkCols.map((c) => (
-                  <div
-                    key={`${c.foreignKey!.constraintName}-${c.name}`}
-                    onDoubleClick={() =>
-                      openObjectTab({
-                        connectionId: conn.id,
-                        database: dbName,
-                        schema: c.foreignKey!.referencedSchema,
-                        name: c.foreignKey!.referencedTable,
-                        objectKind: 'table',
-                      })
-                    }
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMenu({
-                        nodeType: 'fkItem',
-                        x: e.clientX,
-                        y: e.clientY,
-                        connection: conn,
-                        database: dbName,
-                        schema: schemaName,
-                        table: obj.name,
-                        column: c,
-                      });
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
-                    title={`${c.name} -> ${c.foreignKey!.referencedSchema}.${c.foreignKey!.referencedTable}(${c.foreignKey!.referencedColumn})`}
-                  >
-                    <span className="truncate">{c.name}</span>
-                    <span
-                      className="shrink-0 text-[10px]"
-                      style={{ color: 'var(--fk-link)' }}
-                    >
-                      {'->'} {c.foreignKey!.referencedTable}
-                    </span>
-                  </div>
-                ))
               )}
             </div>
-          )}
-        </div>
+          );
+        })()}
+
+        {/* Foreign Keys */}
+        {(() => {
+          registerVisibleNode({
+            key: fkKey,
+            parentKey: parentObjKey,
+            expandable: true,
+            expanded: isFkOpen,
+            onToggle: () => toggleNode(fkKey),
+          });
+          return (
+            <div>
+              <button
+                type="button"
+                data-tree-key={fkKey}
+                onClick={() => {
+                  setSelectedNodeKey(fkKey);
+                  toggleNode(fkKey);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelectedNodeKey(fkKey);
+                  setMenu({
+                    nodeType: 'tableSubGroup',
+                    x: e.clientX,
+                    y: e.clientY,
+                    connection: conn,
+                    database: dbName,
+                    schema: schemaName,
+                    table: obj.name,
+                    subKind: 'foreignKeys',
+                    nodeKey: fkKey,
+                  });
+                }}
+                style={rowSelectionStyle(fkKey)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  {isFkOpen ? (
+                    <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  )}
+                  <Link2 className="h-3 w-3 shrink-0" style={{ color: 'var(--fk-link)' }} />
+                  <span>{t.objStructTabForeignKeys}</span>
+                </span>
+                <span className="font-mono-tabular text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  {fkCols.length}
+                </span>
+              </button>
+
+              {isFkOpen && (
+                <div
+                  className="ml-3.5 border-l pl-2 py-0.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {fkCols.length === 0 ? (
+                    <div className="py-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.emptyCategory}
+                    </div>
+                  ) : (
+                    fkCols.map((c) => {
+                      const fkNodeKey = `fkitem:${tblCacheKey}::${c.foreignKey!.constraintName}::${c.name}`;
+                      const jumpRef = (): void => {
+                        openObjectTab({
+                          connectionId: conn.id,
+                          database: dbName,
+                          schema: c.foreignKey!.referencedSchema,
+                          name: c.foreignKey!.referencedTable,
+                          objectKind: 'table',
+                        });
+                      };
+                      registerVisibleNode({
+                        key: fkNodeKey,
+                        parentKey: fkKey,
+                        expandable: false,
+                        expanded: false,
+                        onActivate: jumpRef,
+                      });
+                      return (
+                        <div
+                          key={fkNodeKey}
+                          data-tree-key={fkNodeKey}
+                          onClick={() => setSelectedNodeKey(fkNodeKey)}
+                          onDoubleClick={jumpRef}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSelectedNodeKey(fkNodeKey);
+                            setMenu({
+                              nodeType: 'fkItem',
+                              x: e.clientX,
+                              y: e.clientY,
+                              connection: conn,
+                              database: dbName,
+                              schema: schemaName,
+                              table: obj.name,
+                              column: c,
+                            });
+                          }}
+                          style={rowSelectionStyle(fkNodeKey)}
+                          className="flex cursor-pointer items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] font-mono-tabular hover:bg-[var(--bg-hover)]"
+                          title={`${c.name} -> ${c.foreignKey!.referencedSchema}.${c.foreignKey!.referencedTable}(${c.foreignKey!.referencedColumn})`}
+                        >
+                          <span className="truncate">{c.name}</span>
+                          <span className="shrink-0 text-[10px]" style={{ color: 'var(--fk-link)' }}>
+                            {'->'} {c.foreignKey!.referencedTable}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   };
@@ -2918,7 +1598,8 @@ export function ObjectExplorer(): React.JSX.Element {
   const renderCategorizedObjects = (
     conn: ConnectionProfile,
     dbName: string,
-    schemaName: string
+    schemaName: string,
+    parentNodeKey: string
   ): React.JSX.Element => {
     const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
     const rawObjects = objectsBySchema[schCacheKey] ?? [];
@@ -2931,9 +1612,7 @@ export function ObjectExplorer(): React.JSX.Element {
         tr.tableName.toLowerCase().includes(lowerFilter)
     );
     const trigNodeKey = `catnode:${schCacheKey}::trigger`;
-    const isTrigOpen = lowerFilter
-      ? triggers.length > 0
-      : Boolean(expanded[trigNodeKey]);
+    const isTrigOpen = lowerFilter ? triggers.length > 0 : Boolean(expanded[trigNodeKey]);
 
     if (objLoading && rawObjects.length === 0) {
       return (
@@ -2947,11 +1626,16 @@ export function ObjectExplorer(): React.JSX.Element {
       <div className="space-y-0.5">
         {groups.map((group) => {
           const catNodeKey = `catnode:${schCacheKey}::${group.kind}`;
-          const isCatOpen = lowerFilter
-            ? group.count > 0
-            : Boolean(expanded[catNodeKey]);
+          const isCatOpen = lowerFilter ? group.count > 0 : Boolean(expanded[catNodeKey]);
 
-          // Sort pinned objects to the top of their category while preserving alphabetical order
+          registerVisibleNode({
+            key: catNodeKey,
+            parentKey: parentNodeKey,
+            expandable: true,
+            expanded: isCatOpen,
+            onToggle: () => toggleNode(catNodeKey),
+          });
+
           const sortedItems = [...group.items].sort((a, b) => {
             const aPin = Boolean(
               pinnedMap[`pin:obj:${conn.id}::${dbName}::${schemaName}::${a.kind}::${a.name}`]
@@ -2967,10 +1651,15 @@ export function ObjectExplorer(): React.JSX.Element {
             <div key={group.kind}>
               <button
                 type="button"
-                onClick={() => toggleNode(catNodeKey)}
+                data-tree-key={catNodeKey}
+                onClick={() => {
+                  setSelectedNodeKey(catNodeKey);
+                  toggleNode(catNodeKey);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  setSelectedNodeKey(catNodeKey);
                   setMenu({
                     nodeType: 'category',
                     x: e.clientX,
@@ -2982,26 +1671,20 @@ export function ObjectExplorer(): React.JSX.Element {
                     nodeKey: catNodeKey,
                   });
                 }}
+                style={rowSelectionStyle(catNodeKey)}
                 className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {isCatOpen ? (
-                    <ChevronDown
-                      className="h-3 w-3 shrink-0"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
+                    <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                   ) : (
-                    <ChevronRight
-                      className="h-3 w-3 shrink-0"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
+                    <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                   )}
                   {renderObjectKindIcon(group.kind)}
                   <span
                     className="truncate font-medium"
                     style={{
-                      color:
-                        group.count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
+                      color: group.count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
                     }}
                   >
                     {getCategoryLabel(group.kind, t)}
@@ -3010,10 +1693,8 @@ export function ObjectExplorer(): React.JSX.Element {
                 <span
                   className="shrink-0 rounded-full px-1.5 py-0.2 font-mono-tabular text-[10.5px]"
                   style={{
-                    backgroundColor:
-                      group.count > 0 ? 'var(--bg-hover)' : 'transparent',
-                    color:
-                      group.count > 0 ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    backgroundColor: group.count > 0 ? 'var(--bg-hover)' : 'transparent',
+                    color: group.count > 0 ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
                 >
                   {group.count}
@@ -3026,10 +1707,7 @@ export function ObjectExplorer(): React.JSX.Element {
                   style={{ borderColor: 'var(--border-hairline)' }}
                 >
                   {sortedItems.length === 0 ? (
-                    <div
-                      className="px-2 py-1 text-[11px]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
+                    <div className="px-2 py-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {lowerFilter ? t.noMatchingObjects : t.emptyCategory}
                     </div>
                   ) : (
@@ -3037,15 +1715,84 @@ export function ObjectExplorer(): React.JSX.Element {
                       const tblCacheKey = `${conn.id}::${dbName}::${schemaName}::${obj.name}`;
                       const objNodeKey = `objnode:${tblCacheKey}`;
                       const isObjOpen = Boolean(expanded[objNodeKey]);
-                      const canExpandMeta =
-                        obj.kind === 'table' || obj.kind === 'view';
+                      const canExpandMeta = obj.kind === 'table' || obj.kind === 'view';
                       const isObjPinned = Boolean(
                         pinnedMap[
                           `pin:obj:${conn.id}::${dbName}::${schemaName}::${obj.kind}::${obj.name}`
                         ]
                       );
 
+                      const dragSql = formatDragSqlIdentifier({
+                        dialect: conn.dialect,
+                        kind: 'object',
+                        schema: schemaName,
+                        objectName: obj.name,
+                      });
+                      const fullSelectSql =
+                        obj.kind === 'table' || obj.kind === 'view'
+                          ? conn.dialect === 'mssql'
+                            ? `SELECT TOP (100) * FROM ${dragSql};`
+                            : `SELECT * FROM ${dragSql} LIMIT 100;`
+                          : dragSql;
+
+                      const dropKind =
+                        obj.kind === 'table'
+                          ? 'DROP_TABLE'
+                          : obj.kind === 'view'
+                            ? 'DROP_VIEW'
+                            : obj.kind === 'procedure'
+                              ? 'DROP_PROCEDURE'
+                              : 'DROP_FUNCTION';
+
+                      registerVisibleNode({
+                        key: objNodeKey,
+                        parentKey: catNodeKey,
+                        expandable: canExpandMeta,
+                        expanded: isObjOpen,
+                        onToggle: canExpandMeta
+                          ? () =>
+                              toggleNode(objNodeKey, () =>
+                                void loadTableMetadataForTree(
+                                  conn,
+                                  dbName,
+                                  schemaName,
+                                  obj.name
+                                )
+                              )
+                          : undefined,
+                        onActivate: () =>
+                          openObjectTab({
+                            connectionId: conn.id,
+                            database: dbName,
+                            schema: schemaName,
+                            name: obj.name,
+                            objectKind: obj.kind,
+                          }),
+                        onRename:
+                          obj.kind === 'table'
+                            ? () => promptRenameTable(conn, dbName, schemaName, obj.name)
+                            : undefined,
+                        onDelete: () =>
+                          setPendingPreview({
+                            connection: conn,
+                            database: dbName,
+                            statements: [
+                              buildDdlActionStatement(conn.dialect, dropKind, {
+                                schema: schemaName,
+                                name: obj.name,
+                              }),
+                            ],
+                            transactional: conn.dialect !== 'mysql',
+                            nonTransactionalWarning: conn.dialect === 'mysql',
+                            onSuccess: async () => {
+                              await loadObjects(conn.id, dbName, schemaName, true);
+                              void loadSchemaBundle(conn.id, dbName, true);
+                            },
+                          }),
+                      });
+
                       const openMenuAt = (x: number, y: number): void => {
+                        setSelectedNodeKey(objNodeKey);
                         setMenu({
                           nodeType: 'object',
                           x,
@@ -3060,16 +1807,28 @@ export function ObjectExplorer(): React.JSX.Element {
                       return (
                         <div key={`${obj.kind}:${obj.name}`}>
                           <div
+                            data-tree-key={objNodeKey}
+                            draggable
+                            onDragStart={(e) =>
+                              attachSqlDragData(e, {
+                                connectionId: conn.id,
+                                database: dbName,
+                                sql: dragSql,
+                                fullQuerySql: fullSelectSql,
+                              })
+                            }
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
                               openMenuAt(e.clientX, e.clientY);
                             }}
+                            style={rowSelectionStyle(objNodeKey)}
                             className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
                           >
                             <button
                               type="button"
                               onClick={() => {
+                                setSelectedNodeKey(objNodeKey);
                                 if (canExpandMeta) {
                                   toggleNode(objNodeKey, () =>
                                     void loadTableMetadataForTree(
@@ -3081,15 +1840,15 @@ export function ObjectExplorer(): React.JSX.Element {
                                   );
                                 }
                               }}
-                              onDoubleClick={() => {
+                              onDoubleClick={() =>
                                 openObjectTab({
                                   connectionId: conn.id,
                                   database: dbName,
                                   schema: schemaName,
                                   name: obj.name,
                                   objectKind: obj.kind,
-                                });
-                              }}
+                                })
+                              }
                               className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
                             >
                               {canExpandMeta ? (
@@ -3132,7 +1891,13 @@ export function ObjectExplorer(): React.JSX.Element {
 
                           {canExpandMeta &&
                             isObjOpen &&
-                            renderTableSubFolders(conn, dbName, schemaName, obj)}
+                            renderTableSubFolders(
+                              conn,
+                              dbName,
+                              schemaName,
+                              obj,
+                              objNodeKey
+                            )}
                         </div>
                       );
                     })
@@ -3143,126 +1908,896 @@ export function ObjectExplorer(): React.JSX.Element {
           );
         })}
 
-        {/* 5. Triggers Category Folder */}
-        <div>
+        {/* Triggers Category Folder */}
+        {(() => {
+          const toggleTrigs = (): void =>
+            toggleNode(trigNodeKey, () =>
+              void loadSchemaTriggersForTree(conn, dbName, schemaName)
+            );
+          registerVisibleNode({
+            key: trigNodeKey,
+            parentKey: parentNodeKey,
+            expandable: true,
+            expanded: isTrigOpen,
+            onToggle: toggleTrigs,
+          });
+          return (
+            <div>
+              <button
+                type="button"
+                data-tree-key={trigNodeKey}
+                onClick={() => {
+                  setSelectedNodeKey(trigNodeKey);
+                  toggleTrigs();
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelectedNodeKey(trigNodeKey);
+                  setMenu({
+                    nodeType: 'category',
+                    x: e.clientX,
+                    y: e.clientY,
+                    connection: conn,
+                    database: dbName,
+                    schema: schemaName,
+                    category: 'trigger',
+                    nodeKey: trigNodeKey,
+                  });
+                }}
+                style={rowSelectionStyle(trigNodeKey)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {isTrigOpen ? (
+                    <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  )}
+                  <Zap className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+                  <span
+                    className="truncate font-medium"
+                    style={{
+                      color: triggers.length > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {t.categoryTriggers}
+                  </span>
+                </span>
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.2 font-mono-tabular text-[10.5px]"
+                  style={{
+                    backgroundColor: triggers.length > 0 ? 'var(--bg-hover)' : 'transparent',
+                    color: triggers.length > 0 ? 'var(--text-secondary)' : 'var(--text-muted)',
+                  }}
+                >
+                  {triggers.length}
+                </span>
+              </button>
+
+              {isTrigOpen && (
+                <div
+                  className="ml-3.5 border-l pl-1.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {triggers.length === 0 ? (
+                    <div className="px-2 py-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.emptyCategory}
+                    </div>
+                  ) : (
+                    triggers.map((tr) => {
+                      const trKey = `trig:${schCacheKey}::${tr.tableName}::${tr.name}`;
+                      const openTr = (): void => {
+                        openNewTab({
+                          title: `${tr.name}.sql`,
+                          connectionId: conn.id,
+                          database: dbName,
+                          sql: tr.ddl || `-- Trigger ${tr.name} on ${tr.tableName}`,
+                        });
+                      };
+                      registerVisibleNode({
+                        key: trKey,
+                        parentKey: trigNodeKey,
+                        expandable: false,
+                        expanded: false,
+                        onActivate: openTr,
+                        onDelete: () =>
+                          setPendingPreview({
+                            connection: conn,
+                            database: dbName,
+                            statements: [
+                              buildDdlActionStatement(conn.dialect, 'DROP_TRIGGER', {
+                                schema: schemaName,
+                                tableName: tr.tableName,
+                                name: tr.name,
+                              }),
+                            ],
+                            transactional: conn.dialect !== 'mysql',
+                            onSuccess: async () => {
+                              await loadSchemaTriggersForTree(conn, dbName, schemaName, true);
+                            },
+                          }),
+                      });
+                      return (
+                        <button
+                          key={trKey}
+                          type="button"
+                          data-tree-key={trKey}
+                          onClick={() => setSelectedNodeKey(trKey)}
+                          onDoubleClick={openTr}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSelectedNodeKey(trKey);
+                            setMenu({
+                              nodeType: 'triggerItem',
+                              x: e.clientX,
+                              y: e.clientY,
+                              connection: conn,
+                              database: dbName,
+                              schema: schemaName,
+                              trigger: tr,
+                            });
+                          }}
+                          style={rowSelectionStyle(trKey)}
+                          className="flex w-full items-center justify-between gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                          title={`${tr.name} -> ${tr.tableName} (${tr.status})`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            <Zap className="h-3 w-3 shrink-0" style={{ color: '#fb923c' }} />
+                            <span className="truncate">{tr.name}</span>
+                          </span>
+                          <span
+                            className="shrink-0 font-mono-tabular text-[10px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {tr.tableName}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+    );
+  };
+
+  const renderConnectionBranch = (
+    conn: ConnectionProfile,
+    parentGroupKey: string | null
+  ): React.JSX.Element => {
+    const connKey = `conn:${conn.id}`;
+    const isConnOpen = Boolean(expanded[connKey]) && !disconnectedConnectionIds[conn.id];
+    const rawDbs = databasesByConn[conn.id] ?? [];
+    const sortedDbs = [...rawDbs].sort((a, b) => {
+      const aPin = Boolean(pinnedMap[`pin:db:${conn.id}::${a}`]);
+      const bPin = Boolean(pinnedMap[`pin:db:${conn.id}::${b}`]);
+      if (aPin !== bPin) return aPin ? -1 : 1;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
+
+    const dbLoading = explorerLoading[`db:${conn.id}`];
+    const dbErr = explorerErrors[`db:${conn.id}`];
+    const usesSchemas = dialectUsesSchemas(conn.dialect);
+    const isConnectedLoaded =
+      databasesByConn[conn.id] !== undefined &&
+      !dbErr &&
+      !disconnectedConnectionIds[conn.id];
+    const subtitle = formatConnectionSubtitle(conn);
+    const envMeta = conn.environment ? ENV_BADGE[conn.environment] : null;
+
+    const dbsGroupKey = `dbsgroup:${conn.id}`;
+    const adminGroupKey = `admingroup:${conn.id}`;
+    const sysGroupKey = `sysgroup:${conn.id}`;
+    const isDbsGroupOpen = expanded[dbsGroupKey] ?? true;
+    const isAdminGroupOpen = Boolean(expanded[adminGroupKey]);
+    const isSysGroupOpen = Boolean(expanded[sysGroupKey]);
+
+    const defaultDiagnosticDb =
+      (activeTab?.connectionId === conn.id && activeTab.database) ||
+      conn.database ||
+      rawDbs[0] ||
+      '';
+
+    const toggleConn = (): void => {
+      const next = !isConnOpen;
+      setExpanded((prev) => ({
+        ...prev,
+        [connKey]: next,
+        ...(next ? { [dbsGroupKey]: prev[dbsGroupKey] ?? true } : {}),
+      }));
+      if (next) {
+        handleExpandConnection(conn);
+      }
+    };
+
+    registerVisibleNode({
+      key: connKey,
+      parentKey: parentGroupKey,
+      expandable: true,
+      expanded: isConnOpen,
+      onToggle: toggleConn,
+    });
+
+    return (
+      <div key={conn.id} className="mb-1">
+        <div
+          data-tree-key={connKey}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectedNodeKey(connKey);
+            setMenu({
+              nodeType: 'connection',
+              x: e.clientX,
+              y: e.clientY,
+              connection: conn,
+            });
+          }}
+          style={{
+            ...rowSelectionStyle(connKey),
+            ...(conn.environment === 'production'
+              ? { borderLeft: '2.5px solid #fb7185' }
+              : {}),
+          }}
+          className="group flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+        >
           <button
             type="button"
-            onClick={() =>
-              toggleNode(trigNodeKey, () =>
-                void loadSchemaTriggersForTree(conn, dbName, schemaName)
-              )
-            }
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenu({
-                nodeType: 'category',
-                x: e.clientX,
-                y: e.clientY,
-                connection: conn,
-                database: dbName,
-                schema: schemaName,
-                category: 'trigger',
-                nodeKey: trigNodeKey,
-              });
+            onClick={() => {
+              setSelectedNodeKey(connKey);
+              toggleConn();
             }}
-            className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+            title={`${conn.name} (${subtitle})`}
           >
-            <span className="flex min-w-0 items-center gap-1.5">
-              {isTrigOpen ? (
-                <ChevronDown
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-              ) : (
-                <ChevronRight
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-              )}
-              <Zap className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
-              <span
-                className="truncate font-medium"
-                style={{
-                  color:
-                    triggers.length > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
-                }}
-              >
-                {t.categoryTriggers}
-              </span>
-            </span>
+            {isConnOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            )}
+
             <span
-              className="shrink-0 rounded-full px-1.5 py-0.2 font-mono-tabular text-[10.5px]"
+              className="relative flex h-4 w-5 shrink-0 items-center justify-center rounded text-[9px] font-bold tracking-tight"
               style={{
-                backgroundColor:
-                  triggers.length > 0 ? 'var(--bg-hover)' : 'transparent',
-                color:
-                  triggers.length > 0 ? 'var(--text-secondary)' : 'var(--text-muted)',
+                backgroundColor: `${conn.color || DIALECT_DOT[conn.dialect]}22`,
+                color: conn.color || DIALECT_DOT[conn.dialect],
               }}
             >
-              {triggers.length}
+              {DIALECT_SHORT_TAG[conn.dialect]}
+              {isConnectedLoaded && (
+                <span
+                  className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-[var(--bg-panel)]"
+                  style={{ backgroundColor: '#22c55e' }}
+                />
+              )}
+            </span>
+
+            <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {conn.name}
+            </span>
+
+            {envMeta && (
+              <span
+                className="shrink-0 rounded px-1 py-0.2 font-mono-tabular text-[9px] font-bold tracking-wide"
+                style={{
+                  backgroundColor: envMeta.bg,
+                  color: envMeta.fg,
+                  border: `1px solid ${envMeta.border}`,
+                }}
+              >
+                {envMeta.short}
+              </span>
+            )}
+
+            <span className="truncate italic text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              {subtitle}
             </span>
           </button>
 
-          {isTrigOpen && (
-            <div
-              className="ml-3.5 border-l pl-1.5"
-              style={{ borderColor: 'var(--border-hairline)' }}
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            {isConnectedLoaded && (
+              <button
+                type="button"
+                aria-label={`${t.ctxDisconnect} ${conn.name}`}
+                title={t.ctxDisconnect}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleRequestDisconnect(conn);
+                }}
+                className="rounded-md p-1 hover:bg-[var(--bg-active)]"
+                style={{ color: '#fb923c' }}
+              >
+                <Unplug className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={`Refresh ${conn.name}`}
+              onClick={() => refreshConnectionTree(conn)}
+              className="rounded-md p-1 hover:bg-[var(--bg-active)]"
+              style={{ color: 'var(--text-muted)' }}
             >
-              {triggers.length === 0 ? (
-                <div
-                  className="px-2 py-1 text-[11px]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {t.emptyCategory}
-                </div>
-              ) : (
-                triggers.map((tr) => (
+              <RefreshCw className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Edit ${conn.name}`}
+              onClick={() => openConnectionModal(conn)}
+              className="rounded-md p-1 hover:bg-[var(--bg-active)]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Settings2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        {isConnOpen && (
+          <div
+            className="ml-3.5 space-y-0.5 border-l pl-2"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            {/* GROUP 1: Databases */}
+            {(() => {
+              registerVisibleNode({
+                key: dbsGroupKey,
+                parentKey: connKey,
+                expandable: true,
+                expanded: isDbsGroupOpen,
+                onToggle: () =>
+                  setExpanded((prev) => ({ ...prev, [dbsGroupKey]: !isDbsGroupOpen })),
+              });
+              return (
+                <div>
                   <button
-                    key={`${tr.tableName}-${tr.name}`}
                     type="button"
-                    onDoubleClick={() =>
-                      openNewTab({
-                        title: `${tr.name}.sql`,
-                        connectionId: conn.id,
-                        database: dbName,
-                        sql: tr.ddl || `-- Trigger ${tr.name} on ${tr.tableName}`,
-                      })
-                    }
+                    data-tree-key={dbsGroupKey}
+                    onClick={() => {
+                      setSelectedNodeKey(dbsGroupKey);
+                      setExpanded((prev) => ({ ...prev, [dbsGroupKey]: !isDbsGroupOpen }));
+                    }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      setSelectedNodeKey(dbsGroupKey);
                       setMenu({
-                        nodeType: 'triggerItem',
+                        nodeType: 'databasesGroup',
                         x: e.clientX,
                         y: e.clientY,
                         connection: conn,
-                        database: dbName,
-                        schema: schemaName,
-                        trigger: tr,
+                        groupKey: dbsGroupKey,
                       });
                     }}
-                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                    title={`${tr.name} -> ${tr.tableName} (${tr.status})`}
+                    style={rowSelectionStyle(dbsGroupKey)}
+                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                   >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      <Zap className="h-3 w-3 shrink-0" style={{ color: '#fb923c' }} />
-                      <span className="truncate">{tr.name}</span>
+                    <span className="flex items-center gap-1.5 font-medium">
+                      {isDbsGroupOpen ? (
+                        <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                      <HardDrive className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+                      <span style={{ color: 'var(--text-secondary)' }}>{t.treeDatabasesGroup}</span>
                     </span>
-                    <span
-                      className="shrink-0 font-mono-tabular text-[10px]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {tr.tableName}
-                    </span>
+                    {sortedDbs.length > 0 && (
+                      <span
+                        className="rounded-full px-1.5 py-0.2 font-mono-tabular text-[10px]"
+                        style={{
+                          backgroundColor: 'var(--bg-hover)',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        {sortedDbs.length}
+                      </span>
+                    )}
                   </button>
-                ))
-              )}
-            </div>
-          )}
-        </div>
+
+                  {isDbsGroupOpen && (
+                    <div
+                      className="ml-3 border-l pl-1.5"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      {dbLoading && (
+                        <div className="px-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                          {t.connecting}
+                        </div>
+                      )}
+                      {dbErr && (
+                        <div className="px-2 py-1 text-xs" style={{ color: 'var(--status-err)' }}>
+                          {dbErr}
+                        </div>
+                      )}
+                      {sortedDbs.map((dbName) => {
+                        const dbCacheKey = `${conn.id}::${dbName}`;
+                        const dbNodeKey = `dbnode:${dbCacheKey}`;
+                        const isDbOpen = Boolean(expanded[dbNodeKey]);
+                        const schemas = schemasByDb[dbCacheKey] ?? [];
+                        const schLoading = explorerLoading[`sch:${dbCacheKey}`];
+                        const implicitSchema = conn.dialect === 'sqlite' ? 'main' : dbName;
+                        const isActiveDb =
+                          (activeTab?.connectionId === conn.id && activeTab.database === dbName) ||
+                          (!activeTab && conn.database === dbName);
+                        const isDefaultDb =
+                          conn.dialect !== 'sqlite' && conn.database === dbName;
+                        const isDbPinned = Boolean(pinnedMap[`pin:db:${conn.id}::${dbName}`]);
+                        const dbDragSql = formatDragSqlIdentifier({
+                          dialect: conn.dialect,
+                          kind: 'database',
+                          database: dbName,
+                        });
+
+                        const toggleDb = (): void =>
+                          toggleNode(dbNodeKey, () => void handleExpandDatabase(conn, dbName));
+
+                        registerVisibleNode({
+                          key: dbNodeKey,
+                          parentKey: dbsGroupKey,
+                          expandable: true,
+                          expanded: isDbOpen,
+                          onToggle: toggleDb,
+                          onActivate: () => openDiagnosticView(conn, dbName, 'databaseOverview'),
+                        });
+
+                        return (
+                          <div key={dbName} className="mt-0.5">
+                            <div
+                              data-tree-key={dbNodeKey}
+                              draggable
+                              onDragStart={(e) =>
+                                attachSqlDragData(e, {
+                                  connectionId: conn.id,
+                                  database: dbName,
+                                  sql: dbDragSql,
+                                })
+                              }
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSelectedNodeKey(dbNodeKey);
+                                setMenu({
+                                  nodeType: 'database',
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  connection: conn,
+                                  database: dbName,
+                                });
+                              }}
+                              style={rowSelectionStyle(dbNodeKey)}
+                              className="group flex items-center justify-between rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-hover)]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedNodeKey(dbNodeKey);
+                                  toggleDb();
+                                }}
+                                onDoubleClick={() =>
+                                  openDiagnosticView(conn, dbName, 'databaseOverview')
+                                }
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+                                title={`${dbName} (${t.treeDatabaseOverview})`}
+                              >
+                                {isDbOpen ? (
+                                  <ChevronDown
+                                    className="h-3 w-3 shrink-0"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  />
+                                ) : (
+                                  <ChevronRight
+                                    className="h-3 w-3 shrink-0"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  />
+                                )}
+                                <Database
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  style={{
+                                    color: isActiveDb
+                                      ? 'var(--accent-text)'
+                                      : 'var(--text-secondary)',
+                                  }}
+                                />
+                                <span
+                                  className={`truncate ${isActiveDb ? 'font-bold' : ''}`}
+                                  style={{
+                                    color: isActiveDb
+                                      ? 'var(--text-primary)'
+                                      : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {dbName}
+                                </span>
+
+                                {isDefaultDb && (
+                                  <span
+                                    className="shrink-0 rounded px-1.5 py-0.2 text-[9.5px] font-medium"
+                                    style={{
+                                      backgroundColor: 'var(--bg-hover)',
+                                      color: 'var(--text-muted)',
+                                    }}
+                                  >
+                                    {t.ctxDefaultBadge}
+                                  </span>
+                                )}
+
+                                {isDbPinned && (
+                                  <Pin
+                                    className="h-2.5 w-2.5 shrink-0"
+                                    style={{ color: '#fbbf24' }}
+                                  />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${dbName}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  setSelectedNodeKey(dbNodeKey);
+                                  setMenu({
+                                    nodeType: 'database',
+                                    x: rect.right,
+                                    y: rect.bottom,
+                                    connection: conn,
+                                    database: dbName,
+                                  });
+                                }}
+                                className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <MoreHorizontal className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {isDbOpen && (
+                              <div
+                                className="ml-3 border-l pl-2"
+                                style={{ borderColor: 'var(--border-hairline)' }}
+                              >
+                                {usesSchemas ? (
+                                  <>
+                                    {schLoading && (
+                                      <div
+                                        className="px-2 py-1 text-xs"
+                                        style={{ color: 'var(--text-muted)' }}
+                                      >
+                                        {t.loadingSchemas}
+                                      </div>
+                                    )}
+                                    {schemas.map((schemaName) => {
+                                      const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
+                                      const schNodeKey = `schnode:${schCacheKey}`;
+                                      const isSchOpen = Boolean(expanded[schNodeKey]);
+                                      const schDragSql = formatDragSqlIdentifier({
+                                        dialect: conn.dialect,
+                                        kind: 'schema',
+                                        schema: schemaName,
+                                      });
+
+                                      const toggleSch = (): void =>
+                                        toggleNode(schNodeKey, () => {
+                                          void loadObjects(conn.id, dbName, schemaName);
+                                          void loadSchemaTriggersForTree(
+                                            conn,
+                                            dbName,
+                                            schemaName
+                                          );
+                                        });
+
+                                      registerVisibleNode({
+                                        key: schNodeKey,
+                                        parentKey: dbNodeKey,
+                                        expandable: true,
+                                        expanded: isSchOpen,
+                                        onToggle: toggleSch,
+                                      });
+
+                                      return (
+                                        <div key={schemaName} className="mt-0.5">
+                                          <button
+                                            type="button"
+                                            data-tree-key={schNodeKey}
+                                            draggable
+                                            onDragStart={(e) =>
+                                              attachSqlDragData(e, {
+                                                connectionId: conn.id,
+                                                database: dbName,
+                                                sql: schDragSql,
+                                              })
+                                            }
+                                            onClick={() => {
+                                              setSelectedNodeKey(schNodeKey);
+                                              toggleSch();
+                                            }}
+                                            onContextMenu={(e) => {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setSelectedNodeKey(schNodeKey);
+                                              setMenu({
+                                                nodeType: 'schema',
+                                                x: e.clientX,
+                                                y: e.clientY,
+                                                connection: conn,
+                                                database: dbName,
+                                                schema: schemaName,
+                                              });
+                                            }}
+                                            style={rowSelectionStyle(schNodeKey)}
+                                            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                                          >
+                                            {isSchOpen ? (
+                                              <ChevronDown
+                                                className="h-3 w-3 shrink-0"
+                                                style={{ color: 'var(--text-muted)' }}
+                                              />
+                                            ) : (
+                                              <ChevronRight
+                                                className="h-3 w-3 shrink-0"
+                                                style={{ color: 'var(--text-muted)' }}
+                                              />
+                                            )}
+                                            <FolderTree
+                                              className="h-3.5 w-3.5 shrink-0"
+                                              style={{ color: 'var(--text-muted)' }}
+                                            />
+                                            <span className="truncate">{schemaName}</span>
+                                          </button>
+
+                                          {isSchOpen && (
+                                            <div
+                                              className="ml-3 border-l pl-1.5"
+                                              style={{ borderColor: 'var(--border-hairline)' }}
+                                            >
+                                              {renderCategorizedObjects(
+                                                conn,
+                                                dbName,
+                                                schemaName,
+                                                schNodeKey
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </>
+                                ) : (
+                                  renderCategorizedObjects(
+                                    conn,
+                                    dbName,
+                                    implicitSchema,
+                                    dbNodeKey
+                                  )
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* GROUP 2: Administer */}
+            {(() => {
+              registerVisibleNode({
+                key: adminGroupKey,
+                parentKey: connKey,
+                expandable: true,
+                expanded: isAdminGroupOpen,
+                onToggle: () => toggleNode(adminGroupKey),
+              });
+              return (
+                <div>
+                  <button
+                    type="button"
+                    data-tree-key={adminGroupKey}
+                    onClick={() => {
+                      setSelectedNodeKey(adminGroupKey);
+                      toggleNode(adminGroupKey);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedNodeKey(adminGroupKey);
+                      setMenu({
+                        nodeType: 'adminGroup',
+                        x: e.clientX,
+                        y: e.clientY,
+                        connection: conn,
+                        database: defaultDiagnosticDb,
+                        groupKey: adminGroupKey,
+                      });
+                    }}
+                    style={rowSelectionStyle(adminGroupKey)}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    {isAdminGroupOpen ? (
+                      <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    ) : (
+                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    )}
+                    <Wrench className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+                    <span style={{ color: 'var(--text-secondary)' }}>{t.treeAdministerGroup}</span>
+                  </button>
+
+                  {isAdminGroupOpen && (
+                    <div
+                      className="ml-3 space-y-0.5 border-l pl-1.5 py-0.5"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      {getAdministerItemsForDialect(conn.dialect).map((kind) => {
+                        const diagKey = `diag:${conn.id}::${kind}`;
+                        registerVisibleNode({
+                          key: diagKey,
+                          parentKey: adminGroupKey,
+                          expandable: false,
+                          expanded: false,
+                          onActivate: () => openDiagnosticView(conn, defaultDiagnosticDb, kind),
+                        });
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            data-tree-key={diagKey}
+                            onClick={() => {
+                              setSelectedNodeKey(diagKey);
+                              openDiagnosticView(conn, defaultDiagnosticDb, kind);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedNodeKey(diagKey);
+                              setMenu({
+                                nodeType: 'diagnosticItem',
+                                x: e.clientX,
+                                y: e.clientY,
+                                connection: conn,
+                                database: defaultDiagnosticDb,
+                                diagKind: kind,
+                              });
+                            }}
+                            style={{
+                              ...rowSelectionStyle(diagKey),
+                              color: 'var(--text-secondary)',
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                          >
+                            {renderDiagnosticNodeIcon(kind)}
+                            <span className="truncate">
+                              {getDiagnosticNodeLabel(conn.dialect, kind, t)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* GROUP 3: System Info */}
+            {(() => {
+              registerVisibleNode({
+                key: sysGroupKey,
+                parentKey: connKey,
+                expandable: true,
+                expanded: isSysGroupOpen,
+                onToggle: () => toggleNode(sysGroupKey),
+              });
+              return (
+                <div>
+                  <button
+                    type="button"
+                    data-tree-key={sysGroupKey}
+                    onClick={() => {
+                      setSelectedNodeKey(sysGroupKey);
+                      toggleNode(sysGroupKey);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedNodeKey(sysGroupKey);
+                      setMenu({
+                        nodeType: 'sysGroup',
+                        x: e.clientX,
+                        y: e.clientY,
+                        connection: conn,
+                        database: defaultDiagnosticDb,
+                        groupKey: sysGroupKey,
+                      });
+                    }}
+                    style={rowSelectionStyle(sysGroupKey)}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    {isSysGroupOpen ? (
+                      <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    ) : (
+                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    )}
+                    <Info className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+                    <span style={{ color: 'var(--text-secondary)' }}>{t.treeSystemInfoGroup}</span>
+                  </button>
+
+                  {isSysGroupOpen && (
+                    <div
+                      className="ml-3 space-y-0.5 border-l pl-1.5 py-0.5"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      {getSystemInfoItemsForDialect(conn.dialect).map((kind) => {
+                        const diagKey = `diag:${conn.id}::${kind}`;
+                        registerVisibleNode({
+                          key: diagKey,
+                          parentKey: sysGroupKey,
+                          expandable: false,
+                          expanded: false,
+                          onActivate: () => openDiagnosticView(conn, defaultDiagnosticDb, kind),
+                        });
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            data-tree-key={diagKey}
+                            onClick={() => {
+                              setSelectedNodeKey(diagKey);
+                              openDiagnosticView(conn, defaultDiagnosticDb, kind);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedNodeKey(diagKey);
+                              setMenu({
+                                nodeType: 'diagnosticItem',
+                                x: e.clientX,
+                                y: e.clientY,
+                                connection: conn,
+                                database: defaultDiagnosticDb,
+                                diagKind: kind,
+                              });
+                            }}
+                            style={{
+                              ...rowSelectionStyle(diagKey),
+                              color: 'var(--text-secondary)',
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                          >
+                            {renderDiagnosticNodeIcon(kind)}
+                            <span className="truncate">
+                              {getDiagnosticNodeLabel(conn.dialect, kind, t)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        )}
       </div>
     );
+  };
+
+  const handleOpenSearchHit = (hit: CatalogSearchHit): void => {
+    openObjectTab({
+      connectionId: hit.connectionId,
+      database: hit.database,
+      schema: hit.schema,
+      name: hit.objectName,
+      objectKind: hit.objectKind,
+      activeSection: hit.columnName
+        ? hit.objectKind === 'table'
+          ? 'structure'
+          : 'columns'
+        : undefined,
+    });
   };
 
   return (
@@ -3290,6 +2825,18 @@ export function ObjectExplorer(): React.JSX.Element {
         </span>
 
         <div className="flex items-center gap-0.5" style={{ color: 'var(--text-muted)' }}>
+          {activeTab?.connectionId && (
+            <button
+              type="button"
+              onClick={() => void handleLocateActiveTab()}
+              aria-label={t.locateActiveTab}
+              title={t.locateActiveTab}
+              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <LocateFixed className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setExpanded({})}
@@ -3361,23 +2908,168 @@ export function ObjectExplorer(): React.JSX.Element {
           className="border-b px-2.5 py-1.5"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <input
-            ref={filterInputRef}
-            type="search"
-            aria-label={t.filterPlaceholder}
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder={t.filterPlaceholder}
-            className="w-full rounded-lg px-2.5 py-1 text-xs"
-            style={{
-              backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-hairline)',
-            }}
-          />
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              ref={filterInputRef}
+              type="search"
+              aria-label={t.filterPlaceholder}
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder={t.filterPlaceholder}
+              className="w-full rounded-lg py-1 pr-2.5 pl-7 text-xs focus:outline-none"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            />
+          </div>
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+      {/* Feature 2: Global Catalog Search Panel across Schemas, Objects, & Columns */}
+      {lowerFilter.length >= 2 && (catalogHits.length > 0 || unindexedDatabases.length > 0) && (
+        <div
+          className="max-h-52 shrink-0 overflow-y-auto border-b px-2 py-1.5"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="mb-1 flex items-center justify-between gap-2 px-1">
+            <span
+              className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide"
+              style={{ color: 'var(--accent-text)' }}
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>
+                {t.catalogMatchesTitle} ({catalogHits.length})
+              </span>
+            </span>
+
+            {unindexedDatabases.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleIndexUnloadedDatabases()}
+                className="rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                {t.indexUnloadedDbsBtn} ({unindexedDatabases.length})
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-0.5">
+            {catalogHits.map((hit) => {
+              const hitConn = connections.find((c) => c.id === hit.connectionId);
+              return (
+                <div
+                  key={hit.key}
+                  draggable
+                  onDragStart={(e) =>
+                    attachSqlDragData(e, {
+                      connectionId: hit.connectionId,
+                      database: hit.database,
+                      sql: hit.dragSql,
+                      fullQuerySql:
+                        !hit.columnName && (hit.objectKind === 'table' || hit.objectKind === 'view')
+                          ? hit.dialect === 'mssql'
+                            ? `SELECT TOP (100) * FROM ${qualifyObject(hit.dialect, hit.schema, hit.objectName)};`
+                            : `SELECT * FROM ${qualifyObject(hit.dialect, hit.schema, hit.objectName)} LIMIT 100;`
+                          : hit.dragSql,
+                    })
+                  }
+                  onClick={() => handleOpenSearchHit(hit)}
+                  onContextMenu={(e) => {
+                    if (!hitConn) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (hit.columnName) {
+                      setMenu({
+                        nodeType: 'columnItem',
+                        x: e.clientX,
+                        y: e.clientY,
+                        connection: hitConn,
+                        database: hit.database,
+                        schema: hit.schema,
+                        table: hit.objectName,
+                        column: {
+                          name: hit.columnName,
+                          dataType: hit.columnType || 'varchar',
+                        },
+                      });
+                    } else {
+                      setMenu({
+                        nodeType: 'object',
+                        x: e.clientX,
+                        y: e.clientY,
+                        connection: hitConn,
+                        database: hit.database,
+                        schema: hit.schema,
+                        object: {
+                          schema: hit.schema,
+                          name: hit.objectName,
+                          kind: hit.objectKind,
+                        },
+                      });
+                    }
+                  }}
+                  className="flex cursor-pointer items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  title={`${hit.connectionName} / ${hit.database} / ${hit.schema}.${hit.objectName}${
+                    hit.columnName ? `.${hit.columnName}` : ''
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    {hit.columnName ? (
+                      <Columns3 className="h-3 w-3 shrink-0" style={{ color: '#38bdf8' }} />
+                    ) : (
+                      renderObjectKindIcon(hit.objectKind)
+                    )}
+                    <span className="truncate font-mono-tabular">
+                      {hit.columnName ? (
+                        <>
+                          <span style={{ color: 'var(--text-muted)' }}>{hit.objectName}.</span>
+                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {hit.columnName}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {dialectUsesSchemas(hit.dialect)
+                            ? `${hit.schema}.${hit.objectName}`
+                            : hit.objectName}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+
+                  <span
+                    className="shrink-0 rounded px-1 py-0.2 font-mono-tabular text-[9.5px]"
+                    style={{
+                      backgroundColor: 'var(--bg-hover)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {hit.columnType || hit.database}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Main Keyboard-Navigable Explorer Tree */}
+      <div
+        ref={treeScrollRef}
+        role="tree"
+        tabIndex={0}
+        onKeyDown={handleTreeKeyDown}
+        className="flex-1 overflow-y-auto px-2 py-2 focus:outline-none"
+      >
         {connections.length === 0 ? (
           <div className="flex flex-col items-center px-3 py-10 text-center">
             <div
@@ -3406,608 +3098,133 @@ export function ObjectExplorer(): React.JSX.Element {
             </button>
           </div>
         ) : (
-          connections.map((conn) => {
-            const connKey = `conn:${conn.id}`;
-            const isConnOpen = Boolean(expanded[connKey]);
-            const rawDbs = databasesByConn[conn.id] ?? [];
-            const sortedDbs = [...rawDbs].sort((a, b) => {
-              const aPin = Boolean(pinnedMap[`pin:db:${conn.id}::${a}`]);
-              const bPin = Boolean(pinnedMap[`pin:db:${conn.id}::${b}`]);
-              if (aPin !== bPin) return aPin ? -1 : 1;
-              return a.localeCompare(b, undefined, { sensitivity: 'base' });
-            });
+          <>
+            {/* Feature 3: Collapsible Connection Groups */}
+            {groupedConnections.groups.map((grp) => {
+              const grpKey = `conngroup:${grp.name}`;
+              const isGrpOpen = expanded[grpKey] ?? true;
 
-            const dbLoading = explorerLoading[`db:${conn.id}`];
-            const dbErr = explorerErrors[`db:${conn.id}`];
-            const usesSchemas = dialectUsesSchemas(conn.dialect);
-            const isConnectedLoaded = databasesByConn[conn.id] !== undefined && !dbErr;
-            const subtitle = formatConnectionSubtitle(conn);
+              registerVisibleNode({
+                key: grpKey,
+                parentKey: null,
+                expandable: true,
+                expanded: isGrpOpen,
+                onToggle: () => setExpanded((prev) => ({ ...prev, [grpKey]: !isGrpOpen })),
+              });
 
-            const dbsGroupKey = `dbsgroup:${conn.id}`;
-            const adminGroupKey = `admingroup:${conn.id}`;
-            const sysGroupKey = `sysgroup:${conn.id}`;
-            const isDbsGroupOpen = expanded[dbsGroupKey] ?? true;
-            const isAdminGroupOpen = Boolean(expanded[adminGroupKey]);
-            const isSysGroupOpen = Boolean(expanded[sysGroupKey]);
-
-            const defaultDiagnosticDb =
-              (activeTab?.connectionId === conn.id && activeTab.database) ||
-              conn.database ||
-              rawDbs[0] ||
-              '';
-
-            return (
-              <div key={conn.id} className="mb-1.5">
-                <div
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setMenu({
-                      nodeType: 'connection',
-                      x: e.clientX,
-                      y: e.clientY,
-                      connection: conn,
-                    });
-                  }}
-                  className="group flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
-                >
+              return (
+                <div key={grp.name} className="mb-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      toggleNode(connKey, () => handleExpandConnection(conn))
-                    }
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
-                    title={`${conn.name} (${subtitle})`}
+                    data-tree-key={grpKey}
+                    onClick={() => {
+                      setSelectedNodeKey(grpKey);
+                      setExpanded((prev) => ({ ...prev, [grpKey]: !isGrpOpen }));
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedNodeKey(grpKey);
+                      setMenu({
+                        nodeType: 'connectionGroup',
+                        x: e.clientX,
+                        y: e.clientY,
+                        groupName: grp.name,
+                        groupKey: grpKey,
+                      });
+                    }}
+                    style={rowSelectionStyle(grpKey)}
+                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)]"
                   >
-                    {isConnOpen ? (
-                      <ChevronDown
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: 'var(--text-muted)' }}
-                      />
-                    ) : (
-                      <ChevronRight
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: 'var(--text-muted)' }}
-                      />
-                    )}
-
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {isGrpOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                      <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+                      <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                        {grp.name}
+                      </span>
+                    </span>
                     <span
-                      className="relative flex h-4 w-5 shrink-0 items-center justify-center rounded text-[9px] font-bold tracking-tight"
+                      className="rounded-full px-1.5 py-0.2 font-mono-tabular text-[10px]"
                       style={{
-                        backgroundColor: `${conn.color || DIALECT_DOT[conn.dialect]}22`,
-                        color: conn.color || DIALECT_DOT[conn.dialect],
+                        backgroundColor: 'var(--bg-hover)',
+                        color: 'var(--text-muted)',
                       }}
                     >
-                      {DIALECT_SHORT_TAG[conn.dialect]}
-                      {isConnectedLoaded && (
-                        <span
-                          className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-[var(--bg-panel)]"
-                          style={{ backgroundColor: '#22c55e' }}
-                        />
-                      )}
-                    </span>
-
-                    <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {conn.name}
-                    </span>
-
-                    <span
-                      className="truncate italic text-[11px]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {subtitle}
+                      {grp.connections.length}
                     </span>
                   </button>
 
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                    <button
-                      type="button"
-                      aria-label={`Refresh ${conn.name}`}
-                      onClick={() => refreshConnectionTree(conn)}
-                      className="rounded-md p-1 hover:bg-[var(--bg-active)]"
-                      style={{ color: 'var(--text-muted)' }}
+                  {isGrpOpen && (
+                    <div
+                      className="ml-2.5 mt-0.5 border-l pl-1.5"
+                      style={{ borderColor: 'var(--border-hairline)' }}
                     >
-                      <RefreshCw className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Edit ${conn.name}`}
-                      onClick={() => openConnectionModal(conn)}
-                      className="rounded-md p-1 hover:bg-[var(--bg-active)]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Settings2 className="h-3 w-3" />
-                    </button>
-                  </div>
+                      {grp.connections.map((c) => renderConnectionBranch(c, grpKey))}
+                    </div>
+                  )}
                 </div>
+              );
+            })}
 
-                {isConnOpen && (
-                  <div
-                    className="ml-3.5 space-y-0.5 border-l pl-2"
-                    style={{ borderColor: 'var(--border-hairline)' }}
-                  >
-                    {/* GROUP 1: Databases */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpanded((prev) => ({
-                            ...prev,
-                            [dbsGroupKey]: !isDbsGroupOpen,
-                          }))
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMenu({
-                            nodeType: 'databasesGroup',
-                            x: e.clientX,
-                            y: e.clientY,
-                            connection: conn,
-                            groupKey: dbsGroupKey,
-                          });
-                        }}
-                        className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                      >
-                        <span className="flex items-center gap-1.5 font-medium">
-                          {isDbsGroupOpen ? (
-                            <ChevronDown
-                              className="h-3 w-3 shrink-0"
-                              style={{ color: 'var(--text-muted)' }}
-                            />
-                          ) : (
-                            <ChevronRight
-                              className="h-3 w-3 shrink-0"
-                              style={{ color: 'var(--text-muted)' }}
-                            />
-                          )}
-                          <HardDrive
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: '#fb923c' }}
-                          />
-                          <span style={{ color: 'var(--text-secondary)' }}>
-                            {t.treeDatabasesGroup}
-                          </span>
-                        </span>
-                        {sortedDbs.length > 0 && (
-                          <span
-                            className="rounded-full px-1.5 py-0.2 font-mono-tabular text-[10px]"
-                            style={{
-                              backgroundColor: 'var(--bg-hover)',
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            {sortedDbs.length}
-                          </span>
-                        )}
-                      </button>
-
-                      {isDbsGroupOpen && (
-                        <div
-                          className="ml-3 border-l pl-1.5"
-                          style={{ borderColor: 'var(--border-hairline)' }}
-                        >
-                          {dbLoading && (
-                            <div
-                              className="px-2 py-1 text-xs"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {t.connecting}
-                            </div>
-                          )}
-                          {dbErr && (
-                            <div
-                              className="px-2 py-1 text-xs"
-                              style={{ color: 'var(--status-err)' }}
-                            >
-                              {dbErr}
-                            </div>
-                          )}
-                          {sortedDbs.map((dbName) => {
-                            const dbCacheKey = `${conn.id}::${dbName}`;
-                            const dbNodeKey = `dbnode:${dbCacheKey}`;
-                            const isDbOpen = Boolean(expanded[dbNodeKey]);
-                            const schemas = schemasByDb[dbCacheKey] ?? [];
-                            const schLoading = explorerLoading[`sch:${dbCacheKey}`];
-                            const implicitSchema =
-                              conn.dialect === 'sqlite' ? 'main' : dbName;
-                            const isActiveDb =
-                              (activeTab?.connectionId === conn.id &&
-                                activeTab.database === dbName) ||
-                              (!activeTab && conn.database === dbName);
-                            const isDefaultDb =
-                              conn.dialect !== 'sqlite' && conn.database === dbName;
-                            const isDbPinned = Boolean(
-                              pinnedMap[`pin:db:${conn.id}::${dbName}`]
-                            );
-
-                            return (
-                              <div key={dbName} className="mt-0.5">
-                                <div
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setMenu({
-                                      nodeType: 'database',
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                      connection: conn,
-                                      database: dbName,
-                                    });
-                                  }}
-                                  className="group flex items-center justify-between rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-hover)]"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      toggleNode(dbNodeKey, () =>
-                                        void handleExpandDatabase(conn, dbName)
-                                      )
-                                    }
-                                    onDoubleClick={() =>
-                                      openDiagnosticView(
-                                        conn,
-                                        dbName,
-                                        'databaseOverview'
-                                      )
-                                    }
-                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
-                                    title={`${dbName} (${t.treeDatabaseOverview})`}
-                                  >
-                                    {isDbOpen ? (
-                                      <ChevronDown
-                                        className="h-3 w-3 shrink-0"
-                                        style={{ color: 'var(--text-muted)' }}
-                                      />
-                                    ) : (
-                                      <ChevronRight
-                                        className="h-3 w-3 shrink-0"
-                                        style={{ color: 'var(--text-muted)' }}
-                                      />
-                                    )}
-                                    <Database
-                                      className="h-3.5 w-3.5 shrink-0"
-                                      style={{
-                                        color: isActiveDb
-                                          ? 'var(--accent-text)'
-                                          : 'var(--text-secondary)',
-                                      }}
-                                    />
-                                    <span
-                                      className={`truncate ${
-                                        isActiveDb ? 'font-bold' : ''
-                                      }`}
-                                      style={{
-                                        color: isActiveDb
-                                          ? 'var(--text-primary)'
-                                          : 'var(--text-secondary)',
-                                      }}
-                                    >
-                                      {dbName}
-                                    </span>
-
-                                    {isDefaultDb && (
-                                      <span
-                                        className="shrink-0 rounded px-1.5 py-0.2 text-[9.5px] font-medium"
-                                        style={{
-                                          backgroundColor: 'var(--bg-hover)',
-                                          color: 'var(--text-muted)',
-                                        }}
-                                      >
-                                        {t.ctxDefaultBadge}
-                                      </span>
-                                    )}
-
-                                    {isDbPinned && (
-                                      <Pin
-                                        className="h-2.5 w-2.5 shrink-0"
-                                        style={{ color: '#fbbf24' }}
-                                      />
-                                    )}
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    aria-label={`Actions for ${dbName}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      const rect =
-                                        e.currentTarget.getBoundingClientRect();
-                                      setMenu({
-                                        nodeType: 'database',
-                                        x: rect.right,
-                                        y: rect.bottom,
-                                        connection: conn,
-                                        database: dbName,
-                                      });
-                                    }}
-                                    className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
-                                    style={{ color: 'var(--text-muted)' }}
-                                  >
-                                    <MoreHorizontal className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-
-                                {isDbOpen && (
-                                  <div
-                                    className="ml-3 border-l pl-2"
-                                    style={{ borderColor: 'var(--border-hairline)' }}
-                                  >
-                                    {usesSchemas ? (
-                                      <>
-                                        {schLoading && (
-                                          <div
-                                            className="px-2 py-1 text-xs"
-                                            style={{ color: 'var(--text-muted)' }}
-                                          >
-                                            {t.loadingSchemas}
-                                          </div>
-                                        )}
-                                        {schemas.map((schemaName) => {
-                                          const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
-                                          const schNodeKey = `schnode:${schCacheKey}`;
-                                          const isSchOpen = Boolean(
-                                            expanded[schNodeKey]
-                                          );
-
-                                          return (
-                                            <div key={schemaName} className="mt-0.5">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  toggleNode(schNodeKey, () => {
-                                                    void loadObjects(
-                                                      conn.id,
-                                                      dbName,
-                                                      schemaName
-                                                    );
-                                                    void loadSchemaTriggersForTree(
-                                                      conn,
-                                                      dbName,
-                                                      schemaName
-                                                    );
-                                                  })
-                                                }
-                                                onContextMenu={(e) => {
-                                                  e.preventDefault();
-                                                  e.stopPropagation();
-                                                  setMenu({
-                                                    nodeType: 'schema',
-                                                    x: e.clientX,
-                                                    y: e.clientY,
-                                                    connection: conn,
-                                                    database: dbName,
-                                                    schema: schemaName,
-                                                  });
-                                                }}
-                                                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                                              >
-                                                {isSchOpen ? (
-                                                  <ChevronDown
-                                                    className="h-3 w-3 shrink-0"
-                                                    style={{
-                                                      color: 'var(--text-muted)',
-                                                    }}
-                                                  />
-                                                ) : (
-                                                  <ChevronRight
-                                                    className="h-3 w-3 shrink-0"
-                                                    style={{
-                                                      color: 'var(--text-muted)',
-                                                    }}
-                                                  />
-                                                )}
-                                                <FolderTree
-                                                  className="h-3.5 w-3.5 shrink-0"
-                                                  style={{
-                                                    color: 'var(--text-muted)',
-                                                  }}
-                                                />
-                                                <span className="truncate">
-                                                  {schemaName}
-                                                </span>
-                                              </button>
-
-                                              {isSchOpen && (
-                                                <div
-                                                  className="ml-3 border-l pl-1.5"
-                                                  style={{
-                                                    borderColor:
-                                                      'var(--border-hairline)',
-                                                  }}
-                                                >
-                                                  {renderCategorizedObjects(
-                                                    conn,
-                                                    dbName,
-                                                    schemaName
-                                                  )}
-                                                </div>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
-                                      </>
-                                    ) : (
-                                      renderCategorizedObjects(
-                                        conn,
-                                        dbName,
-                                        implicitSchema
-                                      )
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* GROUP 2: Administer */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => toggleNode(adminGroupKey)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMenu({
-                            nodeType: 'adminGroup',
-                            x: e.clientX,
-                            y: e.clientY,
-                            connection: conn,
-                            database: defaultDiagnosticDb,
-                            groupKey: adminGroupKey,
-                          });
-                        }}
-                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                      >
-                        {isAdminGroupOpen ? (
-                          <ChevronDown
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        ) : (
-                          <ChevronRight
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        )}
-                        <Wrench
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: '#fb923c' }}
-                        />
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          {t.treeAdministerGroup}
-                        </span>
-                      </button>
-
-                      {isAdminGroupOpen && (
-                        <div
-                          className="ml-3 space-y-0.5 border-l pl-1.5 py-0.5"
-                          style={{ borderColor: 'var(--border-hairline)' }}
-                        >
-                          {getAdministerItemsForDialect(conn.dialect).map((kind) => (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() =>
-                                openDiagnosticView(conn, defaultDiagnosticDb, kind)
-                              }
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setMenu({
-                                  nodeType: 'diagnosticItem',
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  connection: conn,
-                                  database: defaultDiagnosticDb,
-                                  diagKind: kind,
-                                });
-                              }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {renderDiagnosticNodeIcon(kind)}
-                              <span className="truncate">
-                                {getDiagnosticNodeLabel(conn.dialect, kind, t)}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* GROUP 3: System Info */}
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => toggleNode(sysGroupKey)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMenu({
-                            nodeType: 'sysGroup',
-                            x: e.clientX,
-                            y: e.clientY,
-                            connection: conn,
-                            database: defaultDiagnosticDb,
-                            groupKey: sysGroupKey,
-                          });
-                        }}
-                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                      >
-                        {isSysGroupOpen ? (
-                          <ChevronDown
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        ) : (
-                          <ChevronRight
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        )}
-                        <Info
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: '#fb923c' }}
-                        />
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          {t.treeSystemInfoGroup}
-                        </span>
-                      </button>
-
-                      {isSysGroupOpen && (
-                        <div
-                          className="ml-3 space-y-0.5 border-l pl-1.5 py-0.5"
-                          style={{ borderColor: 'var(--border-hairline)' }}
-                        >
-                          {getSystemInfoItemsForDialect(conn.dialect).map((kind) => (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() =>
-                                openDiagnosticView(conn, defaultDiagnosticDb, kind)
-                              }
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setMenu({
-                                  nodeType: 'diagnosticItem',
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  connection: conn,
-                                  database: defaultDiagnosticDb,
-                                  diagKind: kind,
-                                });
-                              }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {renderDiagnosticNodeIcon(kind)}
-                              <span className="truncate">
-                                {getDiagnosticNodeLabel(conn.dialect, kind, t)}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
+            {/* Ungrouped Top-Level Connections */}
+            {groupedConnections.ungrouped.map((c) => renderConnectionBranch(c, null))}
+          </>
         )}
       </div>
+
+      {/* Audit Fix #4: Non-blocking Bottom Explorer Status, Progress, Warning, & Error Banner */}
+      {statusBanner && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-t px-2.5 py-1.5 text-[11px]"
+          style={{
+            borderColor: 'var(--border-hairline)',
+            backgroundColor:
+              statusBanner.kind === 'error'
+                ? 'rgba(248, 113, 113, 0.14)'
+                : statusBanner.kind === 'warning'
+                  ? 'rgba(251, 191, 36, 0.14)'
+                  : 'var(--bg-elevated)',
+            color:
+              statusBanner.kind === 'error'
+                ? 'var(--status-err)'
+                : statusBanner.kind === 'warning'
+                  ? 'var(--status-warn)'
+                  : statusBanner.kind === 'success'
+                    ? 'var(--status-ok)'
+                    : 'var(--text-secondary)',
+          }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            {statusBanner.kind === 'progress' && (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            )}
+            {(statusBanner.kind === 'error' || statusBanner.kind === 'warning') && (
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate">{statusBanner.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+            aria-label={t.closeWindow}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {/* Rich Multi-Level DBX Context Menu */}
       {menu && (
         <ExplorerContextMenu
           x={menu.x}
           y={menu.y}
-          entries={buildMenuEntries(menu)}
+          entries={buildExplorerMenuEntries(menu, menuBuilderDeps)}
           fullMenu={fullMenu}
           fullMenuLabel={t.ctxUseFullMenu}
           onToggleFullMenu={handleToggleFullMenu}
@@ -4015,7 +3232,7 @@ export function ObjectExplorer(): React.JSX.Element {
         />
       )}
 
-      {/* Reusable Name Prompt Modal -> SQL Preview Modal */}
+      {/* Reusable Name Prompt Modal */}
       {promptModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
@@ -4085,19 +3302,21 @@ export function ObjectExplorer(): React.JSX.Element {
                   color: 'var(--accent-fg)',
                 }}
               >
-                {t.objPreviewAndApply}
+                {promptModal.submitLabel || t.objPreviewAndApply}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* SQL Preview Confirmation Modal for All Sidebar DDL Actions */}
+      {/* SQL Preview Confirmation Modal (with Production Server Warning Banner) */}
       <SqlPreviewModal
         open={pendingPreview !== null}
         statements={pendingPreview?.statements ?? []}
         language={language}
         nonTransactionalWarning={Boolean(pendingPreview?.nonTransactionalWarning)}
+        environment={pendingPreview?.connection.environment}
+        connectionName={pendingPreview?.connection.name}
         onClose={() => setPendingPreview(null)}
         onOpenInQueryTab={(sqlText) => {
           if (!pendingPreview) return;
