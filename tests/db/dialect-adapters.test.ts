@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { MssqlDriver } from '../../src/main/db/mssql-driver';
+import { MssqlDriver, type MssqlRequestLike } from '../../src/main/db/mssql-driver';
 import { MysqlDriver } from '../../src/main/db/mysql-driver';
-import { PostgresDriver } from '../../src/main/db/postgres-driver';
+import { PostgresDriver, type PgClientLike } from '../../src/main/db/postgres-driver';
 import type { ConnectionProfile } from '../../src/shared/types';
 
 const baseMssqlProfile: ConnectionProfile = {
@@ -28,12 +28,7 @@ describe('MssqlDriver', () => {
       return {
         close: vi.fn(async () => undefined),
         request() {
-          const emitter = new EventEmitter() as EventEmitter & {
-            arrayRowMode: boolean;
-            input: ReturnType<typeof vi.fn>;
-            cancel: ReturnType<typeof vi.fn>;
-            query: (sql: string) => Promise<unknown>;
-          };
+          const emitter = new EventEmitter() as MssqlRequestLike;
           emitter.arrayRowMode = false;
           emitter.input = vi.fn().mockReturnThis();
           emitter.cancel = cancelSpy;
@@ -132,9 +127,7 @@ describe('PostgresDriver', () => {
   it('uses array rowMode to preserve duplicate columns, captures RAISE NOTICE events, and cancels via pg_cancel_backend', async () => {
     const cancelQueries: Array<{ text: string; values?: unknown[] }> = [];
 
-    const fakeClient = new EventEmitter() as EventEmitter & {
-      processID: number;
-      query: (cfg: string | { text: string; rowMode?: string; values?: unknown[] }) => Promise<unknown>;
+    const fakeClient = new EventEmitter() as PgClientLike & {
       release: ReturnType<typeof vi.fn>;
     };
     fakeClient.processID = 7788;

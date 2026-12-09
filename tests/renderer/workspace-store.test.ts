@@ -18,7 +18,7 @@ function createMockApi(): {
         {
           id: 'conn-1',
           name: 'Local MSSQL',
-          dialect: 'mssql',
+          dialect: 'mssql' as const,
           host: 'localhost',
           port: 1433,
           database: 'Sales',
@@ -44,7 +44,7 @@ function createMockApi(): {
         executedRequests.push(req);
         return {
           resultSets: [],
-          messages: [{ level: 'info', text: 'OK', timestamp: '2026-12-09T00:00:00.000Z' }],
+          messages: [{ level: 'info' as const, text: 'OK', timestamp: '2026-12-09T00:00:00.000Z' }],
           totalAffectedRows: 1,
           totalElapsedMs: 12,
           hasOpenTransaction: req.sql.includes('BEGIN TRAN'),

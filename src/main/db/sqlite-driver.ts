@@ -136,7 +136,7 @@ class SqliteWorkerConnection {
   async execStatement(
     sql: string,
     params: Array<string | number | null> = [],
-    rowLimit: RowLimitOption = null
+    rowLimit: number | null = null
   ): Promise<WorkerRowsResponse | WorkerCommandResponse> {
     const res = await this.send({
       type: 'execStatement',
