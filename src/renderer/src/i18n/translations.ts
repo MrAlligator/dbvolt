@@ -69,6 +69,18 @@ export interface TranslationDictionary {
   scriptAsSelect: string;
   openObjectDetails: string;
   editTableStructureMenu: string;
+  ctxNewQueryHere: string;
+  ctxUseInActiveTab: string;
+  ctxCreateDatabase: string;
+  ctxCreateDatabaseTitle: string;
+  ctxCreateDatabaseNamePlaceholder: string;
+  ctxNewTableSql: string;
+  ctxNewViewSql: string;
+  ctxNewProcedureSql: string;
+  ctxNewFunctionSql: string;
+  ctxCopyName: string;
+  ctxRefreshNode: string;
+  ctxConfirmDeleteConn: string;
 
   // Object Detail Tabs (DBX-style Data Grid, Structure Designer, Routine Editor & Preview Modal)
   objSectionData: string;
@@ -319,6 +331,18 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsSelect: 'Script as SELECT',
     openObjectDetails: 'Open Object Details',
     editTableStructureMenu: 'Edit Table Structure',
+    ctxNewQueryHere: 'New Query',
+    ctxUseInActiveTab: 'Set as Active Tab Database',
+    ctxCreateDatabase: 'Create Database...',
+    ctxCreateDatabaseTitle: 'Create New Database',
+    ctxCreateDatabaseNamePlaceholder: 'e.g. reporting_db',
+    ctxNewTableSql: 'New Table (SQL)',
+    ctxNewViewSql: 'New View (SQL)',
+    ctxNewProcedureSql: 'New Procedure (SQL)',
+    ctxNewFunctionSql: 'New Function (SQL)',
+    ctxCopyName: 'Copy Name',
+    ctxRefreshNode: 'Refresh',
+    ctxConfirmDeleteConn: 'Delete this saved connection profile?',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Structure',
@@ -574,6 +598,18 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     scriptAsSelect: 'Buat Skrip SELECT',
     openObjectDetails: 'Buka Detail Objek',
     editTableStructureMenu: 'Edit Struktur Tabel',
+    ctxNewQueryHere: 'Kueri Baru',
+    ctxUseInActiveTab: 'Pakai di Tab Kueri Aktif',
+    ctxCreateDatabase: 'Buat Database Baru...',
+    ctxCreateDatabaseTitle: 'Buat Database Baru',
+    ctxCreateDatabaseNamePlaceholder: 'mis. reporting_db',
+    ctxNewTableSql: 'Buat Tabel Baru (SQL)',
+    ctxNewViewSql: 'Buat View Baru (SQL)',
+    ctxNewProcedureSql: 'Buat Prosedur Baru (SQL)',
+    ctxNewFunctionSql: 'Buat Fungsi Baru (SQL)',
+    ctxCopyName: 'Salin Nama',
+    ctxRefreshNode: 'Segarkan',
+    ctxConfirmDeleteConn: 'Hapus profil koneksi tersimpan ini?',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Struktur',

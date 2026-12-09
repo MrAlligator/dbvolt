@@ -1,40 +1,84 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRightCircle,
   Braces,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsLeft,
+  Copy,
   Database,
   Eye,
   FileCode2,
+  FilePlus2,
   FolderPlus,
   FolderTree,
   KeyRound,
   Link2,
   ListFilter,
   MoreHorizontal,
+  Plus,
   RefreshCw,
   Settings2,
+  SlidersHorizontal,
   Table2,
+  Trash2,
+  X,
 } from 'lucide-react';
+import { qualifyObject } from '../../../shared/sql-mutations';
 import type { ConnectionProfile, SchemaObjectSummary, ScriptKind } from '../../../shared/types';
 import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
 import {
+  buildCreateDatabaseStatement,
+  buildNewObjectTemplateSql,
   dialectUsesSchemas,
   groupSchemaObjectsByCategory,
   type ExplorerCategoryKind,
 } from './explorer-tree';
+import { SqlPreviewModal } from './SqlPreviewModal';
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  connectionId: string;
-  database: string;
-  schema: string;
-  object: SchemaObjectSummary;
-}
+type ExplorerContextMenuState =
+  | {
+      nodeType: 'connection';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+    }
+  | {
+      nodeType: 'database';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+    }
+  | {
+      nodeType: 'schema';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      schema: string;
+    }
+  | {
+      nodeType: 'category';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      schema: string;
+      category: ExplorerCategoryKind;
+    }
+  | {
+      nodeType: 'object';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      schema: string;
+      object: SchemaObjectSummary;
+    };
 
 const DIALECT_DOT: Record<ConnectionProfile['dialect'], string> = {
   mssql: '#60a5fa',
@@ -77,8 +121,23 @@ function getCategoryLabel(kind: ExplorerCategoryKind, t: TranslationDictionary):
   }
 }
 
+function getNewTemplateMenuLabel(kind: ExplorerCategoryKind, t: TranslationDictionary): string {
+  switch (kind) {
+    case 'table':
+      return t.ctxNewTableSql;
+    case 'view':
+      return t.ctxNewViewSql;
+    case 'procedure':
+      return t.ctxNewProcedureSql;
+    case 'function':
+      return t.ctxNewFunctionSql;
+  }
+}
+
 export function ObjectExplorer(): React.JSX.Element {
   const connections = useWorkspaceStore((s) => s.connections);
+  const tabs = useWorkspaceStore((s) => s.tabs);
+  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemasByDb = useWorkspaceStore((s) => s.schemasByDb);
@@ -88,20 +147,33 @@ export function ObjectExplorer(): React.JSX.Element {
   const explorerErrors = useWorkspaceStore((s) => s.explorerErrors);
 
   const openConnectionModal = useWorkspaceStore((s) => s.openConnectionModal);
+  const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
+  const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemas = useWorkspaceStore((s) => s.loadSchemas);
   const loadObjects = useWorkspaceStore((s) => s.loadObjects);
   const loadColumns = useWorkspaceStore((s) => s.loadColumns);
+  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openObjectTab = useWorkspaceStore((s) => s.openObjectTab);
+  const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const runExplorerObjectScript = useWorkspaceStore((s) => s.runExplorerObjectScript);
 
   const t = getTranslations(language);
+  const activeQueryTab =
+    tabs.find((tab) => tab.id === activeTabId && tab.tabType !== 'object') ?? null;
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [menu, setMenu] = useState<ExplorerContextMenuState | null>(null);
+
+  // Create Database mini-dialog + SQL Preview state
+  const [createDbConn, setCreateDbConn] = useState<ConnectionProfile | null>(null);
+  const [newDbName, setNewDbName] = useState('');
+  const [createDbPreviewSql, setCreateDbPreviewSql] = useState<string | null>(null);
+
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const prevConnIdsRef = useRef<Set<string>>(new Set(connections.map((c) => c.id)));
 
@@ -148,24 +220,42 @@ export function ObjectExplorer(): React.JSX.Element {
     }
   };
 
-  const refreshConnectionTree = (conn: ConnectionProfile): void => {
-    void loadDatabases(conn.id, true);
-    const dbs = databasesByConn[conn.id] ?? [];
-    const usesSchemas = dialectUsesSchemas(conn.dialect);
-    for (const dbName of dbs) {
-      const dbCacheKey = `${conn.id}::${dbName}`;
-      if (!expanded[`dbnode:${dbCacheKey}`]) continue;
-      if (usesSchemas) {
-        void loadSchemas(conn.id, dbName, true);
-        for (const sch of schemasByDb[dbCacheKey] ?? []) {
+  const refreshDatabaseNode = async (
+    conn: ConnectionProfile,
+    dbName: string
+  ): Promise<void> => {
+    const dbCacheKey = `${conn.id}::${dbName}`;
+    setExpanded((prev) => ({ ...prev, [`dbnode:${dbCacheKey}`]: true }));
+    void loadSchemaBundle(conn.id, dbName, true);
+
+    if (dialectUsesSchemas(conn.dialect)) {
+      const loadedSchemas = await loadSchemas(conn.id, dbName, true);
+      if (loadedSchemas.length === 1) {
+        const onlySchema = loadedSchemas[0];
+        const schCacheKey = `${conn.id}::${dbName}::${onlySchema}`;
+        setExpanded((prev) => ({ ...prev, [`schnode:${schCacheKey}`]: true }));
+        await loadObjects(conn.id, dbName, onlySchema, true);
+      } else {
+        for (const sch of loadedSchemas) {
           const schCacheKey = `${conn.id}::${dbName}::${sch}`;
           if (expanded[`schnode:${schCacheKey}`]) {
             void loadObjects(conn.id, dbName, sch, true);
           }
         }
-      } else {
-        const defaultSch = conn.dialect === 'sqlite' ? 'main' : dbName;
-        void loadObjects(conn.id, dbName, defaultSch, true);
+      }
+    } else {
+      const implicitSch = conn.dialect === 'sqlite' ? 'main' : dbName;
+      await loadObjects(conn.id, dbName, implicitSch, true);
+    }
+  };
+
+  const refreshConnectionTree = (conn: ConnectionProfile): void => {
+    void loadDatabases(conn.id, true);
+    const dbs = databasesByConn[conn.id] ?? [];
+    for (const dbName of dbs) {
+      const dbCacheKey = `${conn.id}::${dbName}`;
+      if (expanded[`dbnode:${dbCacheKey}`]) {
+        void refreshDatabaseNode(conn, dbName);
       }
     }
   };
@@ -199,14 +289,35 @@ export function ObjectExplorer(): React.JSX.Element {
     }
   };
 
+  const copyText = (text: string): void => {
+    setMenu(null);
+    void navigator.clipboard.writeText(text).catch(() => undefined);
+  };
+
+  const openTemplateTab = (
+    conn: ConnectionProfile,
+    database: string,
+    schema: string,
+    kind: ExplorerCategoryKind
+  ): void => {
+    setMenu(null);
+    const sql = buildNewObjectTemplateSql(conn.dialect, schema, kind);
+    openNewTab({
+      title: `new_${kind}.sql`,
+      connectionId: conn.id,
+      database,
+      sql,
+    });
+  };
+
   const triggerScript = (
-    item: ContextMenuState,
+    item: Extract<ExplorerContextMenuState, { nodeType: 'object' }>,
     scriptKind: ScriptKind,
     autoExecute = false
   ): void => {
     setMenu(null);
     void runExplorerObjectScript({
-      connectionId: item.connectionId,
+      connectionId: item.connection.id,
       database: item.database,
       schema: item.schema,
       name: item.object.name,
@@ -249,6 +360,19 @@ export function ObjectExplorer(): React.JSX.Element {
               <button
                 type="button"
                 onClick={() => toggleNode(catNodeKey)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenu({
+                    nodeType: 'category',
+                    x: e.clientX,
+                    y: e.clientY,
+                    connection: conn,
+                    database: dbName,
+                    schema: schemaName,
+                    category: group.kind,
+                  });
+                }}
                 className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -310,9 +434,10 @@ export function ObjectExplorer(): React.JSX.Element {
 
                       const openMenuAt = (x: number, y: number): void => {
                         setMenu({
+                          nodeType: 'object',
                           x,
                           y,
-                          connectionId: conn.id,
+                          connection: conn,
                           database: dbName,
                           schema: schemaName,
                           object: obj,
@@ -324,6 +449,7 @@ export function ObjectExplorer(): React.JSX.Element {
                           <div
                             onContextMenu={(e) => {
                               e.preventDefault();
+                              e.stopPropagation();
                               openMenuAt(e.clientX, e.clientY);
                             }}
                             className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
@@ -434,6 +560,9 @@ export function ObjectExplorer(): React.JSX.Element {
       </div>
     );
   };
+
+  const menuItemClass =
+    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]';
 
   return (
     <aside
@@ -586,7 +715,19 @@ export function ObjectExplorer(): React.JSX.Element {
 
             return (
               <div key={conn.id} className="mb-1">
-                <div className="group flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]">
+                <div
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMenu({
+                      nodeType: 'connection',
+                      x: e.clientX,
+                      y: e.clientY,
+                      connection: conn,
+                    });
+                  }}
+                  className="group flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+                >
                   <button
                     type="button"
                     onClick={() => toggleNode(connKey, () => void loadDatabases(conn.id))}
@@ -656,30 +797,67 @@ export function ObjectExplorer(): React.JSX.Element {
 
                       return (
                         <div key={dbName} className="mt-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              toggleNode(dbNodeKey, () => void handleExpandDatabase(conn, dbName))
-                            }
-                            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                          <div
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setMenu({
+                                nodeType: 'database',
+                                x: e.clientX,
+                                y: e.clientY,
+                                connection: conn,
+                                database: dbName,
+                              });
+                            }}
+                            className="group flex items-center justify-between rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-hover)]"
                           >
-                            {isDbOpen ? (
-                              <ChevronDown
-                                className="h-3 w-3 shrink-0"
-                                style={{ color: 'var(--text-muted)' }}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleNode(dbNodeKey, () =>
+                                  void handleExpandDatabase(conn, dbName)
+                                )
+                              }
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+                            >
+                              {isDbOpen ? (
+                                <ChevronDown
+                                  className="h-3 w-3 shrink-0"
+                                  style={{ color: 'var(--text-muted)' }}
+                                />
+                              ) : (
+                                <ChevronRight
+                                  className="h-3 w-3 shrink-0"
+                                  style={{ color: 'var(--text-muted)' }}
+                                />
+                              )}
+                              <Database
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: 'var(--text-secondary)' }}
                               />
-                            ) : (
-                              <ChevronRight
-                                className="h-3 w-3 shrink-0"
-                                style={{ color: 'var(--text-muted)' }}
-                              />
-                            )}
-                            <Database
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: 'var(--text-secondary)' }}
-                            />
-                            <span className="truncate">{dbName}</span>
-                          </button>
+                              <span className="truncate">{dbName}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${dbName}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                setMenu({
+                                  nodeType: 'database',
+                                  x: rect.right,
+                                  y: rect.bottom,
+                                  connection: conn,
+                                  database: dbName,
+                                });
+                              }}
+                              className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
 
                           {isDbOpen && (
                             <div
@@ -710,6 +888,18 @@ export function ObjectExplorer(): React.JSX.Element {
                                               void loadObjects(conn.id, dbName, schemaName)
                                             )
                                           }
+                                          onContextMenu={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setMenu({
+                                              nodeType: 'schema',
+                                              x: e.clientX,
+                                              y: e.clientY,
+                                              connection: conn,
+                                              database: dbName,
+                                              schema: schemaName,
+                                            });
+                                          }}
                                           className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                                         >
                                           {isSchOpen ? (
@@ -758,104 +948,547 @@ export function ObjectExplorer(): React.JSX.Element {
         )}
       </div>
 
+      {/* Unified Context Menu Across Connection, Database, Schema, Category, and Object Nodes */}
       {menu && (
         <div
           role="menu"
-          className="fixed z-50 min-w-52 rounded-xl p-1.5 shadow-2xl"
+          className="fixed z-50 min-w-56 rounded-xl p-1.5 shadow-2xl"
           style={{
-            left: Math.min(menu.x, window.innerWidth - 220),
-            top: Math.min(menu.y, window.innerHeight - 230),
+            left: Math.min(menu.x, window.innerWidth - 240),
+            top: Math.min(menu.y, window.innerHeight - 280),
             backgroundColor: 'var(--bg-popover)',
             border: '1px solid var(--border-popover)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const target = menu;
-              setMenu(null);
-              openObjectTab({
-                connectionId: target.connectionId,
-                database: target.database,
-                schema: target.schema,
-                name: target.object.name,
-                objectKind: target.object.kind,
-              });
-            }}
-            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            {t.openObjectDetails}
-          </button>
+          {menu.nodeType === 'connection' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const c = menu.connection;
+                  const firstDb =
+                    c.database || (databasesByConn[c.id]?.[0] ?? null);
+                  setMenu(null);
+                  openNewTab({
+                    connectionId: c.id,
+                    database: firstDb,
+                  });
+                }}
+                className={menuItemClass}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                <span>{t.ctxNewQueryHere}</span>
+              </button>
 
-          {menu.object.kind === 'table' && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                const target = menu;
-                setMenu(null);
-                openObjectTab({
-                  connectionId: target.connectionId,
-                  database: target.database,
-                  schema: target.schema,
-                  name: target.object.name,
-                  objectKind: target.object.kind,
-                  activeSection: 'structure',
-                });
-              }}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              {t.editTableStructureMenu}
-            </button>
+              {menu.connection.dialect !== 'sqlite' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const c = menu.connection;
+                    setMenu(null);
+                    setNewDbName('');
+                    setCreateDbConn(c);
+                  }}
+                  className={menuItemClass}
+                >
+                  <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />
+                  <span>{t.ctxCreateDatabase}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const c = menu.connection;
+                  setMenu(null);
+                  setExpanded((prev) => ({ ...prev, [`conn:${c.id}`]: true }));
+                  refreshConnectionTree(c);
+                }}
+                className={menuItemClass}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t.ctxRefreshNode}</span>
+              </button>
+
+              <div
+                className="my-1 h-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const c = menu.connection;
+                  setMenu(null);
+                  openConnectionModal(c);
+                }}
+                className={menuItemClass}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                <span>{t.editConnectionTitle}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const c = menu.connection;
+                  setMenu(null);
+                  void duplicateConnection(c.id);
+                }}
+                className={menuItemClass}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>{t.duplicateBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const c = menu.connection;
+                  setMenu(null);
+                  if (window.confirm(t.ctxConfirmDeleteConn)) {
+                    void deleteConnection(c.id);
+                  }
+                }}
+                className={menuItemClass}
+                style={{ color: 'var(--status-err)' }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t.deleteBtn}</span>
+              </button>
+            </>
           )}
 
-          <div
-            className="my-1 h-px"
-            style={{ backgroundColor: 'var(--border-hairline)' }}
-          />
+          {menu.nodeType === 'database' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db } = menu;
+                  setMenu(null);
+                  openNewTab({
+                    title: `${db}.sql`,
+                    connectionId: c.id,
+                    database: db,
+                  });
+                }}
+                className={`${menuItemClass} font-medium`}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                <span>{t.ctxNewQueryHere}</span>
+              </button>
 
-          {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => triggerScript(menu, 'SELECT_TOP_1000', true)}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              {t.selectTop1000}
-            </button>
+              {activeQueryTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const { connection: c, database: db } = menu;
+                    setMenu(null);
+                    void updateTabTarget(activeQueryTab.id, c.id, db);
+                  }}
+                  className={menuItemClass}
+                >
+                  <ArrowRightCircle className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />
+                  <span>{t.ctxUseInActiveTab}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db } = menu;
+                  const defaultSch =
+                    c.dialect === 'mssql'
+                      ? 'dbo'
+                      : c.dialect === 'postgres'
+                        ? 'public'
+                        : c.dialect === 'sqlite'
+                          ? 'main'
+                          : db;
+                  openTemplateTab(c, db, defaultSch, 'table');
+                }}
+                className={menuItemClass}
+              >
+                <Table2 className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />
+                <span>{t.ctxNewTableSql}</span>
+              </button>
+
+              <div
+                className="my-1 h-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db } = menu;
+                  setMenu(null);
+                  void refreshDatabaseNode(c, db);
+                }}
+                className={menuItemClass}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t.ctxRefreshNode}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => copyText(menu.database)}
+                className={menuItemClass}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>{t.ctxCopyName}</span>
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => triggerScript(menu, 'CREATE', false)}
-            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            {t.scriptAsCreate}
-          </button>
-          {menu.object.kind === 'table' && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => triggerScript(menu, 'INSERT', false)}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              {t.scriptAsInsert}
-            </button>
+
+          {menu.nodeType === 'schema' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db, schema: sch } = menu;
+                  setMenu(null);
+                  openNewTab({
+                    title: `${db}_${sch}.sql`,
+                    connectionId: c.id,
+                    database: db,
+                  });
+                }}
+                className={`${menuItemClass} font-medium`}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                <span>{t.ctxNewQueryHere}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  openTemplateTab(menu.connection, menu.database, menu.schema, 'table')
+                }
+                className={menuItemClass}
+              >
+                <Table2 className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />
+                <span>{t.ctxNewTableSql}</span>
+              </button>
+
+              <div
+                className="my-1 h-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db, schema: sch } = menu;
+                  setMenu(null);
+                  void loadObjects(c.id, db, sch, true);
+                  void loadSchemaBundle(c.id, db, true);
+                }}
+                className={menuItemClass}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t.ctxRefreshNode}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => copyText(menu.schema)}
+                className={menuItemClass}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>{t.ctxCopyName}</span>
+              </button>
+            </>
           )}
-          {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => triggerScript(menu, 'SELECT', false)}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              {t.scriptAsSelect}
-            </button>
+
+          {menu.nodeType === 'category' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  openTemplateTab(
+                    menu.connection,
+                    menu.database,
+                    menu.schema,
+                    menu.category
+                  )
+                }
+                className={`${menuItemClass} font-medium`}
+              >
+                {renderObjectKindIcon(menu.category)}
+                <span>{getNewTemplateMenuLabel(menu.category, t)}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const { connection: c, database: db, schema: sch } = menu;
+                  setMenu(null);
+                  void loadObjects(c.id, db, sch, true);
+                  void loadSchemaBundle(c.id, db, true);
+                }}
+                className={menuItemClass}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t.ctxRefreshNode}</span>
+              </button>
+            </>
+          )}
+
+          {menu.nodeType === 'object' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = menu;
+                  setMenu(null);
+                  openObjectTab({
+                    connectionId: target.connection.id,
+                    database: target.database,
+                    schema: target.schema,
+                    name: target.object.name,
+                    objectKind: target.object.kind,
+                  });
+                }}
+                className={`${menuItemClass} font-medium`}
+              >
+                {renderObjectKindIcon(menu.object.kind)}
+                <span>{t.openObjectDetails}</span>
+              </button>
+
+              {menu.object.kind === 'table' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = menu;
+                    setMenu(null);
+                    openObjectTab({
+                      connectionId: target.connection.id,
+                      database: target.database,
+                      schema: target.schema,
+                      name: target.object.name,
+                      objectKind: target.object.kind,
+                      activeSection: 'structure',
+                    });
+                  }}
+                  className={menuItemClass}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>{t.editTableStructureMenu}</span>
+                </button>
+              )}
+
+              <div
+                className="my-1 h-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => triggerScript(menu, 'SELECT_TOP_1000', true)}
+                  className={menuItemClass}
+                >
+                  <span>{t.selectTop1000}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => triggerScript(menu, 'CREATE', false)}
+                className={menuItemClass}
+              >
+                <span>{t.scriptAsCreate}</span>
+              </button>
+              {menu.object.kind === 'table' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => triggerScript(menu, 'INSERT', false)}
+                  className={menuItemClass}
+                >
+                  <span>{t.scriptAsInsert}</span>
+                </button>
+              )}
+              {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => triggerScript(menu, 'SELECT', false)}
+                  className={menuItemClass}
+                >
+                  <span>{t.scriptAsSelect}</span>
+                </button>
+              )}
+
+              <div
+                className="my-1 h-px"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  copyText(
+                    qualifyObject(
+                      menu.connection.dialect,
+                      menu.schema,
+                      menu.object.name
+                    )
+                  )
+                }
+                className={menuItemClass}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>{t.ctxCopyName}</span>
+              </button>
+            </>
           )}
         </div>
       )}
+
+      {/* Create New Database Prompt -> SQL Preview Modal */}
+      {createDbConn && !createDbPreviewSql && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCreateDbConn(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newDbName.trim()) return;
+              setCreateDbPreviewSql(
+                buildCreateDatabaseStatement(createDbConn.dialect, newDbName)
+              );
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl p-4 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+            }}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-semibold">
+                {t.ctxCreateDatabaseTitle} ({createDbConn.name})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCreateDbConn(null)}
+                className="rounded p-1 hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              autoFocus
+              value={newDbName}
+              onChange={(e) => setNewDbName(e.target.value)}
+              placeholder={t.ctxCreateDatabaseNamePlaceholder}
+              className="w-full rounded-xl px-3 py-2 font-mono-tabular text-xs focus:outline-none"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateDbConn(null)}
+                className="rounded-lg px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={!newDbName.trim()}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                {t.objPreviewAndApply}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <SqlPreviewModal
+        open={Boolean(createDbConn && createDbPreviewSql)}
+        statements={createDbPreviewSql ? [createDbPreviewSql] : []}
+        language={language}
+        onClose={() => {
+          setCreateDbPreviewSql(null);
+          setCreateDbConn(null);
+        }}
+        onOpenInQueryTab={(sqlText) => {
+          if (!createDbConn) return;
+          openNewTab({
+            title: 'create_database.sql',
+            connectionId: createDbConn.id,
+            database: createDbConn.database || null,
+            sql: sqlText,
+          });
+        }}
+        onConfirmExecute={async () => {
+          if (!createDbConn || !createDbPreviewSql) return;
+          const fallbackDb =
+            createDbConn.database ||
+            (createDbConn.dialect === 'mssql'
+              ? 'master'
+              : createDbConn.dialect === 'postgres'
+                ? 'postgres'
+                : '');
+          await applyObjectMutationsWithFallback(
+            window.dbvolt,
+            createDbConn.dialect,
+            {
+              connectionId: createDbConn.id,
+              database: fallbackDb,
+              statements: [createDbPreviewSql],
+              // CREATE DATABASE cannot run inside a transaction block in SQL Server or PostgreSQL!
+              transactional: false,
+            }
+          );
+          await loadDatabases(createDbConn.id, true);
+        }}
+      />
     </aside>
   );
 }

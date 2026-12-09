@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCreateDatabaseStatement,
+  buildNewObjectTemplateSql,
   dialectUsesSchemas,
   getCategoriesForDialect,
   groupSchemaObjectsByCategory,
@@ -70,5 +72,29 @@ describe('explorer-tree categorization', () => {
       'sp_assign_asset',
     ]);
     expect(groups.find((g) => g.kind === 'function')?.items).toEqual([]);
+  });
+
+  it('builds dialect-quoted CREATE DATABASE statements and new Table/View/Procedure/Function starter templates', () => {
+    expect(buildCreateDatabaseStatement('mssql', 'hr_portal')).toBe(
+      'CREATE DATABASE [hr_portal];'
+    );
+    expect(buildCreateDatabaseStatement('postgres', 'hr_portal')).toBe(
+      'CREATE DATABASE "hr_portal";'
+    );
+    expect(buildCreateDatabaseStatement('mysql', 'hr_portal')).toBe(
+      'CREATE DATABASE `hr_portal`;'
+    );
+
+    const mssqlTbl = buildNewObjectTemplateSql('mssql', 'dbo', 'table');
+    expect(mssqlTbl).toContain('CREATE TABLE [dbo].[new_table]');
+
+    const mssqlProc = buildNewObjectTemplateSql('mssql', 'dbo', 'procedure');
+    expect(mssqlProc).toContain('CREATE OR ALTER PROCEDURE [dbo].[sp_new_procedure]');
+
+    const pgView = buildNewObjectTemplateSql('postgres', 'public', 'view');
+    expect(pgView).toContain('CREATE OR REPLACE VIEW "public"."vw_new_view"');
+
+    const mysqlFn = buildNewObjectTemplateSql('mysql', 'shop', 'function');
+    expect(mysqlFn).toContain('CREATE FUNCTION `shop`.`fn_new_function`');
   });
 });
