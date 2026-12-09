@@ -69,6 +69,11 @@ export interface WorkspaceState {
   tabs: WorkspaceTab[];
   activeTabId: string | null;
   pendingTxCloseTabId: string | null;
+  pendingTxTargetChange: {
+    tabId: string;
+    connectionId: string | null;
+    database: string | null;
+  } | null;
 
   inspectedRow: InspectedRowState | null;
   inspectorOpen: boolean;
@@ -79,6 +84,7 @@ export interface WorkspaceState {
   openConnectionModal(editing?: ConnectionProfile | null): void;
   closeConnectionModal(): void;
   saveConnection(input: ConnectionInput): Promise<ConnectionProfile>;
+  duplicateConnection(id: string): Promise<ConnectionProfile | null>;
   deleteConnection(id: string): Promise<void>;
 
   loadDatabases(connectionId: string, force?: boolean): Promise<string[]>;
@@ -101,7 +107,13 @@ export interface WorkspaceState {
   setActiveTab(tabId: string): void;
   updateTabSql(tabId: string, sql: string): void;
   updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void;
-  updateTabTarget(tabId: string, connectionId: string | null, database?: string | null): void;
+  updateTabTarget(
+    tabId: string,
+    connectionId: string | null,
+    database?: string | null,
+    opts?: { forceRollback?: boolean }
+  ): Promise<{ changed: boolean; requiresTransactionConfirm?: boolean }>;
+  confirmPendingTxTargetChange(): Promise<void>;
   updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void;
   setTabSubView(tabId: string, view: 'results' | 'messages'): void;
   jumpEditorToLine(tabId: string, line: number): void;
@@ -143,6 +155,10 @@ export interface WorkspaceState {
 let tabSeq = 1;
 function nextTabId(): string {
   return `tab-${Date.now()}-${tabSeq++}`;
+}
+
+function normalizeSqlEol(sql: string): string {
+  return sql.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
 function fileNameFromPath(filePath: string): string {
@@ -229,6 +245,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     tabs: [],
     activeTabId: null,
     pendingTxCloseTabId: null,
+    pendingTxTargetChange: null,
 
     inspectedRow: null,
     inspectorOpen: false,
@@ -243,25 +260,29 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
       let tabs: WorkspaceTab[];
       if (drafts.length > 0) {
-        tabs = drafts.map((d) => ({
-          id: d.id,
-          title: d.title,
-          connectionId:
+        tabs = drafts.map((d) => {
+          const hasValidConn = Boolean(
             d.connectionId && connections.some((c) => c.id === d.connectionId)
-              ? d.connectionId
-              : connections[0]?.id ?? null,
-          database: d.database ?? connections[0]?.database ?? null,
-          sql: d.sql,
-          filePath: d.filePath,
-          isDirty: d.isDirty,
-          rowLimit: 5000,
-          selection: null,
-          isRunning: false,
-          hasOpenTransaction: false,
-          result: null,
-          activeSubView: 'results',
-          jumpToLine: null,
-        }));
+          );
+          return {
+            id: d.id,
+            title: d.title,
+            connectionId: hasValidConn ? d.connectionId : connections[0]?.id ?? null,
+            database: hasValidConn
+              ? d.database
+              : connections[0]?.database ?? null,
+            sql: normalizeSqlEol(d.sql),
+            filePath: d.filePath,
+            isDirty: d.isDirty,
+            rowLimit: 5000,
+            selection: null,
+            isRunning: false,
+            hasOpenTransaction: false,
+            result: null,
+            activeSubView: 'results',
+            jumpToLine: null,
+          };
+        });
       } else {
         tabs = [createBlankTab(connections, undefined, 1)];
       }
@@ -291,20 +312,55 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     async saveConnection(input: ConnectionInput): Promise<ConnectionProfile> {
+      const isEditingExisting = Boolean(input.id);
       const saved = await getApi().connections.save(input);
       const connections = await getApi().connections.list();
 
-      set((state) => ({
-        connections,
-        connectionModal: { open: false, editing: null },
-        tabs: state.tabs.map((t) =>
-          t.connectionId === null
-            ? { ...t, connectionId: saved.id, database: saved.database }
-            : t
-        ),
-      }));
+      set((state) => {
+        const dropPrefix = `${saved.id}::`;
+        const filterMap = <T>(rec: Record<string, T>): Record<string, T> =>
+          Object.fromEntries(Object.entries(rec).filter(([k]) => !k.startsWith(dropPrefix)));
+
+        return {
+          connections,
+          connectionModal: { open: false, editing: null },
+          schemasByDb: isEditingExisting ? filterMap(state.schemasByDb) : state.schemasByDb,
+          objectsBySchema: isEditingExisting ? filterMap(state.objectsBySchema) : state.objectsBySchema,
+          columnsByTable: isEditingExisting ? filterMap(state.columnsByTable) : state.columnsByTable,
+          tabs: state.tabs.map((t) => {
+            if (t.connectionId === null) {
+              return { ...t, connectionId: saved.id, database: saved.database };
+            }
+            if (isEditingExisting && t.connectionId === saved.id) {
+              return { ...t, hasOpenTransaction: false };
+            }
+            return t;
+          }),
+        };
+      });
       void get().loadDatabases(saved.id, true);
       return saved;
+    },
+
+    async duplicateConnection(id: string): Promise<ConnectionProfile | null> {
+      const source = get().connections.find((c) => c.id === id);
+      if (!source) return null;
+      return get().saveConnection({
+        id: undefined,
+        name: `${source.name} (Copy)`,
+        dialect: source.dialect,
+        host: source.host,
+        port: source.port,
+        database: source.database,
+        username: source.username,
+        domain: source.domain,
+        authType: source.authType,
+        ssl: source.ssl,
+        sqlitePath: source.sqlitePath,
+        readOnly: source.readOnly,
+        color: source.color,
+        copyPasswordFromId: source.hasPassword ? source.id : undefined,
+      });
     },
 
     async deleteConnection(id: string): Promise<void> {
@@ -474,14 +530,58 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }));
     },
 
-    updateTabTarget(tabId: string, connectionId: string | null, database?: string | null): void {
-      const conn = get().connections.find((c) => c.id === connectionId) ?? null;
+    async updateTabTarget(
+      tabId: string,
+      connectionId: string | null,
+      database?: string | null,
+      opts?: { forceRollback?: boolean }
+    ): Promise<{ changed: boolean; requiresTransactionConfirm?: boolean }> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab) return { changed: false };
+
+      const conn = state.connections.find((c) => c.id === connectionId) ?? null;
       const resolvedDb = database !== undefined ? database : conn?.database ?? null;
+
+      if (tab.connectionId === connectionId && tab.database === resolvedDb) {
+        return { changed: true };
+      }
+
+      if (tab.hasOpenTransaction && !opts?.forceRollback) {
+        set({
+          pendingTxTargetChange: {
+            tabId,
+            connectionId,
+            database: resolvedDb,
+          },
+        });
+        return { changed: false, requiresTransactionConfirm: true };
+      }
+
+      if (tab.hasOpenTransaction || tab.connectionId !== connectionId) {
+        try {
+          await getApi().query.closeTabSession(tabId);
+        } catch {
+          // Ignore teardown errors when switching target on dead socket
+        }
+      }
+
       const nextTabs = get().tabs.map((t) =>
-        t.id === tabId ? { ...t, connectionId, database: resolvedDb } : t
+        t.id === tabId
+          ? { ...t, connectionId, database: resolvedDb, hasOpenTransaction: false }
+          : t
       );
-      set({ tabs: nextTabs });
+      set({ tabs: nextTabs, pendingTxTargetChange: null });
       persistDrafts(nextTabs);
+      return { changed: true };
+    },
+
+    async confirmPendingTxTargetChange(): Promise<void> {
+      const pending = get().pendingTxTargetChange;
+      if (!pending) return;
+      await get().updateTabTarget(pending.tabId, pending.connectionId, pending.database, {
+        forceRollback: true,
+      });
     },
 
     updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void {
@@ -545,7 +645,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
         const hasErrors = res.messages.some((m) => m.level === 'error');
         const nextView: 'results' | 'messages' =
-          res.resultSets.length > 0 && !hasErrors ? 'results' : res.resultSets.length > 0 ? 'results' : 'messages';
+          hasErrors || res.resultSets.length === 0 ? 'messages' : 'results';
 
         set((s) => ({
           tabs: s.tabs.map((t) =>
@@ -608,7 +708,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return { closed: false, requiresTransactionConfirm: true };
       }
 
-      await getApi().query.closeTabSession(tabId);
+      try {
+        await getApi().query.closeTabSession(tabId);
+      } catch {
+        // Ignore session teardown failure on dead socket so tab still closes cleanly
+      }
 
       const remaining = get().tabs.filter((t) => t.id !== tabId);
       const nextTabs =
@@ -627,7 +731,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     dismissPendingTxClose(): void {
-      set({ pendingTxCloseTabId: null });
+      set({ pendingTxCloseTabId: null, pendingTxTargetChange: null });
     },
 
     async openSqlFromDisk(): Promise<void> {
@@ -635,7 +739,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (!opened) return;
       get().openNewTab({
         title: fileNameFromPath(opened.filePath),
-        sql: opened.content,
+        sql: normalizeSqlEol(opened.content),
         filePath: opened.filePath,
       });
     },

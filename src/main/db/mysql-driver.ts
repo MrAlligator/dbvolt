@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import type {
   BatchResultSet,
   CellValue,
@@ -8,6 +9,7 @@ import type {
   RowLimitOption,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { mapErrorLine } from '../sql/batch-lexer';
 import { quoteIdentifier } from '../sql/ddl-scripter';
 import {
   serializeCellValue,
@@ -82,7 +84,10 @@ export class MysqlDriver implements DatabaseDriver {
     };
   }
 
-  private async openConnection(databaseOverride?: string): Promise<MysqlConnectionLike> {
+  private async openConnection(
+    databaseOverride?: string,
+    onFatalError?: () => void
+  ): Promise<MysqlConnectionLike> {
     const factory =
       this.deps.createConnection ??
       (async (opts: Record<string, unknown>) => {
@@ -92,12 +97,18 @@ export class MysqlDriver implements DatabaseDriver {
         };
         return mysql.createConnection(opts);
       });
-    return factory(this.buildConnectionOptions(databaseOverride));
+    const conn = await factory(this.buildConnectionOptions(databaseOverride));
+    (conn as unknown as Partial<EventEmitter>).on?.('error', () => {
+      onFatalError?.();
+    });
+    return conn;
   }
 
   private async getMetadataConn(): Promise<MysqlConnectionLike> {
     if (!this.metadataConn) {
-      this.metadataConn = await this.openConnection();
+      this.metadataConn = await this.openConnection(undefined, () => {
+        this.metadataConn = null;
+      });
     }
     return this.metadataConn;
   }
@@ -348,10 +359,13 @@ export class MysqlDriver implements DatabaseDriver {
             });
           }
         } catch (err) {
+          const errText = err instanceof Error ? err.message : String(err);
+          const lineMatch = /\bat line (\d+)\b/i.exec(errText);
+          const parsedDriverLine = lineMatch ? Number.parseInt(lineMatch[1], 10) : undefined;
           messages.push({
             level: 'error',
-            text: err instanceof Error ? err.message : String(err),
-            line: options.startLine,
+            text: errText,
+            line: mapErrorLine(parsedDriverLine, options.startLine) ?? options.startLine,
             timestamp: new Date().toISOString(),
           });
         }
@@ -410,7 +424,11 @@ export class MysqlDriver implements DatabaseDriver {
           // Ignore teardown rollback errors
         } finally {
           openTransaction = false;
-          await conn.end();
+          try {
+            await conn.end();
+          } catch {
+            // Ignore close errors when socket is already terminated
+          }
         }
       },
     };

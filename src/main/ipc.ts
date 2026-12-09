@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
 import type {
   CellValue,
@@ -25,6 +26,17 @@ export interface IpcDependencies {
 }
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies): void {
+  const normalizeSqlPath = (p: string): string => {
+    const abs = resolve(p);
+    return process.platform === 'win32' ? abs.toLowerCase() : abs;
+  };
+
+  const authorizedSqlPaths = new Set<string>();
+  for (const draft of deps.store.listTabDrafts()) {
+    if (draft.filePath) {
+      authorizedSqlPaths.add(normalizeSqlPath(draft.filePath));
+    }
+  }
   ipcMain.handle(IPC_CHANNELS.CONNECTIONS_LIST, async () => {
     return deps.store.listConnections();
   });
@@ -141,13 +153,26 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
   });
 
   ipcMain.handle(IPC_CHANNELS.FILES_OPEN_SQL, async () => {
-    return deps.openSqlFile();
+    const opened = await deps.openSqlFile();
+    if (opened?.filePath) {
+      authorizedSqlPaths.add(normalizeSqlPath(opened.filePath));
+    }
+    return opened;
   });
 
   ipcMain.handle(
     IPC_CHANNELS.FILES_SAVE_SQL,
     async (_evt, args: { filePath?: string | null; content: string }) => {
-      return deps.saveSqlFile(args);
+      if (args.filePath && !authorizedSqlPaths.has(normalizeSqlPath(args.filePath))) {
+        throw new Error(
+          'Unauthorized SQL file path: target file must be approved via file dialog first.'
+        );
+      }
+      const savedPath = await deps.saveSqlFile(args);
+      if (savedPath) {
+        authorizedSqlPaths.add(normalizeSqlPath(savedPath));
+      }
+      return savedPath;
     }
   );
 }

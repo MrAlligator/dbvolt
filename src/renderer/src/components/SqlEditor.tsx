@@ -3,7 +3,7 @@ import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql, type SQLNamespace } from '@codemirror/lang-sql';
 import { bracketMatching, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { Play, Square } from 'lucide-react';
@@ -82,6 +82,8 @@ export function SqlEditor(): React.JSX.Element {
       viewRef.current = null;
     }
 
+    getWorkspaceStore().getState().updateTabSelection(activeTab.id, null);
+
     const startState = EditorState.create({
       doc: activeTab.sql,
       extensions: [
@@ -120,7 +122,10 @@ export function SqlEditor(): React.JSX.Element {
         EditorView.updateListener.of((update) => {
           const tabId = activeTabIdRef.current;
           if (!tabId) return;
-          if (update.docChanged) {
+          const isRemoteSync = update.transactions.some((tr) =>
+            Boolean(tr.annotation(Transaction.remote))
+          );
+          if (update.docChanged && !isRemoteSync) {
             getWorkspaceStore().getState().updateTabSql(tabId, update.state.doc.toString());
           }
           if (update.selectionSet || update.docChanged) {
@@ -179,6 +184,7 @@ export function SqlEditor(): React.JSX.Element {
     if (currentText !== activeTab.sql) {
       view.dispatch({
         changes: { from: 0, to: currentText.length, insert: activeTab.sql },
+        annotations: Transaction.remote.of(true),
       });
     }
   }, [activeTab?.sql, activeTab]);
@@ -254,7 +260,7 @@ export function SqlEditor(): React.JSX.Element {
           <select
             aria-label="Target connection"
             value={activeTab.connectionId ?? ''}
-            onChange={(e) => updateTabTarget(activeTab.id, e.target.value || null)}
+            onChange={(e) => void updateTabTarget(activeTab.id, e.target.value || null)}
             className="rounded border px-2 py-1 text-xs"
             style={{
               backgroundColor: 'var(--bg-app)',
@@ -274,7 +280,7 @@ export function SqlEditor(): React.JSX.Element {
             value={activeTab.database ?? ''}
             disabled={!activeConn || activeConn.dialect === 'sqlite'}
             onChange={(e) =>
-              updateTabTarget(activeTab.id, activeTab.connectionId, e.target.value || null)
+              void updateTabTarget(activeTab.id, activeTab.connectionId, e.target.value || null)
             }
             className="rounded border px-2 py-1 text-xs font-mono-tabular disabled:opacity-50"
             style={{

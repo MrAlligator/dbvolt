@@ -6,17 +6,23 @@ export function QueryTabs(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const pendingTxCloseTabId = useWorkspaceStore((s) => s.pendingTxCloseTabId);
+  const pendingTxTargetChange = useWorkspaceStore((s) => s.pendingTxTargetChange);
   const theme = useWorkspaceStore((s) => s.theme);
 
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
+  const confirmPendingTxTargetChange = useWorkspaceStore((s) => s.confirmPendingTxTargetChange);
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
   const openSqlFromDisk = useWorkspaceStore((s) => s.openSqlFromDisk);
   const saveActiveSqlToDisk = useWorkspaceStore((s) => s.saveActiveSqlToDisk);
   const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
 
-  const pendingTab = tabs.find((t) => t.id === pendingTxCloseTabId) ?? null;
+  const pendingCloseTab = tabs.find((t) => t.id === pendingTxCloseTabId) ?? null;
+  const pendingRetargetTab =
+    tabs.find((t) => t.id === pendingTxTargetChange?.tabId) ?? null;
+  const activeDialogTab = pendingCloseTab ?? pendingRetargetTab;
+  const isRetarget = Boolean(!pendingCloseTab && pendingRetargetTab);
 
   return (
     <>
@@ -123,7 +129,7 @@ export function QueryTabs(): React.JSX.Element {
         </div>
       </header>
 
-      {pendingTab && (
+      {activeDialogTab && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
           role="dialog"
@@ -141,11 +147,12 @@ export function QueryTabs(): React.JSX.Element {
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" style={{ color: 'var(--status-warn)' }} />
               <div>
                 <h3 id="tx-close-title" className="text-sm font-semibold">
-                  Uncommitted Transaction in {pendingTab.title}
+                  Uncommitted Transaction in {activeDialogTab.title}
                 </h3>
                 <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  This tab still has an open transaction (`BEGIN TRAN` without `COMMIT`). Closing it will
-                  automatically execute `ROLLBACK` so database locks are released cleanly.
+                  {isRetarget
+                    ? 'Switching this tab connection or database will automatically execute ROLLBACK on its open transaction.'
+                    : 'This tab still has an open transaction (BEGIN TRAN without COMMIT). Closing it will automatically execute ROLLBACK so database locks are released cleanly.'}
                 </p>
               </div>
             </div>
@@ -156,18 +163,22 @@ export function QueryTabs(): React.JSX.Element {
                 className="rounded border px-3 py-1.5 text-xs"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
-                Keep Tab Open
+                Cancel
               </button>
               <button
                 type="button"
-                onClick={() => void closeTab(pendingTab.id, { forceRollback: true })}
+                onClick={() =>
+                  void (isRetarget
+                    ? confirmPendingTxTargetChange()
+                    : closeTab(activeDialogTab.id, { forceRollback: true }))
+                }
                 className="rounded px-3 py-1.5 text-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--status-err)',
                   color: '#ffffff',
                 }}
               >
-                Rollback & Close Tab
+                {isRetarget ? 'Rollback & Switch' : 'Rollback & Close Tab'}
               </button>
             </div>
           </div>

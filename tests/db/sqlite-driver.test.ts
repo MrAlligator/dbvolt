@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { serializeCellValue } from '../../src/main/db/driver';
-import { SqliteDriver } from '../../src/main/db/sqlite-driver';
+import { resolveSqliteWorkerPath, SqliteDriver } from '../../src/main/db/sqlite-driver';
 
 describe('SqliteDriver (worker-backed)', () => {
   let tempDir: string;
@@ -139,5 +139,13 @@ describe('SqliteDriver (worker-backed)', () => {
     expect(serializeCellValue(9007199254740999n)).toBe('9007199254740999');
     expect(serializeCellValue(42n)).toBe(42);
     expect(serializeCellValue(Buffer.from([0xde, 0xad]))).toBe('[0xdead (2 bytes)]');
+  });
+
+  it('rewrites packaged app.asar path to app.asar.unpacked when resolving sqlite-worker.js', () => {
+    const asarDir = 'C:\\Program Files\\DBVolt\\resources\\app.asar\\out\\main';
+    const resolved = resolveSqliteWorkerPath(asarDir, (p) => p.includes('app.asar'));
+    expect(resolved).toBe(
+      'C:\\Program Files\\DBVolt\\resources\\app.asar.unpacked\\out\\main\\sqlite-worker.js'
+    );
   });
 });

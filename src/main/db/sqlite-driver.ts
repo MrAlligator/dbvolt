@@ -61,11 +61,21 @@ type WorkerResponse =
   | WorkerPingResponse
   | WorkerErrorResponse;
 
-function resolveSqliteWorkerPath(): string {
+export function resolveSqliteWorkerPath(
+  baseDir?: string,
+  existsFn: (path: string) => boolean = existsSync
+): string {
   const here =
-    typeof __dirname !== 'undefined' ? __dirname : dirname(fileURLToPath(import.meta.url));
+    baseDir ??
+    (typeof __dirname !== 'undefined' ? __dirname : dirname(fileURLToPath(import.meta.url)));
   const compiledJs = join(here, 'sqlite-worker.js');
-  if (existsSync(compiledJs)) {
+  if (/app\.asar([/\\])/i.test(compiledJs)) {
+    const unpacked = compiledJs.replace(/app\.asar([/\\])/i, 'app.asar.unpacked$1');
+    if (existsFn(unpacked)) {
+      return unpacked;
+    }
+  }
+  if (existsFn(compiledJs)) {
     return compiledJs;
   }
   return join(here, 'sqlite-worker.ts');

@@ -46,6 +46,27 @@ export interface PgPoolLike {
 
 export interface PostgresDriverDeps {
   createPool?: (config: Record<string, unknown>) => PgPoolLike;
+  createDedicatedClient?: (
+    config: Record<string, unknown>
+  ) => Promise<PgClientLike & { end?: () => Promise<void> }>;
+}
+
+function stripLeadingSqlComments(sql: string): string {
+  let s = sql.trimStart();
+  while (s.length > 0) {
+    if (s.startsWith('--')) {
+      const nl = s.indexOf('\n');
+      s = nl === -1 ? '' : s.slice(nl + 1).trimStart();
+      continue;
+    }
+    if (s.startsWith('/*')) {
+      const end = s.indexOf('*/', 2);
+      s = end === -1 ? '' : s.slice(end + 2).trimStart();
+      continue;
+    }
+    break;
+  }
+  return s;
 }
 
 const PG_OID_LABELS: Record<number, string> = {
@@ -100,6 +121,7 @@ export class PostgresDriver implements DatabaseDriver {
       max: 6,
       connectionTimeoutMillis: 15000,
     });
+    (pool as unknown as Partial<EventEmitter>).on?.('error', () => undefined);
     this.pools.set(dbName, pool);
     return pool;
   }
@@ -306,8 +328,39 @@ export class PostgresDriver implements DatabaseDriver {
 
   async createTabSession(database?: string): Promise<TabSession> {
     const dbName = database || this.profile.database || 'postgres';
-    const pool = this.getPool(dbName);
-    const client = await pool.connect();
+    const controlPool = this.getPool(dbName);
+
+    let client: PgClientLike & { end?: () => Promise<void> };
+    let isDedicatedClient = false;
+
+    if (this.deps.createDedicatedClient) {
+      client = await this.deps.createDedicatedClient({ database: dbName });
+      isDedicatedClient = true;
+    } else if (this.deps.createPool) {
+      client = await controlPool.connect();
+    } else {
+      // Dedicated pg.Client per open tab so pinned sessions never starve the shared metadata pool
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const pg = require('pg') as {
+        Client: new (
+          c: Record<string, unknown>
+        ) => PgClientLike & { connect(): Promise<void>; end(): Promise<void> };
+      };
+      const dedicated = new pg.Client({
+        host: this.profile.host || '127.0.0.1',
+        port: this.profile.port || 5432,
+        database: dbName,
+        user: this.profile.username || 'postgres',
+        password: this.password || undefined,
+        ssl: this.profile.ssl ? { rejectUnauthorized: false } : false,
+        connectionTimeoutMillis: 15000,
+      });
+      await dedicated.connect();
+      client = dedicated;
+      isDedicatedClient = true;
+    }
+
+    client.on?.('error', () => undefined);
     let openTransaction = false;
 
     return {
@@ -386,21 +439,40 @@ export class PostgresDriver implements DatabaseDriver {
           client.off('notice', onNotice);
         }
 
-        if (/^\s*BEGIN\b/i.test(sql)) {
+        const cleanedSql = stripLeadingSqlComments(sql);
+        if (/^(?:BEGIN|START\s+TRANSACTION)\b/i.test(cleanedSql)) {
           openTransaction = true;
-        } else if (/^\s*(?:COMMIT|END|ROLLBACK)\b/i.test(sql)) {
+        } else if (/^(?:COMMIT|END)\b/i.test(cleanedSql) || /^ROLLBACK\b(?!\s+TO\b)/i.test(cleanedSql)) {
           openTransaction = false;
         } else {
           try {
             const txProbe = (await client.query(
-              'SELECT pg_current_xact_id_if_assigned() IS NOT NULL AS in_tx, current_database() AS db;'
+              'SELECT (transaction_timestamp() < statement_timestamp()) AS in_tx, current_database() AS db FROM pg_stat_activity WHERE pid = pg_backend_pid();'
             )) as PgResultLike;
             const probeRow = txProbe.rows?.[0] as { in_tx?: boolean } | undefined;
             if (typeof probeRow?.in_tx === 'boolean') {
               openTransaction = probeRow.in_tx;
+            } else {
+              const fallbackProbe = (await client.query(
+                'SELECT pg_current_xact_id_if_assigned() IS NOT NULL AS in_tx, current_database() AS db;'
+              )) as PgResultLike;
+              const fallbackRow = fallbackProbe.rows?.[0] as { in_tx?: boolean } | undefined;
+              if (typeof fallbackRow?.in_tx === 'boolean') {
+                openTransaction = fallbackRow.in_tx;
+              }
             }
           } catch {
-            // If current transaction is aborted (25P02), it is still open until ROLLBACK
+            try {
+              const fallbackProbe = (await client.query(
+                'SELECT pg_current_xact_id_if_assigned() IS NOT NULL AS in_tx, current_database() AS db;'
+              )) as PgResultLike;
+              const fallbackRow = fallbackProbe.rows?.[0] as { in_tx?: boolean } | undefined;
+              if (typeof fallbackRow?.in_tx === 'boolean' && fallbackRow.in_tx) {
+                openTransaction = true;
+              }
+            } catch {
+              // Aborted transaction block stays open until ROLLBACK
+            }
           }
         }
 
@@ -415,7 +487,7 @@ export class PostgresDriver implements DatabaseDriver {
 
       async cancelCurrent(): Promise<void> {
         if (client.processID) {
-          await pool.query('SELECT pg_cancel_backend($1)', [client.processID]);
+          await controlPool.query('SELECT pg_cancel_backend($1)', [client.processID]);
         }
       },
 
@@ -424,15 +496,24 @@ export class PostgresDriver implements DatabaseDriver {
       },
 
       async rollbackAndClose(): Promise<void> {
+        let rollbackFailed = false;
         try {
           if (openTransaction) {
             await client.query('ROLLBACK');
           }
         } catch {
-          // Ignore rollback failure on broken client
+          rollbackFailed = true;
         } finally {
           openTransaction = false;
-          client.release();
+          try {
+            if (isDedicatedClient && typeof client.end === 'function') {
+              await client.end();
+            } else {
+              client.release(rollbackFailed);
+            }
+          } catch {
+            // Ignore teardown errors on already-closed sockets
+          }
         }
       },
     };

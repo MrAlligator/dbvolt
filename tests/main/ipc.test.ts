@@ -118,5 +118,21 @@ describe('registerIpcHandlers', () => {
       content: 'SELECT 2;',
     });
     expect(savedPath).toBe('D:/saved.sql');
+
+    // Subsequent save to dialog-approved path succeeds
+    await expect(
+      handlers.get(IPC_CHANNELS.FILES_SAVE_SQL)!({
+        filePath: 'D:/saved.sql',
+        content: 'SELECT 3;',
+      })
+    ).resolves.toBe('D:/saved.sql');
+
+    // Arbitrary unapproved path supplied over IPC is rejected
+    await expect(
+      handlers.get(IPC_CHANNELS.FILES_SAVE_SQL)!({
+        filePath: 'C:/Windows/System32/evil.sql',
+        content: 'DROP TABLE x;',
+      })
+    ).rejects.toThrow(/Unauthorized|approved/i);
   });
 });

@@ -136,7 +136,10 @@ export class SessionManager {
   ): Promise<{ entry: PinnedTabEntry; profile: ConnectionProfile; metaDriver: DatabaseDriver }> {
     const { profile } = this.store.getConnectionWithSecret(connectionId);
     const metaDriver = await this.getMetadataDriver(connectionId);
-    const targetDb = requestedDb || profile.database || 'main';
+    const targetDb =
+      requestedDb !== undefined
+        ? requestedDb
+        : profile.database || (profile.dialect === 'sqlite' ? 'main' : '');
 
     const existing = this.tabSessions.get(tabId);
     if (existing) {
@@ -163,7 +166,7 @@ export class SessionManager {
       this.tabSessions.delete(tabId);
     }
 
-    const session = await metaDriver.createTabSession(targetDb);
+    const session = await metaDriver.createTabSession(targetDb || undefined);
     const entry: PinnedTabEntry = {
       connectionId,
       dialect: profile.dialect,

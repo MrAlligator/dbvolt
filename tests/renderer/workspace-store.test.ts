@@ -136,4 +136,79 @@ describe('workspace-store', () => {
     expect(confirmed.closed).toBe(true);
     expect(harness.closedSessionTabs).toContain(tabId);
   });
+
+  it('gates updateTabTarget when tab holds an open transaction, then rolls back old session on confirmation', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().activeTabId!;
+    store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 2;');
+    await store.getState().runActiveQuery();
+
+    const blocked = await store.getState().updateTabTarget(tabId, null, null);
+    expect(blocked.changed).toBe(false);
+    expect(blocked.requiresTransactionConfirm).toBe(true);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.connectionId).toBe('conn-1');
+
+    const forced = await store
+      .getState()
+      .updateTabTarget(tabId, null, null, { forceRollback: true });
+    expect(forced.changed).toBe(true);
+    expect(harness.closedSessionTabs).toContain(tabId);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.hasOpenTransaction).toBe(false);
+  });
+
+  it('normalizes CRLF on opened .sql files, focuses messages tab when partial results include an error, and duplicates connections', async () => {
+    (harness.api.files.openSql as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      filePath: 'D:\\scripts\\crlf.sql',
+      content: 'SELECT 1;\r\nSELECT 2;\r\n',
+    });
+    (harness.api.connections.save as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      async (input) => ({
+        ...input,
+        id: 'conn-copy',
+        hasPassword: Boolean(input.keepExistingPassword),
+        updatedAt: '2026-12-09T01:00:00.000Z',
+      })
+    );
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    await store.getState().openSqlFromDisk();
+    const openedTab = store.getState().tabs.find((t) => t.id === store.getState().activeTabId)!;
+    expect(openedTab.sql).toBe('SELECT 1;\nSELECT 2;\n');
+    expect(openedTab.isDirty).toBe(false);
+
+    (harness.api.query.execute as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      resultSets: [
+        {
+          index: 0,
+          columns: [{ name: 'ok', dataType: 'int' }],
+          rows: [[1]],
+          truncated: false,
+          elapsedMs: 2,
+        },
+      ],
+      messages: [
+        { level: 'error', text: 'Batch 2 failed', line: 2, timestamp: '2026-12-09T00:00:00.000Z' },
+      ],
+      totalAffectedRows: 0,
+      totalElapsedMs: 5,
+      hasOpenTransaction: false,
+    });
+    await store.getState().runActiveQuery();
+    expect(
+      store.getState().tabs.find((t) => t.id === openedTab.id)?.activeSubView
+    ).toBe('messages');
+
+    const duplicated = await store.getState().duplicateConnection('conn-1');
+    expect(duplicated?.name).toBe('Local MSSQL (Copy)');
+    expect(harness.api.connections.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Local MSSQL (Copy)',
+        id: undefined,
+      })
+    );
+  });
 });

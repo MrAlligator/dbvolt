@@ -86,7 +86,8 @@ function SingleStackedGrid({
               );
             }
             const text = String(val);
-            if (colMeta.foreignKey && connectionId && database) {
+            const effectiveDb = database || resultSet.sourceTable?.schema || '';
+            if (colMeta.foreignKey && connectionId && effectiveDb) {
               const fk = colMeta.foreignKey;
               return (
                 <div className="flex items-center justify-between gap-1">
@@ -100,7 +101,7 @@ function SingleStackedGrid({
                       const rect = e.currentTarget.getBoundingClientRect();
                       void openForeignKeyPeek({
                         connectionId,
-                        database,
+                        database: effectiveDb,
                         fk,
                         value: val,
                         anchor: { x: rect.left, y: rect.bottom + 4 },

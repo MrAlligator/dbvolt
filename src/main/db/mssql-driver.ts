@@ -52,6 +52,24 @@ const WINDOWS_ODBC_DRIVERS = [
   'SQL Server',
 ];
 
+function normalizeMssqlHost(rawHost?: string): { server: string; instanceName?: string } {
+  const trimmed = (rawHost || 'localhost').trim();
+  if (trimmed === '.' || /^\(local\)$/i.test(trimmed)) {
+    return { server: 'localhost' };
+  }
+  const slashIdx = trimmed.indexOf('\\');
+  if (slashIdx !== -1) {
+    const hostPart = trimmed.slice(0, slashIdx);
+    const instancePart = trimmed.slice(slashIdx + 1);
+    const normalizedHost =
+      hostPart === '.' || /^\(local\)$/i.test(hostPart) ? 'localhost' : hostPart;
+    return {
+      server: normalizedHost,
+      instanceName: instancePart || undefined,
+    };
+  }
+  return { server: trimmed };
+}
 function extractMssqlTypeName(col: MssqlColumnInfo): string {
   if (!col.type) return 'sql_variant';
   if (typeof col.type === 'function') {
@@ -72,20 +90,25 @@ export class MssqlDriver implements DatabaseDriver {
   ) {}
 
   private buildSqlPoolConfig(databaseOverride?: string, singleSession = false): Record<string, unknown> {
-    const serverHost = this.profile.host || 'localhost';
+    const { server, instanceName } = normalizeMssqlHost(this.profile.host);
     const dbName = databaseOverride || this.profile.database || 'master';
+    const options: Record<string, unknown> = {
+      encrypt: Boolean(this.profile.ssl),
+      trustServerCertificate: true,
+      enableArithAbort: true,
+    };
+    if (instanceName) {
+      options.instanceName = instanceName;
+    }
+
     const base: Record<string, unknown> = {
-      server: serverHost,
-      port: this.profile.port || 1433,
+      server,
+      port: instanceName ? undefined : this.profile.port || 1433,
       database: dbName,
       pool: singleSession ? { min: 1, max: 1, idleTimeoutMillis: 300000 } : { min: 0, max: 4, idleTimeoutMillis: 60000 },
       connectionTimeout: 15000,
       requestTimeout: 0,
-      options: {
-        encrypt: Boolean(this.profile.ssl),
-        trustServerCertificate: true,
-        enableArithAbort: true,
-      },
+      options,
     };
 
     if (this.profile.authType === 'ntlm') {
@@ -105,9 +128,10 @@ export class MssqlDriver implements DatabaseDriver {
   }
 
   private buildWindowsOdbcConnectionString(driverName: string, databaseOverride?: string): string {
-    const host = this.profile.host || 'localhost';
+    const { server, instanceName } = normalizeMssqlHost(this.profile.host);
+    const host = instanceName ? `${server}\\${instanceName}` : server;
     const serverPart =
-      this.profile.port && this.profile.port !== 1433 && !host.includes('\\')
+      this.profile.port && this.profile.port !== 1433 && !instanceName
         ? `${host},${this.profile.port}`
         : host;
     const dbName = databaseOverride || this.profile.database || 'master';
@@ -132,11 +156,13 @@ export class MssqlDriver implements DatabaseDriver {
       for (const drv of WINDOWS_ODBC_DRIVERS) {
         try {
           const connectionString = this.buildWindowsOdbcConnectionString(drv, databaseOverride);
-          return await factory({
+          const opened = await factory({
             connectionString,
             pool: singleSession ? { min: 1, max: 1 } : { min: 0, max: 4 },
-            options: { enableArithAbort: true, trustedConnection: true },
+            options: { enableArithAbort: true, trustedConnection: true, useNumericString: true },
           });
+          (opened as unknown as Partial<EventEmitter>).on?.('error', () => undefined);
+          return opened;
         } catch (err) {
           lastErr = err;
           const msg = err instanceof Error ? err.message : String(err);
@@ -163,7 +189,9 @@ export class MssqlDriver implements DatabaseDriver {
         return pool.connect();
       });
 
-    return factory(this.buildSqlPoolConfig(databaseOverride, singleSession));
+    const opened = await factory(this.buildSqlPoolConfig(databaseOverride, singleSession));
+    (opened as unknown as Partial<EventEmitter>).on?.('error', () => undefined);
+    return opened;
   }
 
   private async getMetadataPool(): Promise<MssqlPoolLike> {
@@ -375,6 +403,13 @@ export class MssqlDriver implements DatabaseDriver {
 
   async createTabSession(database?: string): Promise<TabSession> {
     const pool = await this.openPool(database, true);
+    if (this.profile.authType === 'windows') {
+      try {
+        await pool.request().query('SET ARITHABORT ON;');
+      } catch {
+        // Ignore initial session option failure on mock/non-standard endpoints
+      }
+    }
     let activeReq: MssqlRequestLike | null = null;
     let openTransaction = false;
     let activeDatabase = database || this.profile.database || 'master';
@@ -384,8 +419,11 @@ export class MssqlDriver implements DatabaseDriver {
         sql: string,
         options: { rowLimit: RowLimitOption; startLine: number }
       ): Promise<BatchExecutionOutput> {
-        const req = pool.request();
+        const req = pool.request() as MssqlRequestLike & { _isBatch?: boolean };
         req.arrayRowMode = true;
+        // Force raw execSqlBatch instead of sp_executesql so #temp tables and USE <db>
+        // persist across separate F5 runs while keeping result.columns populated.
+        req._isBatch = true;
         activeReq = req;
 
         const messages: QueryMessage[] = [];
@@ -499,7 +537,11 @@ export class MssqlDriver implements DatabaseDriver {
           // Ignore rollback failure on closing socket
         } finally {
           openTransaction = false;
-          await pool.close();
+          try {
+            await pool.close();
+          } catch {
+            // Ignore close errors when socket is already terminated
+          }
         }
       },
     };

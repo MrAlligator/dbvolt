@@ -127,6 +127,11 @@ export class ConfigStore {
         .prepare('SELECT encrypted_password FROM connections WHERE id = ?')
         .get(input.id) as { encrypted_password: string | null } | undefined;
       encryptedPassword = existing?.encrypted_password ?? null;
+    } else if (input.copyPasswordFromId) {
+      const source = this.db
+        .prepare('SELECT encrypted_password FROM connections WHERE id = ?')
+        .get(input.copyPasswordFromId) as { encrypted_password: string | null } | undefined;
+      encryptedPassword = source?.encrypted_password ?? null;
     }
 
     this.db

@@ -104,6 +104,7 @@ describe('MssqlDriver', () => {
     let capturedWinConfig: Record<string, unknown> | undefined;
     const winProfile: ConnectionProfile = {
       ...baseMssqlProfile,
+      host: '.\\SQLEXPRESS',
       authType: 'windows',
       username: undefined,
       hasPassword: false,
@@ -120,6 +121,50 @@ describe('MssqlDriver', () => {
 
     await expect(driver.testConnection()).rejects.toThrow(/ODBC Driver 18|ODBC Driver 17/i);
     expect(String(capturedWinConfig?.connectionString)).toContain('Trusted_Connection=Yes');
+    expect(String(capturedWinConfig?.connectionString)).toContain('Server=localhost\\SQLEXPRESS');
+    expect((capturedWinConfig?.options as Record<string, unknown>)?.useNumericString).toBe(true);
+  });
+
+  it('marks TabSession requests with _isBatch = true (execSqlBatch) so #temp tables and USE <db> persist', async () => {
+    let sawIsBatchFlag = false;
+    let normalizedServer: unknown;
+
+    const driver = new MssqlDriver(
+      { ...baseMssqlProfile, host: '.\\SQLEXPRESS' },
+      'Secret123!',
+      {
+        createSqlPool: async (cfg) => {
+          normalizedServer = cfg.server;
+          const poolEmitter = new EventEmitter() as EventEmitter & {
+            close: () => Promise<void>;
+            request: () => MssqlRequestLike & { _isBatch?: boolean };
+          };
+          poolEmitter.close = async () => {
+            throw new Error('socket already closed');
+          };
+          poolEmitter.request = () => {
+            const req = new EventEmitter() as MssqlRequestLike & { _isBatch?: boolean };
+            req.arrayRowMode = false;
+            req.input = vi.fn().mockReturnThis();
+            req.cancel = vi.fn();
+            req.query = async (sql: string) => {
+              if (!sql.includes('@@TRANCOUNT') && !sql.includes('ROLLBACK')) {
+                sawIsBatchFlag = Boolean(req._isBatch);
+              }
+              return { recordsets: [], columns: [], rowsAffected: [1] };
+            };
+            return req;
+          };
+          return poolEmitter;
+        },
+      }
+    );
+
+    const session = await driver.createTabSession('AdventureWorks');
+    await session.executeBatch('CREATE TABLE #t (id INT);', { rowLimit: 5000, startLine: 1 });
+    expect(sawIsBatchFlag).toBe(true);
+    expect(normalizedServer).toBe('localhost');
+    await expect(session.rollbackAndClose()).resolves.toBeUndefined();
   });
 });
 
@@ -207,6 +252,80 @@ describe('PostgresDriver', () => {
     await session.rollbackAndClose();
     expect(fakeClient.release).toHaveBeenCalled();
   });
+
+  it('isolates pinned tab sessions on dedicated pg.Clients (never starving metadata pool) and preserves read-only transaction state', async () => {
+    let poolConnectCalls = 0;
+    let dedicatedClientsCreated = 0;
+
+    const driver = new PostgresDriver(
+      {
+        id: 'pg-2',
+        name: 'PG Isolated',
+        dialect: 'postgres',
+        host: '127.0.0.1',
+        port: 5432,
+        database: 'appdb',
+        username: 'postgres',
+        hasPassword: true,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+      'pgpass',
+      {
+        createPool: () => {
+          const p = new EventEmitter() as EventEmitter & {
+            connect: () => Promise<PgClientLike>;
+            query: () => Promise<{ rows: unknown[] }>;
+            end: () => Promise<void>;
+          };
+          p.connect = async () => {
+            poolConnectCalls++;
+            throw new Error('TabSession must not borrow from metadata pool');
+          };
+          p.query = async () => ({ rows: [] });
+          p.end = async () => undefined;
+          return p;
+        },
+        createDedicatedClient: async () => {
+          dedicatedClientsCreated++;
+          let inTx = false;
+          const c = new EventEmitter() as PgClientLike & { end: () => Promise<void> };
+          c.processID = 9000 + dedicatedClientsCreated;
+          c.release = vi.fn();
+          c.end = vi.fn(async () => undefined);
+          c.query = async (cfg) => {
+            const text = typeof cfg === 'string' ? cfg : cfg.text;
+            if (/START TRANSACTION/i.test(text)) inTx = true;
+            if (/^ROLLBACK/i.test(text)) inTx = false;
+            if (text.includes('pg_stat_activity')) {
+              return { rows: [{ in_tx: inTx, db: 'appdb' }] };
+            }
+            return { command: 'SELECT', fields: [{ name: 'ok', dataTypeID: 23 }], rows: [[1]], rowCount: 1 };
+          };
+          return c;
+        },
+      }
+    );
+
+    const sessions = await Promise.all(
+      Array.from({ length: 8 }, () => driver.createTabSession('appdb'))
+    );
+    expect(dedicatedClientsCreated).toBe(8);
+    expect(poolConnectCalls).toBe(0);
+
+    await sessions[0].executeBatch('-- leading comment\nSTART TRANSACTION;', {
+      rowLimit: 5000,
+      startLine: 1,
+    });
+    const afterReadOnlySelect = await sessions[0].executeBatch('SELECT 1;', {
+      rowLimit: 5000,
+      startLine: 1,
+    });
+    expect(afterReadOnlySelect.hasOpenTransaction).toBe(true);
+
+    for (const s of sessions) {
+      await s.rollbackAndClose();
+    }
+  });
 });
 
 describe('MysqlDriver', () => {
@@ -278,6 +397,50 @@ describe('MysqlDriver', () => {
 
     await session.cancelCurrent();
     expect(killedQueries).toContain('KILL QUERY 404');
+    await session.rollbackAndClose();
+  });
+
+  it('maps MySQL "at line N" syntax error offsets relative to selection startLine', async () => {
+    const driver = new MysqlDriver(
+      {
+        id: 'mysql-err',
+        name: 'MySQL Err',
+        dialect: 'mysql',
+        host: '127.0.0.1',
+        port: 3306,
+        database: '',
+        username: 'root',
+        hasPassword: false,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+      undefined,
+      {
+        createConnection: async () => {
+          const c = new EventEmitter() as EventEmitter & {
+            threadId: number;
+            query: (q: unknown) => Promise<[unknown, unknown]>;
+            end: () => Promise<void>;
+          };
+          c.threadId = 505;
+          c.query = async (q) => {
+            const sql = typeof q === 'string' ? q : (q as { sql: string }).sql;
+            if (sql.includes('@@in_transaction')) return [[{ in_tx: 0, db: '' }], []];
+            throw new Error(
+              "You have an error in your SQL syntax; check the manual near 'FRO users' at line 3"
+            );
+          };
+          c.end = async () => undefined;
+          return c;
+        },
+      }
+    );
+
+    const session = await driver.createTabSession(undefined);
+    const out = await session.executeBatch('SELECT 1\n,\nFRO users', {
+      rowLimit: 5000,
+      startLine: 42,
+    });
+    expect(out.messages[0].line).toBe(44);
     await session.rollbackAndClose();
   });
 });

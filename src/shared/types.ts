@@ -28,6 +28,7 @@ export interface ConnectionInput extends Omit<ConnectionProfile, 'id' | 'hasPass
   id?: string;
   password?: string;
   keepExistingPassword?: boolean;
+  copyPasswordFromId?: string;
 }
 
 export interface ForeignKeyRef {

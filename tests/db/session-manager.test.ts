@@ -159,4 +159,59 @@ describe('SessionManager', () => {
 
     await mgr.disposeAll();
   });
+
+  it('does not substitute "main" when a MySQL connection has a blank default database', async () => {
+    const mysqlConn = store.saveConnection({
+      name: 'Blank DB MySQL',
+      dialect: 'mysql',
+      host: '127.0.0.1',
+      port: 3306,
+      database: '',
+      username: 'root',
+    });
+
+    let passedDbToSession: string | undefined = 'UNSET';
+    const mgr = new SessionManager(store, () => ({
+      dialect: 'mysql',
+      testConnection: async () => ({ ok: true, serverVersion: '8.0' }),
+      listDatabases: async () => ['shop'],
+      listSchemas: async () => ['shop'],
+      listObjects: async () => [],
+      listColumns: async () => [],
+      getObjectDefinition: async () => '',
+      peekRowByColumn: async () => ({
+        index: 0,
+        columns: [],
+        rows: [],
+        truncated: false,
+        elapsedMs: 1,
+      }),
+      closePool: async () => undefined,
+      createTabSession: async (db) => {
+        passedDbToSession = db;
+        return {
+          executeBatch: async () => ({
+            resultSets: [],
+            messages: [],
+            affectedRows: 0,
+            hasOpenTransaction: false,
+            activeDatabase: '',
+          }),
+          cancelCurrent: async () => undefined,
+          hasOpenTransaction: () => false,
+          rollbackAndClose: async () => undefined,
+        };
+      },
+    }));
+
+    await mgr.executeTabQuery({
+      tabId: 'tab-mysql-blank',
+      connectionId: mysqlConn.id,
+      sql: 'SHOW DATABASES;',
+      rowLimit: 5000,
+    });
+
+    expect(passedDbToSession).toBeUndefined();
+    await mgr.disposeAll();
+  });
 });

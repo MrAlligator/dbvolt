@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { SessionManager } from './db/session-manager';
 import { registerIpcHandlers } from './ipc';
@@ -30,12 +31,19 @@ function createMainWindow(): BrowserWindow {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  const allowedFileHref = pathToFileURL(join(__dirname, '../renderer/index.html')).href.toLowerCase();
   win.webContents.on('will-navigate', (event, url) => {
     const devUrl = process.env['ELECTRON_RENDERER_URL'];
-    if (devUrl && url.startsWith(devUrl)) {
-      return;
+    if (devUrl) {
+      try {
+        if (new URL(url).origin === new URL(devUrl).origin) {
+          return;
+        }
+      } catch {
+        // Fall through to block invalid URL
+      }
     }
-    if (url.startsWith('file://')) {
+    if (url.toLowerCase().split('#')[0].split('?')[0] === allowedFileHref) {
       return;
     }
     event.preventDefault();

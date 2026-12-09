@@ -246,6 +246,7 @@ function splitSemicolonAwareBatches(sql: string, dialect: DbDialect, baseStartLi
 
   let stmtStartIdx = 0;
   let stmtFirstTokenLine: number | null = null;
+  let sawCreate = false;
   let sawRoutineHeader = false;
   let compoundDepth = 0;
   let caseDepth = 0;
@@ -263,6 +264,7 @@ function splitSemicolonAwareBatches(sql: string, dialect: DbDialect, baseStartLi
     }
     stmtStartIdx = endExclusive;
     stmtFirstTokenLine = null;
+    sawCreate = false;
     sawRoutineHeader = false;
     compoundDepth = 0;
     caseDepth = 0;
@@ -307,6 +309,7 @@ function splitSemicolonAwareBatches(sql: string, dialect: DbDialect, baseStartLi
 
     if (stmtFirstTokenLine === null) {
       stmtFirstTokenLine = currentLine;
+      stmtStartIdx = i;
     }
 
     // PostgreSQL dollar-quoted strings: $$...$$ or $tag$...$tag$
@@ -383,12 +386,14 @@ function splitSemicolonAwareBatches(sql: string, dialect: DbDialect, baseStartLi
       }
       const upper = sql.slice(wordStart, i).toUpperCase();
 
-      if (upper === 'TRIGGER' || upper === 'PROCEDURE' || upper === 'FUNCTION' || upper === 'EVENT') {
-        if (prevUpperWord === 'CREATE' || prevUpperWord === 'TEMP' || prevUpperWord === 'TEMPORARY' || prevUpperWord === 'REPLACE') {
-          sawRoutineHeader = true;
-        }
-      } else if (upper === 'CREATE' && prevUpperWord === '') {
-        // Track top-level CREATE
+      if (upper === 'CREATE') {
+        sawCreate = true;
+      } else if (
+        sawCreate &&
+        !sawRoutineHeader &&
+        (upper === 'TRIGGER' || upper === 'PROCEDURE' || upper === 'FUNCTION' || upper === 'EVENT')
+      ) {
+        sawRoutineHeader = true;
       }
 
       if (dialect === 'sqlite' || dialect === 'mysql') {

@@ -93,4 +93,37 @@ describe('splitSqlBatches', () => {
     expect(mapErrorLine(1, 1)).toBe(1);
     expect(mapErrorLine(undefined, 42)).toBeUndefined();
   });
+
+  it('aligns batch.startLine with line 1 of batch.text when leading comment lines precede a statement', () => {
+    const sql = ['SELECT 1;', '-- comment line before second query', 'SELECT bad_col FROM users;'].join(
+      '\n'
+    );
+    const batches = splitSqlBatches(sql, 'postgres', 42);
+    expect(batches).toHaveLength(2);
+    expect(batches[1]).toEqual({
+      text: 'SELECT bad_col FROM users;',
+      startLine: 44,
+      repeatCount: 1,
+    });
+  });
+
+  it('preserves CREATE TRIGGER IF NOT EXISTS and MySQL CREATE DEFINER PROCEDURE across inner semicolons', () => {
+    const sqliteSql = [
+      'CREATE TRIGGER IF NOT EXISTS tr_log AFTER DELETE ON items',
+      'BEGIN',
+      '  DELETE FROM item_cache WHERE item_id = OLD.id;',
+      "  INSERT INTO logs(msg) VALUES ('deleted');",
+      'END;',
+    ].join('\n');
+    expect(splitSqlBatches(sqliteSql, 'sqlite', 1)).toHaveLength(1);
+
+    const mysqlProc = [
+      "CREATE DEFINER=`root`@`localhost` PROCEDURE `sp_sync`()",
+      'BEGIN',
+      '  UPDATE counters SET n = n + 1;',
+      '  SELECT n FROM counters;',
+      'END;',
+    ].join('\n');
+    expect(splitSqlBatches(mysqlProc, 'mysql', 1)).toHaveLength(1);
+  });
 });

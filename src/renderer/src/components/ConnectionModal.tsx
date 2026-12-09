@@ -19,6 +19,7 @@ export function ConnectionModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.connectionModal);
   const closeConnectionModal = useWorkspaceStore((s) => s.closeConnectionModal);
   const saveConnection = useWorkspaceStore((s) => s.saveConnection);
+  const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
   const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
 
   const editing = modal.editing;
@@ -189,6 +190,11 @@ export function ConnectionModal(): React.JSX.Element | null {
     if (!editing) return;
     await deleteConnection(editing.id);
     closeConnectionModal();
+  };
+
+  const handleDuplicate = async (): Promise<void> => {
+    if (!editing) return;
+    await duplicateConnection(editing.id);
   };
 
   return (
@@ -486,17 +492,30 @@ export function ConnectionModal(): React.JSX.Element | null {
                 {testing ? 'Testing...' : 'Test Connection'}
               </button>
               {editing && (
-                <button
-                  type="button"
-                  onClick={() => void handleDelete()}
-                  className="rounded border px-3 py-1.5 text-xs font-medium"
-                  style={{
-                    borderColor: 'var(--status-err)',
-                    color: 'var(--status-err)',
-                  }}
-                >
-                  Delete
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleDuplicate()}
+                    className="rounded border px-3 py-1.5 text-xs font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete()}
+                    className="rounded border px-3 py-1.5 text-xs font-medium"
+                    style={{
+                      borderColor: 'var(--status-err)',
+                      color: 'var(--status-err)',
+                    }}
+                  >
+                    Delete
+                  </button>
+                </>
               )}
             </div>
 
