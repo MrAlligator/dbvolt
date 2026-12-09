@@ -1,0 +1,152 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  createElectronCredentialVault,
+  type CredentialVault,
+} from '../../src/main/security/credential-vault';
+import { ConfigStore } from '../../src/main/store/config-store';
+import type { OpenTabDraft } from '../../src/shared/types';
+
+function createXorTestVault(): CredentialVault {
+  const key = 0x5a;
+  return {
+    encrypt(plain: string): string {
+      const buf = Buffer.from(plain, 'utf8');
+      const out = Buffer.alloc(buf.length);
+      for (let i = 0; i < buf.length; i++) {
+        out[i] = buf[i] ^ key;
+      }
+      return `dpapi:${out.toString('base64')}`;
+    },
+    decrypt(cipher: string): string {
+      if (!cipher.startsWith('dpapi:')) {
+        throw new Error('Invalid cipher header');
+      }
+      const buf = Buffer.from(cipher.slice('dpapi:'.length), 'base64');
+      const out = Buffer.alloc(buf.length);
+      for (let i = 0; i < buf.length; i++) {
+        out[i] = buf[i] ^ key;
+      }
+      return out.toString('utf8');
+    },
+  };
+}
+
+describe('ConfigStore & CredentialVault', () => {
+  let tempDir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'dbvolt-store-'));
+    dbPath = join(tempDir, 'config.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('encrypts passwords before writing to SQLite and never writes plaintext to disk', () => {
+    const store = new ConfigStore(dbPath, createXorTestVault());
+    const saved = store.saveConnection({
+      name: 'Local SQL Server',
+      dialect: 'mssql',
+      host: '127.0.0.1',
+      port: 1433,
+      database: 'master',
+      username: 'sa',
+      authType: 'sql',
+      password: 'SuperSecretPassword!999',
+    });
+
+    expect(saved.id).toBeTruthy();
+    expect(saved.hasPassword).toBe(true);
+    expect('password' in saved).toBe(false);
+
+    const secret = store.getConnectionWithSecret(saved.id);
+    expect(secret.password).toBe('SuperSecretPassword!999');
+    store.close();
+
+    const rawBytes = readFileSync(dbPath);
+    expect(rawBytes.includes(Buffer.from('SuperSecretPassword!999', 'utf8'))).toBe(false);
+  });
+
+  it('preserves existing encrypted password when updating connection with keepExistingPassword', () => {
+    const store = new ConfigStore(dbPath, createXorTestVault());
+    const created = store.saveConnection({
+      name: 'Prod Postgres',
+      dialect: 'postgres',
+      host: 'db.internal',
+      port: 5432,
+      database: 'analytics',
+      username: 'readonly',
+      password: 'OriginalPgSecret#42',
+    });
+
+    const updated = store.saveConnection({
+      id: created.id,
+      name: 'Prod Postgres Renamed',
+      dialect: 'postgres',
+      host: 'db.internal',
+      port: 5432,
+      database: 'analytics_v2',
+      username: 'readonly',
+      keepExistingPassword: true,
+    });
+
+    expect(updated.name).toBe('Prod Postgres Renamed');
+    expect(updated.database).toBe('analytics_v2');
+    expect(updated.hasPassword).toBe(true);
+    expect(store.getDecryptedPassword(created.id)).toBe('OriginalPgSecret#42');
+
+    store.deleteConnection(created.id);
+    expect(store.listConnections()).toHaveLength(0);
+    store.close();
+  });
+
+  it('persists and restores ordered open query tab drafts across restarts', () => {
+    const vault = createXorTestVault();
+    const store1 = new ConfigStore(dbPath, vault);
+    const drafts: OpenTabDraft[] = [
+      {
+        id: 'tab-2',
+        title: 'orders.sql',
+        connectionId: null,
+        database: 'sales',
+        sql: 'SELECT * FROM orders;',
+        filePath: 'D:/queries/orders.sql',
+        isDirty: false,
+        orderIndex: 1,
+      },
+      {
+        id: 'tab-1',
+        title: 'Query 1',
+        connectionId: null,
+        database: null,
+        sql: 'SELECT 1;',
+        filePath: null,
+        isDirty: true,
+        orderIndex: 0,
+      },
+    ];
+    store1.saveTabDrafts(drafts);
+    store1.close();
+
+    const store2 = new ConfigStore(dbPath, vault);
+    const restored = store2.listTabDrafts();
+    expect(restored.map((t) => t.id)).toEqual(['tab-1', 'tab-2']);
+    expect(restored[0].isDirty).toBe(true);
+    expect(restored[1].filePath).toBe('D:/queries/orders.sql');
+    store2.close();
+  });
+
+  it('throws an explicit security error if safeStorage encryption is unavailable', () => {
+    const unavailableVault = createElectronCredentialVault({
+      isEncryptionAvailable: () => false,
+      encryptString: () => Buffer.from(''),
+      decryptString: () => '',
+    });
+    expect(() => unavailableVault.encrypt('secret')).toThrow(/DPAPI|encryption/i);
+  });
+});
