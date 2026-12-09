@@ -9,7 +9,10 @@ import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirro
 import { Database, Play, RefreshCw, Server, Square } from 'lucide-react';
 import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { createSmartSqlCompletionSource } from '../sql/sql-completion';
+import {
+  createSmartSqlCompletionSource,
+  type SmartSqlCompletionConfig,
+} from '../sql/sql-completion';
 import { getWorkspaceStore, useWorkspaceStore } from '../store/workspace-store';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 
@@ -66,9 +69,6 @@ export function SqlEditor(): React.JSX.Element {
   const activeBundle = bundleKey ? schemaBundles[bundleKey] ?? null : null;
   const isIndexingSchema = bundleKey ? Boolean(schemaBundleLoading[bundleKey]) : false;
 
-  const activeBundleRef = useRef<DatabaseSchemaBundle | null>(activeBundle);
-  activeBundleRef.current = activeBundle;
-
   useEffect(() => {
     if (activeConn && !databasesByConn[activeConn.id]) {
       void loadDatabases(activeConn.id);
@@ -107,7 +107,47 @@ export function SqlEditor(): React.JSX.Element {
         history(),
         bracketMatching(),
         autocompletion({
-          override: [createSmartSqlCompletionSource(() => activeBundleRef.current)],
+          override: [
+            createSmartSqlCompletionSource((): SmartSqlCompletionConfig => {
+              const state = getWorkspaceStore().getState();
+              const tabId = activeTabIdRef.current;
+              const tab = state.tabs.find((item) => item.id === tabId) ?? null;
+              const conn =
+                state.connections.find((item) => item.id === tab?.connectionId) ?? null;
+
+              if (!conn) {
+                return { activeBundle: null };
+              }
+
+              const currentDb =
+                conn.dialect === 'sqlite'
+                  ? 'main'
+                  : tab?.database || conn.database || '';
+              const currentKey = currentDb ? `${conn.id}::${currentDb}` : '';
+              const connPrefix = `${conn.id}::`;
+              const bundlesByDb: Record<string, DatabaseSchemaBundle> = {};
+
+              for (const [key, b] of Object.entries(state.schemaBundles)) {
+                if (key.startsWith(connPrefix) && b) {
+                  const dbKey = key.slice(connPrefix.length);
+                  bundlesByDb[dbKey] = b;
+                }
+              }
+
+              return {
+                activeBundle: currentKey ? state.schemaBundles[currentKey] ?? null : null,
+                dialect: conn.dialect,
+                availableDatabases: state.databasesByConn[conn.id] ?? [],
+                bundlesByDb,
+                ensureDatabases:
+                  conn.dialect === 'sqlite'
+                    ? undefined
+                    : () => getWorkspaceStore().getState().loadDatabases(conn.id),
+                ensureDatabaseBundle: (targetDb: string) =>
+                  getWorkspaceStore().getState().loadSchemaBundle(conn.id, targetDb),
+              };
+            }),
+          ],
           activateOnTyping: true,
           icons: true,
           maxRenderedOptions: 45,

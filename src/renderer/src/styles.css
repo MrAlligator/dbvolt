@@ -246,7 +246,7 @@ body,
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 20px !important;
+  width: 24px !important;
   height: 17px !important;
   padding: 0 !important;
   border-radius: 5px !important;
@@ -259,6 +259,22 @@ body,
 
 .cm-completionIcon::after {
   content: "SQL" !important;
+}
+
+.cm-completionIcon-namespace {
+  background-color: rgba(34, 211, 238, 0.16);
+  color: #22d3ee;
+}
+.cm-completionIcon-namespace::after {
+  content: "DB" !important;
+}
+
+.cm-completionIcon-type {
+  background-color: rgba(129, 140, 248, 0.16);
+  color: #818cf8;
+}
+.cm-completionIcon-type::after {
+  content: "SCH" !important;
 }
 
 .cm-completionIcon-class {

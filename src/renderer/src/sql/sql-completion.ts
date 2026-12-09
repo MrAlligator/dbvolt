@@ -4,14 +4,41 @@ import type {
   CompletionResult,
   CompletionSource,
 } from '@codemirror/autocomplete';
-import type { DatabaseSchemaBundle, SchemaBundleObject } from '../../../shared/types';
+import type {
+  DatabaseSchemaBundle,
+  DbDialect,
+  SchemaBundleObject,
+} from '../../../shared/types';
 
 export interface SqlCompletionItem {
   label: string;
-  type: 'table' | 'view' | 'column' | 'function' | 'keyword';
+  type: 'database' | 'schema' | 'table' | 'view' | 'column' | 'function' | 'keyword';
   detail?: string;
   boost: number;
 }
+
+export interface SqlCompletionEnvironment {
+  dialect?: DbDialect;
+  availableDatabases?: string[];
+  bundlesByDb?: Record<string, DatabaseSchemaBundle>;
+}
+
+export interface SmartSqlCompletionConfig extends SqlCompletionEnvironment {
+  activeBundle: DatabaseSchemaBundle | null;
+  ensureDatabases?: () => Promise<string[]>;
+  ensureDatabaseBundle?: (database: string) => Promise<DatabaseSchemaBundle | null>;
+}
+
+export interface ExtractedCompletionToken {
+  from: number;
+  dbQualifier: string | null;
+  schemaQualifier: string | null;
+  qualifier: string | null;
+  word: string;
+  beforeTokenIdx: number;
+}
+
+const IDENT_SEGMENT = `(?:\\[[^\\]]+\\]|"[^"]+"|\`[^\`]+\`|[A-Za-z_][A-Za-z0-9_$]*)`;
 
 const RESERVED_ALIAS_STOPWORDS = new Set([
   'WHERE',
@@ -83,6 +110,52 @@ function stripIdentQuotes(raw: string): string {
   return raw;
 }
 
+function mapObjectKind(kind: SchemaBundleObject['kind']): 'table' | 'view' | 'function' {
+  if (kind === 'view') return 'view';
+  if (kind === 'table') return 'table';
+  return 'function';
+}
+
+function buildBundleLookup(
+  activeBundle: DatabaseSchemaBundle | null,
+  bundlesByDb?: Record<string, DatabaseSchemaBundle>
+): Map<string, DatabaseSchemaBundle> {
+  const map = new Map<string, DatabaseSchemaBundle>();
+  if (activeBundle?.database) {
+    map.set(activeBundle.database.toLowerCase(), activeBundle);
+  }
+  if (bundlesByDb) {
+    for (const [key, b] of Object.entries(bundlesByDb)) {
+      if (!b) continue;
+      map.set(key.toLowerCase(), b);
+      if (b.database) {
+        map.set(b.database.toLowerCase(), b);
+      }
+    }
+  }
+  return map;
+}
+
+interface BundleObjectIndex {
+  byBareLower: Map<string, SchemaBundleObject>;
+  byQualLower: Map<string, SchemaBundleObject>;
+}
+
+function indexBundleObjects(bundle: DatabaseSchemaBundle): BundleObjectIndex {
+  const byBareLower = new Map<string, SchemaBundleObject>();
+  const byQualLower = new Map<string, SchemaBundleObject>();
+  const defaultLower = bundle.defaultSchema.toLowerCase();
+
+  for (const obj of bundle.objects) {
+    const bare = obj.name.toLowerCase();
+    if (!byBareLower.has(bare) || obj.schema.toLowerCase() === defaultLower) {
+      byBareLower.set(bare, obj);
+    }
+    byQualLower.set(`${obj.schema.toLowerCase()}.${bare}`, obj);
+  }
+  return { byBareLower, byQualLower };
+}
+
 interface ParsedQueryReferences {
   referencedObjects: SchemaBundleObject[];
   aliasMap: Map<string, SchemaBundleObject>;
@@ -90,36 +163,74 @@ interface ParsedQueryReferences {
 
 function parseQueryReferences(
   sql: string,
-  bundle: DatabaseSchemaBundle
+  activeBundle: DatabaseSchemaBundle | null,
+  bundleLookup: Map<string, DatabaseSchemaBundle>
 ): ParsedQueryReferences {
   const referencedObjects: SchemaBundleObject[] = [];
   const aliasMap = new Map<string, SchemaBundleObject>();
 
-  const byBareLower = new Map<string, SchemaBundleObject>();
-  const byQualLower = new Map<string, SchemaBundleObject>();
-  for (const obj of bundle.objects) {
-    const bare = obj.name.toLowerCase();
-    if (!byBareLower.has(bare) || obj.schema === bundle.defaultSchema) {
-      byBareLower.set(bare, obj);
+  const indexCache = new Map<DatabaseSchemaBundle, BundleObjectIndex>();
+  const getIndex = (b: DatabaseSchemaBundle): BundleObjectIndex => {
+    let idx = indexCache.get(b);
+    if (!idx) {
+      idx = indexBundleObjects(b);
+      indexCache.set(b, idx);
     }
-    byQualLower.set(`${obj.schema.toLowerCase()}.${bare}`, obj);
-  }
+    return idx;
+  };
 
-  const ident = `(?:\\[[^\\]]+\\]|"[^"]+"|\`[^\`]+\`|[A-Za-z_][A-Za-z0-9_$]*)`;
+  // Matches:
+  // 1) db.schema.table [AS] alias
+  // 2) db..table [AS] alias (SQL Server default schema shorthand)
+  // 3) schema.table OR db.table [AS] alias
+  // 4) table [AS] alias
   const refRegex = new RegExp(
-    `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(${ident})(?:\\s*\\.\\s*(${ident}))?(?:\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_$]*))?`,
+    `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(${IDENT_SEGMENT})(?:\\s*\\.\\s*(?:(${IDENT_SEGMENT})\\s*\\.\\s*(${IDENT_SEGMENT})|\\.\\s*(${IDENT_SEGMENT})|(${IDENT_SEGMENT})))?(?:\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_$]*))?`,
     'gi'
   );
 
   let match: RegExpExecArray | null;
   while ((match = refRegex.exec(sql)) !== null) {
-    const part1 = stripIdentQuotes(match[1]);
-    const part2 = match[2] ? stripIdentQuotes(match[2]) : null;
-    const rawAlias = match[3] ?? null;
+    const p1 = stripIdentQuotes(match[1]);
+    const threePartSchema = match[2] ? stripIdentQuotes(match[2]) : null;
+    const threePartTable = match[3] ? stripIdentQuotes(match[3]) : null;
+    const doubleDotTable = match[4] ? stripIdentQuotes(match[4]) : null;
+    const twoPartSecond = match[5] ? stripIdentQuotes(match[5]) : null;
+    const rawAlias = match[6] ?? null;
 
-    const target = part2
-      ? byQualLower.get(`${part1.toLowerCase()}.${part2.toLowerCase()}`)
-      : byBareLower.get(part1.toLowerCase());
+    let target: SchemaBundleObject | undefined;
+
+    if (threePartSchema && threePartTable) {
+      const dbBundle = bundleLookup.get(p1.toLowerCase());
+      if (dbBundle) {
+        target = getIndex(dbBundle).byQualLower.get(
+          `${threePartSchema.toLowerCase()}.${threePartTable.toLowerCase()}`
+        );
+      }
+    } else if (doubleDotTable) {
+      const dbBundle = bundleLookup.get(p1.toLowerCase());
+      if (dbBundle) {
+        const idx = getIndex(dbBundle);
+        target =
+          idx.byQualLower.get(
+            `${dbBundle.defaultSchema.toLowerCase()}.${doubleDotTable.toLowerCase()}`
+          ) ?? idx.byBareLower.get(doubleDotTable.toLowerCase());
+      }
+    } else if (twoPartSecond) {
+      if (activeBundle) {
+        target = getIndex(activeBundle).byQualLower.get(
+          `${p1.toLowerCase()}.${twoPartSecond.toLowerCase()}`
+        );
+      }
+      if (!target) {
+        const dbBundle = bundleLookup.get(p1.toLowerCase());
+        if (dbBundle) {
+          target = getIndex(dbBundle).byBareLower.get(twoPartSecond.toLowerCase());
+        }
+      }
+    } else if (activeBundle) {
+      target = getIndex(activeBundle).byBareLower.get(p1.toLowerCase());
+    }
 
     if (!target) continue;
 
@@ -154,26 +265,60 @@ function scoreMatch(candidateLower: string, queryLower: string, baseBoost: numbe
   }
   const idx = candidateLower.indexOf(queryLower);
   if (idx !== -1) {
-    // Substring LIKE '%query%' match! Earlier position scores slightly higher.
+    // Substring LIKE '%query%' match; earlier occurrence scores slightly higher.
     return baseBoost + Math.max(1, 10 - Math.min(idx, 9));
   }
   return null;
 }
 
+const TWO_DOT_EXPLICIT_RE = new RegExp(
+  `(${IDENT_SEGMENT})\\.(${IDENT_SEGMENT})\\.([A-Za-z0-9_$]*)$`
+);
+const DOUBLE_DOT_DEFAULT_SCHEMA_RE = new RegExp(
+  `(${IDENT_SEGMENT})\\.\\.([A-Za-z0-9_$]*)$`
+);
+const ONE_DOT_RE = new RegExp(`(${IDENT_SEGMENT})\\.([A-Za-z0-9_$]*)$`);
+
 export function extractCompletionToken(
   sql: string,
   cursorPos: number
-): { from: number; qualifier: string | null; word: string; beforeTokenIdx: number } | null {
+): ExtractedCompletionToken | null {
   const before = sql.slice(0, cursorPos);
-  const dotMatch = /([A-Za-z_][A-Za-z0-9_$]*|\[[^\]]+\]|"[^"]+"|`[^`]+`)\.([A-Za-z0-9_$]*)$/.exec(
-    before
-  );
+
+  const twoDotMatch = TWO_DOT_EXPLICIT_RE.exec(before);
+  if (twoDotMatch) {
+    const word = twoDotMatch[3];
+    return {
+      from: cursorPos - word.length,
+      dbQualifier: stripIdentQuotes(twoDotMatch[1]),
+      schemaQualifier: stripIdentQuotes(twoDotMatch[2]),
+      qualifier: null,
+      word,
+      beforeTokenIdx: cursorPos - twoDotMatch[0].length,
+    };
+  }
+
+  const doubleDotMatch = DOUBLE_DOT_DEFAULT_SCHEMA_RE.exec(before);
+  if (doubleDotMatch) {
+    const word = doubleDotMatch[2];
+    return {
+      from: cursorPos - word.length,
+      dbQualifier: stripIdentQuotes(doubleDotMatch[1]),
+      schemaQualifier: '',
+      qualifier: null,
+      word,
+      beforeTokenIdx: cursorPos - doubleDotMatch[0].length,
+    };
+  }
+
+  const dotMatch = ONE_DOT_RE.exec(before);
   if (dotMatch) {
-    const qualifier = stripIdentQuotes(dotMatch[1]);
     const word = dotMatch[2];
     return {
       from: cursorPos - word.length,
-      qualifier,
+      dbQualifier: null,
+      schemaQualifier: null,
+      qualifier: stripIdentQuotes(dotMatch[1]),
       word,
       beforeTokenIdx: cursorPos - dotMatch[0].length,
     };
@@ -183,6 +328,8 @@ export function extractCompletionToken(
   if (wordMatch) {
     return {
       from: cursorPos - wordMatch[1].length,
+      dbQualifier: null,
+      schemaQualifier: null,
       qualifier: null,
       word: wordMatch[1],
       beforeTokenIdx: cursorPos - wordMatch[1].length,
@@ -195,22 +342,54 @@ export function extractCompletionToken(
 export function computeSqlCompletions(
   fullSql: string,
   cursorPos: number,
-  bundle: DatabaseSchemaBundle | null
+  bundle: DatabaseSchemaBundle | null,
+  env?: SqlCompletionEnvironment
 ): SqlCompletionItem[] {
   const token = extractCompletionToken(fullSql, cursorPos);
   if (!token) return [];
 
   const queryLower = token.word.toLowerCase();
   const items: SqlCompletionItem[] = [];
+  const bundleLookup = buildBundleLookup(bundle, env?.bundlesByDb);
+  const dialect = env?.dialect;
 
-  if (token.qualifier && bundle) {
+  // 1. Cross-database 2-dot reference: db.schema.<word> or SQL Server db..<word>
+  if (token.dbQualifier !== null && token.schemaQualifier !== null) {
+    const targetBundle = bundleLookup.get(token.dbQualifier.toLowerCase());
+    if (!targetBundle) return [];
+
+    const targetSchemaLower =
+      token.schemaQualifier === ''
+        ? targetBundle.defaultSchema.toLowerCase()
+        : token.schemaQualifier.toLowerCase();
+
+    for (let idx = 0; idx < targetBundle.objects.length; idx++) {
+      const obj = targetBundle.objects[idx];
+      if (obj.schema && obj.schema.toLowerCase() !== targetSchemaLower) {
+        continue;
+      }
+      const score = scoreMatch(obj.name.toLowerCase(), queryLower, 88);
+      if (score !== null) {
+        items.push({
+          label: obj.name,
+          type: mapObjectKind(obj.kind),
+          detail: `${targetBundle.database}.${obj.schema || targetBundle.defaultSchema} · ${obj.kind}`,
+          boost: queryLower ? score : 95 - idx * 0.001,
+        });
+      }
+    }
+    return items.sort((a, b) => b.boost - a.boost);
+  }
+
+  // 2. Single-dot qualifier: alias.<word>, table.<word>, schema.<word>, OR other_db.<word>
+  if (token.qualifier !== null) {
     const qualLower = token.qualifier.toLowerCase();
-    const { aliasMap } = parseQueryReferences(fullSql, bundle);
+    const { aliasMap } = parseQueryReferences(fullSql, bundle, bundleLookup);
 
-    // 1. Check alias or direct table name (e.g. a. or assetuser.)
+    // 2a. Check alias (including 3-part cross-DB table aliases) or direct table in active DB
     const aliasedTable =
       aliasMap.get(qualLower) ??
-      bundle.objects.find((o) => o.name.toLowerCase() === qualLower);
+      bundle?.objects.find((o) => o.name.toLowerCase() === qualLower);
 
     if (aliasedTable && aliasedTable.columns.length > 0) {
       for (let idx = 0; idx < aliasedTable.columns.length; idx++) {
@@ -228,30 +407,94 @@ export function computeSqlCompletions(
       return items.sort((a, b) => b.boost - a.boost);
     }
 
-    // 2. Check schema prefix (e.g. dbo. or hr.)
-    const schemaObjects = bundle.objects.filter(
-      (o) => o.schema.toLowerCase() === qualLower
-    );
-    for (const obj of schemaObjects) {
-      const score = scoreMatch(obj.name.toLowerCase(), queryLower, 85);
-      if (score !== null) {
-        items.push({
-          label: obj.name,
-          type:
-            obj.kind === 'view'
-              ? 'view'
-              : obj.kind === 'table'
-                ? 'table'
-                : 'function',
-          detail: `${obj.schema} · ${obj.kind}`,
-          boost: score,
-        });
+    // 2b. Check schema prefix inside active DB (e.g. dbo. or hr.)
+    const activeDbNameLower = bundle?.database?.toLowerCase() ?? '';
+    const schemaObjects =
+      bundle && (dialect !== 'mysql' || qualLower === activeDbNameLower)
+        ? bundle.objects.filter((o) => o.schema.toLowerCase() === qualLower)
+        : [];
+
+    if (schemaObjects.length > 0) {
+      for (let idx = 0; idx < schemaObjects.length; idx++) {
+        const obj = schemaObjects[idx];
+        const score = scoreMatch(obj.name.toLowerCase(), queryLower, 85);
+        if (score !== null) {
+          items.push({
+            label: obj.name,
+            type: mapObjectKind(obj.kind),
+            detail: `${obj.schema} · ${obj.kind}`,
+            boost: queryLower ? score : 92 - idx * 0.001,
+          });
+        }
       }
+      return items.sort((a, b) => b.boost - a.boost);
     }
-    return items.sort((a, b) => b.boost - a.boost);
+
+    // 2c. Check cross-database prefix (e.g. SELECT * FROM asset_db. while active DB is emeeting_db)
+    const crossDbBundle = bundleLookup.get(qualLower);
+    if (crossDbBundle) {
+      const flatNamespace = dialect === 'mysql' || dialect === 'sqlite';
+
+      if (flatNamespace) {
+        for (let idx = 0; idx < crossDbBundle.objects.length; idx++) {
+          const obj = crossDbBundle.objects[idx];
+          const score = scoreMatch(obj.name.toLowerCase(), queryLower, 88);
+          if (score !== null) {
+            items.push({
+              label: obj.name,
+              type: mapObjectKind(obj.kind),
+              detail: `${crossDbBundle.database} · ${obj.kind}`,
+              boost: queryLower ? score : 95 - idx * 0.001,
+            });
+          }
+        }
+      } else {
+        // Multi-schema database (SQL Server / PostgreSQL):
+        // Suggest both schema-qualified objects (e.g. dbo.assets for 1-step completion)
+        // and distinct schema names (e.g. dbo, audit).
+        const seenSchemas = new Set<string>();
+        for (let idx = 0; idx < crossDbBundle.objects.length; idx++) {
+          const obj = crossDbBundle.objects[idx];
+          const schemaName = obj.schema || crossDbBundle.defaultSchema;
+          seenSchemas.add(schemaName);
+
+          const qualifiedLabel = `${schemaName}.${obj.name}`;
+          const score =
+            scoreMatch(obj.name.toLowerCase(), queryLower, 88) ??
+            scoreMatch(qualifiedLabel.toLowerCase(), queryLower, 85);
+
+          if (score !== null) {
+            items.push({
+              label: qualifiedLabel,
+              type: mapObjectKind(obj.kind),
+              detail: `${crossDbBundle.database}.${schemaName} · ${obj.kind}`,
+              boost: queryLower ? score : 94 - idx * 0.001,
+            });
+          }
+        }
+
+        let schIdx = 0;
+        for (const schemaName of seenSchemas) {
+          const score = scoreMatch(schemaName.toLowerCase(), queryLower, 80);
+          if (score !== null) {
+            items.push({
+              label: schemaName,
+              type: 'schema',
+              detail: `${crossDbBundle.database} · schema`,
+              boost: queryLower ? score : 82 - schIdx * 0.001,
+            });
+          }
+          schIdx++;
+        }
+      }
+
+      return items.sort((a, b) => b.boost - a.boost);
+    }
+
+    return [];
   }
 
-  // Unqualified completion (e.g. SELECT * FROM user, WHERE dept, etc.)
+  // 3. Unqualified completion (e.g. SELECT * FROM user, SELECT * FROM asset, WHERE dept)
   if (!queryLower) {
     return [];
   }
@@ -266,28 +509,28 @@ export function computeSqlCompletions(
     prevKw === 'EXEC' ||
     prevKw === 'EXECUTE';
 
-  if (bundle) {
-    const { referencedObjects } = parseQueryReferences(fullSql, bundle);
-    const referencedSet = new Set(referencedObjects);
+  const { referencedObjects } = parseQueryReferences(fullSql, bundle, bundleLookup);
+  const referencedSet = new Set(referencedObjects);
 
-    // Referenced table columns get top priority in SELECT / WHERE / ON / ORDER BY
-    if (!isTableSlot) {
-      for (const refObj of referencedObjects) {
-        for (const col of refObj.columns) {
-          const score = scoreMatch(col.name.toLowerCase(), queryLower, 92);
-          if (score !== null) {
-            items.push({
-              label: col.name,
-              type: 'column',
-              detail: `${refObj.name} · ${col.dataType}`,
-              boost: score,
-            });
-          }
+  // Referenced table columns (including cross-DB referenced tables!) get top priority in SELECT / WHERE / ON
+  if (!isTableSlot && referencedObjects.length > 0) {
+    for (const refObj of referencedObjects) {
+      for (const col of refObj.columns) {
+        const score = scoreMatch(col.name.toLowerCase(), queryLower, 92);
+        if (score !== null) {
+          items.push({
+            label: col.name,
+            type: 'column',
+            detail: `${refObj.name} · ${col.dataType}`,
+            boost: score,
+          });
         }
       }
     }
+  }
 
-    // Tables, Views, Procedures, Functions (substring LIKE '%query%')
+  if (bundle) {
+    // Tables, Views, Procedures, Functions in active database (substring LIKE '%query%')
     for (const obj of bundle.objects) {
       const isDefaultSchema =
         !obj.schema ||
@@ -302,19 +545,14 @@ export function computeSqlCompletions(
       if (nameScore !== null) {
         items.push({
           label: displayLabel,
-          type:
-            obj.kind === 'view'
-              ? 'view'
-              : obj.kind === 'table'
-                ? 'table'
-                : 'function',
+          type: mapObjectKind(obj.kind),
           detail: `${obj.schema} · ${obj.kind}`,
           boost: nameScore,
         });
       }
     }
 
-    // Columns from other unreferenced tables when not strictly after FROM/JOIN
+    // Columns from other unreferenced tables in active database when not strictly after FROM/JOIN
     if (!isTableSlot) {
       const seenColLabels = new Set(
         items.filter((i) => i.type === 'column').map((i) => i.label.toLowerCase())
@@ -339,6 +577,26 @@ export function computeSqlCompletions(
     }
   }
 
+  // Other databases on the active server connection (e.g. typing "SELECT * FROM asset" -> "asset_db")
+  if (env?.availableDatabases && env.availableDatabases.length > 0) {
+    const seenDbs = new Set<string>();
+    for (const dbName of env.availableDatabases) {
+      const dbLower = dbName.toLowerCase();
+      if (seenDbs.has(dbLower)) continue;
+      seenDbs.add(dbLower);
+
+      const dbScore = scoreMatch(dbLower, queryLower, isTableSlot ? 84 : 60);
+      if (dbScore !== null) {
+        items.push({
+          label: dbName,
+          type: 'database',
+          detail: 'database',
+          boost: dbScore,
+        });
+      }
+    }
+  }
+
   // Core SQL Keywords (prefix match only so random built-ins like SUSER_SID don't pollute table searches)
   for (const kw of CORE_SQL_KEYWORDS) {
     if (kw.toLowerCase().startsWith(queryLower)) {
@@ -357,6 +615,8 @@ export function computeSqlCompletions(
 }
 
 const TYPE_TO_CM_CLASS: Record<SqlCompletionItem['type'], string> = {
+  database: 'namespace',
+  schema: 'type',
   table: 'class',
   view: 'interface',
   column: 'property',
@@ -364,23 +624,126 @@ const TYPE_TO_CM_CLASS: Record<SqlCompletionItem['type'], string> = {
   keyword: 'keyword',
 };
 
+function normalizeCompletionConfig(
+  raw: DatabaseSchemaBundle | null | SmartSqlCompletionConfig
+): SmartSqlCompletionConfig {
+  if (!raw) {
+    return { activeBundle: null };
+  }
+  if ('activeBundle' in raw) {
+    return raw;
+  }
+  return { activeBundle: raw };
+}
+
+function collectCrossDatabasesToLoad(
+  sql: string,
+  token: ExtractedCompletionToken,
+  cfg: SmartSqlCompletionConfig
+): string[] {
+  const availableMap = new Map<string, string>();
+  for (const db of cfg.availableDatabases ?? []) {
+    availableMap.set(db.toLowerCase(), db);
+  }
+  const bundleLookup = buildBundleLookup(cfg.activeBundle, cfg.bundlesByDb);
+  const toLoad = new Set<string>();
+
+  const considerCandidate = (rawName: string, allowUnknownIfMultiPart: boolean): void => {
+    const lower = rawName.toLowerCase();
+    if (bundleLookup.has(lower)) return;
+    const known = availableMap.get(lower);
+    if (known) {
+      toLoad.add(known);
+    } else if (allowUnknownIfMultiPart && (cfg.dialect === 'mssql' || cfg.dialect === 'mysql')) {
+      toLoad.add(rawName);
+    }
+  };
+
+  if (token.dbQualifier) {
+    considerCandidate(token.dbQualifier, true);
+  } else if (token.qualifier) {
+    considerCandidate(token.qualifier, false);
+  }
+
+  // Also check any cross-DB prefixes referenced in FROM / JOIN / UPDATE / INTO clauses
+  // so aliases like "SELECT a. FROM asset_db.dbo.assets a" resolve automatically.
+  const clauseDbRegex = new RegExp(
+    `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(${IDENT_SEGMENT})\\s*\\.`,
+    'gi'
+  );
+  let m: RegExpExecArray | null;
+  while ((m = clauseDbRegex.exec(sql)) !== null) {
+    considerCandidate(stripIdentQuotes(m[1]), false);
+  }
+
+  return [...toLoad];
+}
+
 export function createSmartSqlCompletionSource(
-  getBundle: () => DatabaseSchemaBundle | null
+  getConfig: () => DatabaseSchemaBundle | null | SmartSqlCompletionConfig
 ): CompletionSource {
-  return (context: CompletionContext): CompletionResult | null => {
+  return async (context: CompletionContext): Promise<CompletionResult | null> => {
     const docText = context.state.doc.toString();
     const token = extractCompletionToken(docText, context.pos);
 
     if (!token) {
-      if (!context.explicit) return null;
       return null;
     }
 
-    if (!token.qualifier && token.word.length === 0 && !context.explicit) {
+    const hasDotQualifier =
+      token.dbQualifier !== null || token.qualifier !== null;
+
+    if (!hasDotQualifier && token.word.length === 0 && !context.explicit) {
       return null;
     }
 
-    const suggestions = computeSqlCompletions(docText, context.pos, getBundle());
+    let cfg = normalizeCompletionConfig(getConfig());
+
+    if (
+      hasDotQualifier &&
+      (!cfg.availableDatabases || cfg.availableDatabases.length === 0) &&
+      cfg.ensureDatabases
+    ) {
+      const dbs = await cfg.ensureDatabases();
+      if (context.aborted) {
+        return null;
+      }
+      cfg = {
+        ...normalizeCompletionConfig(getConfig()),
+        availableDatabases: dbs,
+      };
+    }
+
+    if (cfg.ensureDatabaseBundle) {
+      const missingDbs = collectCrossDatabasesToLoad(docText, token, cfg);
+      if (missingDbs.length > 0) {
+        const loadedPairs = await Promise.all(
+          missingDbs.map(async (dbName) => {
+            const loaded = await cfg.ensureDatabaseBundle!(dbName);
+            return [dbName, loaded] as const;
+          })
+        );
+        if (context.aborted) {
+          return null;
+        }
+        // Refresh config snapshot after async load and merge newly loaded bundles
+        const refreshed = normalizeCompletionConfig(getConfig());
+        const mergedBundles: Record<string, DatabaseSchemaBundle> = {
+          ...(refreshed.bundlesByDb ?? {}),
+        };
+        for (const [dbName, bundle] of loadedPairs) {
+          if (bundle) {
+            mergedBundles[dbName] = bundle;
+          }
+        }
+        cfg = {
+          ...refreshed,
+          bundlesByDb: mergedBundles,
+        };
+      }
+    }
+
+    const suggestions = computeSqlCompletions(docText, context.pos, cfg.activeBundle, cfg);
     if (suggestions.length === 0) {
       return null;
     }

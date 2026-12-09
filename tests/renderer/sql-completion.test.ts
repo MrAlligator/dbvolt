@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { computeSqlCompletions } from '../../src/renderer/src/sql/sql-completion';
+import { EditorState } from '@codemirror/state';
+import { CompletionContext } from '@codemirror/autocomplete';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  computeSqlCompletions,
+  createSmartSqlCompletionSource,
+} from '../../src/renderer/src/sql/sql-completion';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
 const emeetingBundle: DatabaseSchemaBundle = {
@@ -81,5 +86,177 @@ describe('computeSqlCompletions (auto-schema & substring LIKE matching)', () => 
 
     expect(items[0].label).toBe('dept_code');
     expect(items[0].detail).toContain('assetuser');
+  });
+});
+
+const assetDbBundle: DatabaseSchemaBundle = {
+  database: 'asset_db',
+  defaultSchema: 'dbo',
+  objects: [
+    {
+      schema: 'dbo',
+      name: 'assets',
+      kind: 'table',
+      columns: [
+        { name: 'asset_id', dataType: 'int', isPrimaryKey: true },
+        { name: 'asset_tag', dataType: 'varchar' },
+        { name: 'assigned_user_id', dataType: 'int' },
+      ],
+    },
+    {
+      schema: 'dbo',
+      name: 'asset_categories',
+      kind: 'table',
+      columns: [
+        { name: 'category_id', dataType: 'int', isPrimaryKey: true },
+        { name: 'category_name', dataType: 'nvarchar' },
+      ],
+    },
+    {
+      schema: 'audit',
+      name: 'asset_logs',
+      kind: 'view',
+      columns: [
+        { name: 'log_id', dataType: 'bigint' },
+        { name: 'action_name', dataType: 'varchar' },
+      ],
+    },
+  ],
+};
+
+describe('cross-database SQL autocomplete (e.g. SELECT * FROM asset_db.)', () => {
+  const crossDbContext = {
+    dialect: 'mssql' as const,
+    availableDatabases: ['master', 'emeeting_db', 'asset_db'],
+    bundlesByDb: {
+      emeeting_db: emeetingBundle,
+      asset_db: assetDbBundle,
+    },
+  };
+
+  it('suggests matching database names alongside active-DB tables after FROM', () => {
+    const sql = 'SELECT * FROM asset';
+    const items = computeSqlCompletions(sql, sql.length, emeetingBundle, crossDbContext);
+
+    const dbItem = items.find((i) => i.label === 'asset_db' && i.type === 'database');
+    expect(dbItem).toBeDefined();
+    expect(items.some((i) => i.label === 'assetuser')).toBe(true);
+  });
+
+  it('suggests schema-qualified objects and schemas when typing another database prefix (asset_db.) in MSSQL', () => {
+    const sql = 'SELECT * FROM asset_db.';
+    const items = computeSqlCompletions(sql, sql.length, emeetingBundle, crossDbContext);
+
+    const labels = items.map((i) => i.label);
+    expect(labels).toContain('dbo.assets');
+    expect(labels).toContain('dbo.asset_categories');
+    expect(labels).toContain('audit.asset_logs');
+    expect(labels).toContain('dbo');
+    expect(labels).toContain('audit');
+  });
+
+  it('filters cross-database objects with LIKE matching right after asset_db.<partial>', () => {
+    const sql = 'SELECT * FROM asset_db.categ';
+    const items = computeSqlCompletions(sql, sql.length, emeetingBundle, crossDbContext);
+
+    expect(items.map((i) => i.label)).toContain('dbo.asset_categories');
+    expect(items.map((i) => i.label)).not.toContain('dbo.assets');
+  });
+
+  it('suggests bare table names directly after other_db. when dialect is MySQL', () => {
+    const mysqlAssetBundle: DatabaseSchemaBundle = {
+      database: 'asset_db',
+      defaultSchema: 'asset_db',
+      objects: assetDbBundle.objects.map((o) => ({ ...o, schema: 'asset_db' })),
+    };
+    const sql = 'SELECT * FROM asset_db.';
+    const items = computeSqlCompletions(sql, sql.length, emeetingBundle, {
+      dialect: 'mysql',
+      availableDatabases: ['emeeting_db', 'asset_db'],
+      bundlesByDb: {
+        emeeting_db: emeetingBundle,
+        asset_db: mysqlAssetBundle,
+      },
+    });
+
+    const labels = items.map((i) => i.label);
+    expect(labels).toContain('assets');
+    expect(labels).toContain('asset_categories');
+  });
+
+  it('suggests objects inside a specific schema on 2-dot cross-database reference (asset_db.dbo. & asset_db.audit.)', () => {
+    const sqlDbo = 'SELECT * FROM asset_db.dbo.';
+    const dboItems = computeSqlCompletions(sqlDbo, sqlDbo.length, emeetingBundle, crossDbContext);
+    expect(dboItems.map((i) => i.label)).toEqual(['assets', 'asset_categories']);
+
+    const sqlAudit = 'SELECT * FROM asset_db.audit.log';
+    const auditItems = computeSqlCompletions(
+      sqlAudit,
+      sqlAudit.length,
+      emeetingBundle,
+      crossDbContext
+    );
+    expect(auditItems.map((i) => i.label)).toEqual(['asset_logs']);
+  });
+
+  it('supports SQL Server double-dot default-schema shorthand (asset_db.. and asset_db..tag)', () => {
+    const sql = 'SELECT * FROM asset_db..';
+    const items = computeSqlCompletions(sql, sql.length, emeetingBundle, crossDbContext);
+    expect(items.map((i) => i.label)).toEqual(['assets', 'asset_categories']);
+  });
+
+  it('resolves aliases and columns for 3-part and double-dot cross-database table references', () => {
+    const prefix = 'SELECT a.';
+    const fullSql3Part = `${prefix} FROM asset_db.dbo.assets a JOIN emeeting_db.dbo.assetuser u ON u.id = a.assigned_user_id`;
+    const items3Part = computeSqlCompletions(
+      fullSql3Part,
+      prefix.length,
+      emeetingBundle,
+      crossDbContext
+    );
+    expect(items3Part.map((i) => i.label)).toEqual([
+      'asset_id',
+      'asset_tag',
+      'assigned_user_id',
+    ]);
+
+    const fullSqlDoubleDot = `${prefix} FROM asset_db..asset_categories a`;
+    const itemsDoubleDot = computeSqlCompletions(
+      fullSqlDoubleDot,
+      prefix.length,
+      emeetingBundle,
+      crossDbContext
+    );
+    expect(itemsDoubleDot.map((i) => i.label)).toEqual(['category_id', 'category_name']);
+  });
+
+  it('loads target cross-database schema bundle on demand in async CompletionSource when typing asset_db.', async () => {
+    const bundles: Record<string, DatabaseSchemaBundle> = {
+      emeeting_db: emeetingBundle,
+    };
+    const ensureBundle = vi.fn(async (dbName: string) => {
+      if (dbName.toLowerCase() === 'asset_db') {
+        bundles.asset_db = assetDbBundle;
+        return assetDbBundle;
+      }
+      return null;
+    });
+
+    const source = createSmartSqlCompletionSource(() => ({
+      activeBundle: emeetingBundle,
+      dialect: 'mssql',
+      availableDatabases: ['emeeting_db', 'asset_db'],
+      bundlesByDb: bundles,
+      ensureDatabaseBundle: ensureBundle,
+    }));
+
+    const doc = 'SELECT * FROM asset_db.';
+    const state = EditorState.create({ doc });
+    const ctx = new CompletionContext(state, doc.length, false);
+    const result = await source(ctx);
+
+    expect(ensureBundle).toHaveBeenCalledWith('asset_db');
+    expect(result).not.toBeNull();
+    expect(result!.options.map((o) => o.label)).toContain('dbo.assets');
   });
 });

@@ -291,6 +291,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
   };
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
+  const inFlightSchemaBundles = new Map<string, Promise<DatabaseSchemaBundle | null>>();
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
     const write = (): void => {
@@ -649,7 +650,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       force = false
     ): Promise<DatabaseSchemaBundle | null> {
       const api = getApi();
-      if (!api.explorer.getSchemaBundle) {
+      const fetchBundle = api.explorer.getSchemaBundle;
+      if (!fetchBundle) {
         return null;
       }
       const cacheKey = `${connectionId}::${database}`;
@@ -657,26 +659,35 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (existing && !force) {
         return existing;
       }
-      if (get().schemaBundleLoading[cacheKey]) {
-        return existing ?? null;
+      const inFlight = inFlightSchemaBundles.get(cacheKey);
+      if (inFlight && !force) {
+        return inFlight;
       }
 
       set((s) => ({
         schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: true },
       }));
-      try {
-        const bundle = await api.explorer.getSchemaBundle(connectionId, database);
-        set((s) => ({
-          schemaBundles: { ...s.schemaBundles, [cacheKey]: bundle },
-          schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
-        }));
-        return bundle;
-      } catch {
-        set((s) => ({
-          schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
-        }));
-        return null;
-      }
+
+      const promise = (async (): Promise<DatabaseSchemaBundle | null> => {
+        try {
+          const bundle = await fetchBundle(connectionId, database);
+          set((s) => ({
+            schemaBundles: { ...s.schemaBundles, [cacheKey]: bundle },
+            schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+          }));
+          return bundle;
+        } catch {
+          set((s) => ({
+            schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+          }));
+          return null;
+        } finally {
+          inFlightSchemaBundles.delete(cacheKey);
+        }
+      })();
+
+      inFlightSchemaBundles.set(cacheKey, promise);
+      return promise;
     },
 
     openNewTab(init): string {
