@@ -1,0 +1,514 @@
+import type { EventEmitter } from 'node:events';
+import type {
+  BatchResultSet,
+  CellValue,
+  ColumnMeta,
+  ConnectionProfile,
+  ForeignKeyRef,
+  QueryMessage,
+  RowLimitOption,
+  SchemaObjectSummary,
+} from '../../shared/types';
+import { mapErrorLine } from '../sql/batch-lexer';
+import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
+import {
+  serializeCellValue,
+  type BatchExecutionOutput,
+  type DatabaseDriver,
+  type TabSession,
+} from './driver';
+
+interface MssqlColumnInfo {
+  name: string;
+  type?: { name?: string } | (() => { name?: string });
+}
+
+interface MssqlArrayQueryResult {
+  recordsets?: unknown[][][];
+  columns?: MssqlColumnInfo[][];
+  rowsAffected?: number[];
+}
+
+export interface MssqlRequestLike extends EventEmitter {
+  arrayRowMode: boolean;
+  input(name: string, value: unknown): MssqlRequestLike;
+  cancel(): void;
+  query(sql: string): Promise<MssqlArrayQueryResult>;
+}
+
+export interface MssqlPoolLike {
+  request(): MssqlRequestLike;
+  close(): Promise<void>;
+}
+
+export interface MssqlDriverDeps {
+  createSqlPool?: (config: Record<string, unknown>) => Promise<MssqlPoolLike>;
+  createWindowsAuthPool?: (config: Record<string, unknown>) => Promise<MssqlPoolLike>;
+}
+
+const WINDOWS_ODBC_DRIVERS = [
+  'ODBC Driver 18 for SQL Server',
+  'ODBC Driver 17 for SQL Server',
+  'SQL Server',
+];
+
+function extractMssqlTypeName(col: MssqlColumnInfo): string {
+  if (!col.type) return 'sql_variant';
+  if (typeof col.type === 'function') {
+    return col.type()?.name ?? 'sql_variant';
+  }
+  return col.type.name ?? 'sql_variant';
+}
+
+export class MssqlDriver implements DatabaseDriver {
+  public readonly dialect = 'mssql' as const;
+  private metadataPool: MssqlPoolLike | null = null;
+  private readonly fkCache = new Map<string, Map<string, ForeignKeyRef>>();
+
+  constructor(
+    private readonly profile: ConnectionProfile,
+    private readonly password?: string,
+    private readonly deps: MssqlDriverDeps = {}
+  ) {}
+
+  private buildSqlPoolConfig(databaseOverride?: string, singleSession = false): Record<string, unknown> {
+    const serverHost = this.profile.host || 'localhost';
+    const dbName = databaseOverride || this.profile.database || 'master';
+    const base: Record<string, unknown> = {
+      server: serverHost,
+      port: this.profile.port || 1433,
+      database: dbName,
+      pool: singleSession ? { min: 1, max: 1, idleTimeoutMillis: 300000 } : { min: 0, max: 4, idleTimeoutMillis: 60000 },
+      connectionTimeout: 15000,
+      requestTimeout: 0,
+      options: {
+        encrypt: Boolean(this.profile.ssl),
+        trustServerCertificate: true,
+        enableArithAbort: true,
+      },
+    };
+
+    if (this.profile.authType === 'ntlm') {
+      base.authentication = {
+        type: 'ntlm',
+        options: {
+          domain: this.profile.domain || '',
+          userName: this.profile.username || '',
+          password: this.password || '',
+        },
+      };
+    } else {
+      base.user = this.profile.username || '';
+      base.password = this.password || '';
+    }
+    return base;
+  }
+
+  private buildWindowsOdbcConnectionString(driverName: string, databaseOverride?: string): string {
+    const host = this.profile.host || 'localhost';
+    const serverPart =
+      this.profile.port && this.profile.port !== 1433 && !host.includes('\\')
+        ? `${host},${this.profile.port}`
+        : host;
+    const dbName = databaseOverride || this.profile.database || 'master';
+    const encryptFlag = this.profile.ssl ? 'Yes' : 'Optional';
+    return `Driver={${driverName}};Server=${serverPart};Database=${dbName};Trusted_Connection=Yes;TrustServerCertificate=Yes;Encrypt=${encryptFlag};`;
+  }
+
+  private async openPool(databaseOverride?: string, singleSession = false): Promise<MssqlPoolLike> {
+    if (this.profile.authType === 'windows') {
+      const factory =
+        this.deps.createWindowsAuthPool ??
+        (async (cfg: Record<string, unknown>) => {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const msnodesql = require('mssql/msnodesqlv8') as {
+            ConnectionPool: new (c: Record<string, unknown>) => { connect(): Promise<MssqlPoolLike> };
+          };
+          const pool = new msnodesql.ConnectionPool(cfg);
+          return pool.connect();
+        });
+
+      let lastErr: unknown;
+      for (const drv of WINDOWS_ODBC_DRIVERS) {
+        try {
+          const connectionString = this.buildWindowsOdbcConnectionString(drv, databaseOverride);
+          return await factory({
+            connectionString,
+            pool: singleSession ? { min: 1, max: 1 } : { min: 0, max: 4 },
+            options: { enableArithAbort: true, trustedConnection: true },
+          });
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/Data source name not found|IM002|driver/i.test(msg)) {
+            throw err;
+          }
+        }
+      }
+
+      const rawMsg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+      throw new Error(
+        `Windows Authentication membutuhkan Microsoft ODBC Driver 18 atau ODBC Driver 17 for SQL Server di Windows (${rawMsg}).`
+      );
+    }
+
+    const factory =
+      this.deps.createSqlPool ??
+      (async (cfg: Record<string, unknown>) => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mssql = require('mssql') as {
+          ConnectionPool: new (c: Record<string, unknown>) => { connect(): Promise<MssqlPoolLike> };
+        };
+        const pool = new mssql.ConnectionPool(cfg);
+        return pool.connect();
+      });
+
+    return factory(this.buildSqlPoolConfig(databaseOverride, singleSession));
+  }
+
+  private async getMetadataPool(): Promise<MssqlPoolLike> {
+    if (!this.metadataPool) {
+      this.metadataPool = await this.openPool(undefined, false);
+    }
+    return this.metadataPool;
+  }
+
+  async testConnection(): Promise<{ ok: true; serverVersion: string }> {
+    const pool = await this.openPool(undefined, false);
+    try {
+      const req = pool.request();
+      req.arrayRowMode = true;
+      const res = await req.query('SELECT CAST(SERVERPROPERTY(\'ProductVersion\') AS NVARCHAR(128)) AS ver;');
+      const ver = res.recordsets?.[0]?.[0]?.[0];
+      return { ok: true, serverVersion: ver ? String(ver) : 'SQL Server' };
+    } finally {
+      await pool.close();
+    }
+  }
+
+  async listDatabases(): Promise<string[]> {
+    const pool = await this.getMetadataPool();
+    const req = pool.request();
+    req.arrayRowMode = true;
+    const res = await req.query('SELECT name FROM sys.databases WHERE state = 0 ORDER BY name ASC;');
+    return (res.recordsets?.[0] ?? []).map((r) => String(r[0]));
+  }
+
+  async listSchemas(database: string): Promise<string[]> {
+    const pool = await this.getMetadataPool();
+    const dbQ = quoteIdentifier('mssql', database);
+    const req = pool.request();
+    req.arrayRowMode = true;
+    const res = await req.query(
+      `SELECT s.name
+       FROM ${dbQ}.sys.schemas s
+       WHERE s.schema_id < 16384
+         AND s.name NOT IN ('guest', 'INFORMATION_SCHEMA', 'sys')
+       ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name ASC;`
+    );
+    return (res.recordsets?.[0] ?? []).map((r) => String(r[0]));
+  }
+
+  async listObjects(database: string, schema: string): Promise<SchemaObjectSummary[]> {
+    const pool = await this.getMetadataPool();
+    const dbQ = quoteIdentifier('mssql', database);
+    const req = pool.request();
+    req.arrayRowMode = true;
+    req.input('schema', schema);
+    const res = await req.query(
+      `SELECT o.name, o.type
+       FROM ${dbQ}.sys.objects o
+       INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+       WHERE s.name = @schema
+         AND o.is_ms_shipped = 0
+         AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+       ORDER BY o.type ASC, o.name ASC;`
+    );
+
+    return (res.recordsets?.[0] ?? []).map((r) => {
+      const name = String(r[0]);
+      const type = String(r[1]).trim();
+      let kind: SchemaObjectSummary['kind'] = 'table';
+      if (type === 'V') kind = 'view';
+      else if (type === 'P') kind = 'procedure';
+      else if (type === 'FN' || type === 'IF' || type === 'TF') kind = 'function';
+      return { schema, name, kind };
+    });
+  }
+
+  async listColumns(database: string, schema: string, table: string): Promise<ColumnMeta[]> {
+    const pool = await this.getMetadataPool();
+    const dbQ = quoteIdentifier('mssql', database);
+    const req = pool.request();
+    req.arrayRowMode = true;
+    req.input('schema', schema);
+    req.input('table', table);
+
+    const res = await req.query(
+      `SELECT
+         c.name AS col_name,
+         t.name AS type_name,
+         c.is_nullable,
+         CAST(CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS BIT) AS is_pk,
+         fk.fk_name,
+         fk.ref_schema,
+         fk.ref_table,
+         fk.ref_col
+       FROM ${dbQ}.sys.columns c
+       INNER JOIN ${dbQ}.sys.objects o ON o.object_id = c.object_id
+       INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+       INNER JOIN ${dbQ}.sys.types t ON t.user_type_id = c.user_type_id
+       OUTER APPLY (
+         SELECT TOP 1 ic.column_id
+         FROM ${dbQ}.sys.indexes i
+         INNER JOIN ${dbQ}.sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+         WHERE i.object_id = o.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id
+       ) pk
+       OUTER APPLY (
+         SELECT TOP 1
+           fkObj.name AS fk_name,
+           refSch.name AS ref_schema,
+           refTab.name AS ref_table,
+           refCol.name AS ref_col
+         FROM ${dbQ}.sys.foreign_key_columns fkc
+         INNER JOIN ${dbQ}.sys.objects fkObj ON fkObj.object_id = fkc.constraint_object_id
+         INNER JOIN ${dbQ}.sys.tables refTab ON refTab.object_id = fkc.referenced_object_id
+         INNER JOIN ${dbQ}.sys.schemas refSch ON refSch.schema_id = refTab.schema_id
+         INNER JOIN ${dbQ}.sys.columns refCol ON refCol.object_id = fkc.referenced_object_id AND refCol.column_id = fkc.referenced_column_id
+         WHERE fkc.parent_object_id = o.object_id AND fkc.parent_column_id = c.column_id
+       ) fk
+       WHERE s.name = @schema AND o.name = @table
+       ORDER BY c.column_id ASC;`
+    );
+
+    const fkMap = new Map<string, ForeignKeyRef>();
+    const cols = (res.recordsets?.[0] ?? []).map((row) => {
+      const colName = String(row[0]);
+      const fk: ForeignKeyRef | undefined = row[4]
+        ? {
+            constraintName: String(row[4]),
+            referencedSchema: String(row[5]),
+            referencedTable: String(row[6]),
+            referencedColumn: String(row[7]),
+          }
+        : undefined;
+      if (fk) {
+        fkMap.set(colName, fk);
+      }
+      return {
+        name: colName,
+        dataType: String(row[1]),
+        nullable: Boolean(row[2]),
+        isPrimaryKey: Boolean(row[3]),
+        foreignKey: fk,
+      };
+    });
+
+    this.fkCache.set(`${database}.${schema}.${table}`, fkMap);
+    return cols;
+  }
+
+  async getObjectDefinition(
+    database: string,
+    schema: string,
+    name: string,
+    kind: SchemaObjectSummary['kind']
+  ): Promise<string> {
+    if (kind === 'table') {
+      const cols = await this.listColumns(database, schema, name);
+      return buildTableScript('mssql', schema, name, cols, 'CREATE');
+    }
+    const pool = await this.getMetadataPool();
+    const dbQ = quoteIdentifier('mssql', database);
+    const req = pool.request();
+    req.arrayRowMode = true;
+    req.input('schema', schema);
+    req.input('name', name);
+    const res = await req.query(
+      `SELECT m.definition
+       FROM ${dbQ}.sys.sql_modules m
+       INNER JOIN ${dbQ}.sys.objects o ON o.object_id = m.object_id
+       INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+       WHERE s.name = @schema AND o.name = @name;`
+    );
+    const ddl = res.recordsets?.[0]?.[0]?.[0];
+    return ddl ? String(ddl) : `-- Definition unavailable for [${schema}].[${name}]`;
+  }
+
+  async peekRowByColumn(
+    database: string,
+    schema: string,
+    table: string,
+    column: string,
+    value: CellValue
+  ): Promise<BatchResultSet> {
+    const pool = await this.getMetadataPool();
+    const qualified = `${quoteIdentifier('mssql', database)}.${quoteIdentifier(
+      'mssql',
+      schema
+    )}.${quoteIdentifier('mssql', table)}`;
+    const req = pool.request();
+    req.arrayRowMode = true;
+    req.input('val', value);
+    const started = performance.now();
+    const res = await req.query(
+      `SELECT TOP (50) * FROM ${qualified} WHERE ${quoteIdentifier('mssql', column)} = @val;`
+    );
+    const elapsedMs = Math.round(performance.now() - started);
+    const rawCols = res.columns?.[0] ?? [];
+    const rawRows = res.recordsets?.[0] ?? [];
+    const fkMap = this.fkCache.get(`${database}.${schema}.${table}`);
+
+    return {
+      index: 0,
+      columns: rawCols.map((c) => ({
+        name: c.name,
+        dataType: extractMssqlTypeName(c),
+        foreignKey: fkMap?.get(c.name),
+      })),
+      rows: rawRows.map((r) => r.map((cell) => serializeCellValue(cell))),
+      truncated: false,
+      elapsedMs,
+      sourceTable: { schema, table },
+    };
+  }
+
+  async createTabSession(database?: string): Promise<TabSession> {
+    const pool = await this.openPool(database, true);
+    let activeReq: MssqlRequestLike | null = null;
+    let openTransaction = false;
+    let activeDatabase = database || this.profile.database || 'master';
+
+    return {
+      async executeBatch(
+        sql: string,
+        options: { rowLimit: RowLimitOption; startLine: number }
+      ): Promise<BatchExecutionOutput> {
+        const req = pool.request();
+        req.arrayRowMode = true;
+        activeReq = req;
+
+        const messages: QueryMessage[] = [];
+        req.on('info', (info: { message?: string; lineNumber?: number }) => {
+          if (info?.message) {
+            messages.push({
+              level: 'info',
+              text: info.message,
+              line: mapErrorLine(info.lineNumber, options.startLine),
+              timestamp: new Date().toISOString(),
+            });
+          }
+        });
+
+        const resultSets: BatchResultSet[] = [];
+        let affectedRows = 0;
+        const started = performance.now();
+
+        try {
+          const res = await req.query(sql);
+          const elapsedMs = Math.round(performance.now() - started);
+          const sets = res.recordsets ?? [];
+          const colSets = res.columns ?? [];
+
+          for (let sIdx = 0; sIdx < sets.length; sIdx++) {
+            const rawRows = sets[sIdx] ?? [];
+            const rawCols = colSets[sIdx] ?? [];
+            const cap = options.rowLimit;
+            const truncated = cap !== null && rawRows.length > cap;
+            const sliced = cap !== null ? rawRows.slice(0, cap) : rawRows;
+
+            resultSets.push({
+              index: resultSets.length,
+              columns: rawCols.map((c) => ({
+                name: c.name,
+                dataType: extractMssqlTypeName(c),
+              })),
+              rows: sliced.map((row) => row.map((cell) => serializeCellValue(cell))),
+              truncated,
+              elapsedMs,
+            });
+          }
+
+          for (const count of res.rowsAffected ?? []) {
+            if (typeof count === 'number' && count > 0) {
+              affectedRows += count;
+            }
+          }
+
+          if (sets.length === 0) {
+            messages.push({
+              level: 'info',
+              text: `Commands completed successfully (${affectedRows} row(s) affected in ${elapsedMs} ms).`,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        } catch (err) {
+          const anyErr = err as { message?: string; lineNumber?: number };
+          messages.push({
+            level: 'error',
+            text: anyErr?.message ?? String(err),
+            line: mapErrorLine(anyErr?.lineNumber, options.startLine),
+            timestamp: new Date().toISOString(),
+          });
+        } finally {
+          activeReq = null;
+        }
+
+        // Probe pinned session state (transaction depth & current DB after any USE <db>)
+        try {
+          const probe = pool.request();
+          probe.arrayRowMode = true;
+          const probeRes = await probe.query('SELECT @@TRANCOUNT AS trancount, DB_NAME() AS dbname;');
+          const probeRow = probeRes.recordsets?.[0]?.[0];
+          if (probeRow) {
+            openTransaction = Number(probeRow[0] ?? 0) > 0;
+            if (probeRow[1]) {
+              activeDatabase = String(probeRow[1]);
+            }
+          }
+        } catch {
+          // Ignore probe errors if session was disconnected
+        }
+
+        return {
+          resultSets,
+          messages,
+          affectedRows,
+          hasOpenTransaction: openTransaction,
+          activeDatabase,
+        };
+      },
+
+      async cancelCurrent(): Promise<void> {
+        if (activeReq) {
+          activeReq.cancel();
+        }
+      },
+
+      hasOpenTransaction(): boolean {
+        return openTransaction;
+      },
+
+      async rollbackAndClose(): Promise<void> {
+        try {
+          if (openTransaction) {
+            const cleanup = pool.request();
+            await cleanup.query('IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;');
+          }
+        } catch {
+          // Ignore rollback failure on closing socket
+        } finally {
+          openTransaction = false;
+          await pool.close();
+        }
+      },
+    };
+  }
+
+  async closePool(): Promise<void> {
+    if (this.metadataPool) {
+      await this.metadataPool.close();
+      this.metadataPool = null;
+    }
+  }
+}

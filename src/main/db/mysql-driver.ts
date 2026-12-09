@@ -1,0 +1,425 @@
+import type {
+  BatchResultSet,
+  CellValue,
+  ColumnMeta,
+  ConnectionProfile,
+  ForeignKeyRef,
+  QueryMessage,
+  RowLimitOption,
+  SchemaObjectSummary,
+} from '../../shared/types';
+import { quoteIdentifier } from '../sql/ddl-scripter';
+import {
+  serializeCellValue,
+  type BatchExecutionOutput,
+  type DatabaseDriver,
+  type TabSession,
+} from './driver';
+
+interface MysqlFieldPacketLike {
+  name: string;
+  columnType?: number;
+}
+
+interface MysqlResultHeaderLike {
+  affectedRows?: number;
+}
+
+export interface MysqlConnectionLike {
+  threadId?: number;
+  query(
+    sqlOrOpts: string | { sql: string; rowsAsArray?: boolean; values?: unknown[] },
+    values?: unknown[]
+  ): Promise<[unknown, unknown]>;
+  end(): Promise<void>;
+}
+
+export interface MysqlDriverDeps {
+  createConnection?: (opts: Record<string, unknown>) => Promise<MysqlConnectionLike>;
+}
+
+const MYSQL_TYPE_NAMES: Record<number, string> = {
+  1: 'tinyint',
+  2: 'smallint',
+  3: 'int',
+  4: 'float',
+  5: 'double',
+  7: 'timestamp',
+  8: 'bigint',
+  10: 'date',
+  12: 'datetime',
+  245: 'json',
+  246: 'decimal',
+  252: 'blob',
+  253: 'varchar',
+  254: 'char',
+};
+
+export class MysqlDriver implements DatabaseDriver {
+  public readonly dialect = 'mysql' as const;
+  private metadataConn: MysqlConnectionLike | null = null;
+  private readonly fkCache = new Map<string, Map<string, ForeignKeyRef>>();
+
+  constructor(
+    private readonly profile: ConnectionProfile,
+    private readonly password?: string,
+    private readonly deps: MysqlDriverDeps = {}
+  ) {}
+
+  private buildConnectionOptions(databaseOverride?: string): Record<string, unknown> {
+    return {
+      host: this.profile.host || '127.0.0.1',
+      port: this.profile.port || 3306,
+      database: databaseOverride || this.profile.database || undefined,
+      user: this.profile.username || 'root',
+      password: this.password || undefined,
+      ssl: this.profile.ssl ? { rejectUnauthorized: false } : undefined,
+      multipleStatements: true,
+      supportBigNumbers: true,
+      bigNumberStrings: true,
+      dateStrings: true,
+      connectTimeout: 15000,
+    };
+  }
+
+  private async openConnection(databaseOverride?: string): Promise<MysqlConnectionLike> {
+    const factory =
+      this.deps.createConnection ??
+      (async (opts: Record<string, unknown>) => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mysql = require('mysql2/promise') as {
+          createConnection(o: Record<string, unknown>): Promise<MysqlConnectionLike>;
+        };
+        return mysql.createConnection(opts);
+      });
+    return factory(this.buildConnectionOptions(databaseOverride));
+  }
+
+  private async getMetadataConn(): Promise<MysqlConnectionLike> {
+    if (!this.metadataConn) {
+      this.metadataConn = await this.openConnection();
+    }
+    return this.metadataConn;
+  }
+
+  async testConnection(): Promise<{ ok: true; serverVersion: string }> {
+    const conn = await this.openConnection();
+    try {
+      const [rows] = await conn.query('SELECT VERSION() AS ver;');
+      const arr = rows as Array<{ ver?: string }>;
+      return { ok: true, serverVersion: arr?.[0]?.ver ? String(arr[0].ver) : 'MySQL' };
+    } finally {
+      await conn.end();
+    }
+  }
+
+  async listDatabases(): Promise<string[]> {
+    const conn = await this.getMetadataConn();
+    const [rows] = await conn.query('SHOW DATABASES;');
+    return ((rows ?? []) as Array<Record<string, unknown>>).map((r) => String(Object.values(r)[0]));
+  }
+
+  async listSchemas(database: string): Promise<string[]> {
+    return [database];
+  }
+
+  async listObjects(database: string, _schema: string): Promise<SchemaObjectSummary[]> {
+    const conn = await this.getMetadataConn();
+    const [tables] = await conn.query(
+      `SELECT TABLE_NAME AS name, TABLE_TYPE AS kind
+       FROM INFORMATION_SCHEMA.TABLES
+       WHERE TABLE_SCHEMA = ?
+       ORDER BY TABLE_TYPE ASC, TABLE_NAME ASC;`,
+      [database]
+    );
+    const [routines] = await conn.query(
+      `SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS kind
+       FROM INFORMATION_SCHEMA.ROUTINES
+       WHERE ROUTINE_SCHEMA = ?
+       ORDER BY ROUTINE_TYPE ASC, ROUTINE_NAME ASC;`,
+      [database]
+    );
+
+    const out: SchemaObjectSummary[] = [];
+    for (const row of (tables ?? []) as Array<{ name: string; kind: string }>) {
+      out.push({
+        schema: database,
+        name: row.name,
+        kind: row.kind === 'VIEW' ? 'view' : 'table',
+      });
+    }
+    for (const row of (routines ?? []) as Array<{ name: string; kind: string }>) {
+      out.push({
+        schema: database,
+        name: row.name,
+        kind: row.kind === 'PROCEDURE' ? 'procedure' : 'function',
+      });
+    }
+    return out;
+  }
+
+  async listColumns(database: string, _schema: string, table: string): Promise<ColumnMeta[]> {
+    const conn = await this.getMetadataConn();
+    const [cols] = await conn.query(
+      `SELECT
+         c.COLUMN_NAME AS col_name,
+         c.COLUMN_TYPE AS col_type,
+         c.IS_NULLABLE AS is_nullable,
+         c.COLUMN_KEY AS col_key,
+         kcu.CONSTRAINT_NAME AS fk_name,
+         kcu.REFERENCED_TABLE_SCHEMA AS ref_schema,
+         kcu.REFERENCED_TABLE_NAME AS ref_table,
+         kcu.REFERENCED_COLUMN_NAME AS ref_col
+       FROM INFORMATION_SCHEMA.COLUMNS c
+       LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+         ON kcu.TABLE_SCHEMA = c.TABLE_SCHEMA
+        AND kcu.TABLE_NAME = c.TABLE_NAME
+        AND kcu.COLUMN_NAME = c.COLUMN_NAME
+        AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
+       WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ?
+       ORDER BY c.ORDINAL_POSITION ASC;`,
+      [database, table]
+    );
+
+    const fkMap = new Map<string, ForeignKeyRef>();
+    const mapped = ((cols ?? []) as Array<Record<string, unknown>>).map((row) => {
+      const colName = String(row.col_name);
+      const fk: ForeignKeyRef | undefined = row.ref_table
+        ? {
+            constraintName: String(row.fk_name || `fk_${table}_${colName}`),
+            referencedSchema: String(row.ref_schema || database),
+            referencedTable: String(row.ref_table),
+            referencedColumn: String(row.ref_col),
+          }
+        : undefined;
+      if (fk) fkMap.set(colName, fk);
+      return {
+        name: colName,
+        dataType: String(row.col_type),
+        nullable: String(row.is_nullable) === 'YES',
+        isPrimaryKey: String(row.col_key) === 'PRI',
+        foreignKey: fk,
+      };
+    });
+
+    this.fkCache.set(`${database}.${table}`, fkMap);
+    return mapped;
+  }
+
+  async getObjectDefinition(
+    database: string,
+    _schema: string,
+    name: string,
+    kind: SchemaObjectSummary['kind']
+  ): Promise<string> {
+    const conn = await this.getMetadataConn();
+    const qualified = `${quoteIdentifier('mysql', database)}.${quoteIdentifier('mysql', name)}`;
+    const keyword =
+      kind === 'view'
+        ? 'VIEW'
+        : kind === 'procedure'
+          ? 'PROCEDURE'
+          : kind === 'function'
+            ? 'FUNCTION'
+            : 'TABLE';
+    const [rows] = await conn.query(`SHOW CREATE ${keyword} ${qualified};`);
+    const first = ((rows ?? []) as Array<Record<string, unknown>>)[0];
+    if (!first) return `-- Definition unavailable for ${database}.${name}`;
+    const createCol = Object.keys(first).find((k) => /^Create /i.test(k));
+    const ddl = createCol ? String(first[createCol]) : '';
+    return ddl ? `${ddl};` : `-- Definition unavailable for ${database}.${name}`;
+  }
+
+  async peekRowByColumn(
+    database: string,
+    _schema: string,
+    table: string,
+    column: string,
+    value: CellValue
+  ): Promise<BatchResultSet> {
+    const conn = await this.getMetadataConn();
+    const started = performance.now();
+    const sql = `SELECT * FROM ${quoteIdentifier('mysql', database)}.${quoteIdentifier(
+      'mysql',
+      table
+    )} WHERE ${quoteIdentifier('mysql', column)} = ? LIMIT 50;`;
+    const [rawRows, rawFields] = await conn.query({ sql, rowsAsArray: true, values: [value] });
+    const elapsedMs = Math.round(performance.now() - started);
+    const fields = (rawFields ?? []) as MysqlFieldPacketLike[];
+    const fkMap = this.fkCache.get(`${database}.${table}`);
+
+    return {
+      index: 0,
+      columns: fields.map((f) => ({
+        name: f.name,
+        dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+        foreignKey: fkMap?.get(f.name),
+      })),
+      rows: ((rawRows ?? []) as unknown[][]).map((r) => r.map((c) => serializeCellValue(c))),
+      truncated: false,
+      elapsedMs,
+      sourceTable: { schema: database, table },
+    };
+  }
+
+  async createTabSession(database?: string): Promise<TabSession> {
+    const activeDb = database || this.profile.database;
+    const conn = await this.openConnection(activeDb);
+    const openKillConn = (): Promise<MysqlConnectionLike> => this.openConnection(activeDb);
+    let openTransaction = false;
+    let currentDb = activeDb;
+
+    return {
+      async executeBatch(
+        sql: string,
+        options: { rowLimit: RowLimitOption; startLine: number }
+      ): Promise<BatchExecutionOutput> {
+        const resultSets: BatchResultSet[] = [];
+        const messages: QueryMessage[] = [];
+        let affectedRows = 0;
+        const started = performance.now();
+
+        try {
+          const [rawData, rawFields] = await conn.query({ sql, rowsAsArray: true });
+          const elapsedMs = Math.round(performance.now() - started);
+
+          const isMulti =
+            Array.isArray(rawFields) &&
+            rawFields.length > 0 &&
+            (Array.isArray(rawFields[0]) || rawFields[0] === undefined);
+
+          if (isMulti) {
+            const dataSets = rawData as unknown[];
+            const fieldSets = rawFields as Array<MysqlFieldPacketLike[] | undefined>;
+            for (let i = 0; i < dataSets.length; i++) {
+              const fields = fieldSets[i];
+              if (Array.isArray(fields) && fields.length > 0) {
+                const rows = (dataSets[i] ?? []) as unknown[][];
+                const cap = options.rowLimit;
+                const truncated = cap !== null && rows.length > cap;
+                const sliced = cap !== null ? rows.slice(0, cap) : rows;
+
+                resultSets.push({
+                  index: resultSets.length,
+                  columns: fields.map((f) => ({
+                    name: f.name,
+                    dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+                  })),
+                  rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                  truncated,
+                  elapsedMs,
+                });
+              } else {
+                const hdr = dataSets[i] as MysqlResultHeaderLike | undefined;
+                if (typeof hdr?.affectedRows === 'number') {
+                  affectedRows += hdr.affectedRows;
+                }
+              }
+            }
+          } else if (Array.isArray(rawFields) && rawFields.length > 0) {
+            const fields = rawFields as MysqlFieldPacketLike[];
+            const rows = (rawData ?? []) as unknown[][];
+            const cap = options.rowLimit;
+            const truncated = cap !== null && rows.length > cap;
+            const sliced = cap !== null ? rows.slice(0, cap) : rows;
+
+            resultSets.push({
+              index: 0,
+              columns: fields.map((f) => ({
+                name: f.name,
+                dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+              })),
+              rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+              truncated,
+              elapsedMs,
+            });
+          } else {
+            const hdr = rawData as MysqlResultHeaderLike | undefined;
+            if (typeof hdr?.affectedRows === 'number') {
+              affectedRows += hdr.affectedRows;
+            }
+          }
+
+          if (resultSets.length === 0) {
+            messages.push({
+              level: 'info',
+              text: `Query OK (${affectedRows} row(s) affected in ${elapsedMs} ms).`,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        } catch (err) {
+          messages.push({
+            level: 'error',
+            text: err instanceof Error ? err.message : String(err),
+            line: options.startLine,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        if (/^\s*(?:BEGIN|START\s+TRANSACTION)\b/i.test(sql)) {
+          openTransaction = true;
+        } else if (/^\s*(?:COMMIT|ROLLBACK)\b/i.test(sql)) {
+          openTransaction = false;
+        } else {
+          try {
+            const [probeRows] = await conn.query('SELECT @@in_transaction AS in_tx, DATABASE() AS db;');
+            const first = ((probeRows ?? []) as Array<{ in_tx?: number; db?: string }>)[0];
+            if (first) {
+              if (typeof first.in_tx === 'number') {
+                openTransaction = first.in_tx > 0;
+              }
+              if (first.db) {
+                currentDb = first.db;
+              }
+            }
+          } catch {
+            // Older MySQL variants without @@in_transaction keep lexical transaction tracking
+          }
+        }
+
+        return {
+          resultSets,
+          messages,
+          affectedRows,
+          hasOpenTransaction: openTransaction,
+          activeDatabase: currentDb,
+        };
+      },
+
+      async cancelCurrent(): Promise<void> {
+        if (conn.threadId) {
+          const killer = await openKillConn();
+          try {
+            await killer.query(`KILL QUERY ${conn.threadId}`);
+          } finally {
+            await killer.end();
+          }
+        }
+      },
+
+      hasOpenTransaction(): boolean {
+        return openTransaction;
+      },
+
+      async rollbackAndClose(): Promise<void> {
+        try {
+          if (openTransaction) {
+            await conn.query('ROLLBACK;');
+          }
+        } catch {
+          // Ignore teardown rollback errors
+        } finally {
+          openTransaction = false;
+          await conn.end();
+        }
+      },
+    };
+  }
+
+  async closePool(): Promise<void> {
+    if (this.metadataConn) {
+      await this.metadataConn.end();
+      this.metadataConn = null;
+    }
+  }
+}
