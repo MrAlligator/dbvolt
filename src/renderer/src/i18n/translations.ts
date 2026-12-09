@@ -58,6 +58,11 @@ export interface TranslationDictionary {
   loadingSchemas: string;
   loadingObjects: string;
   noMatchingObjects: string;
+  categoryTables: string;
+  categoryViews: string;
+  categoryProcedures: string;
+  categoryFunctions: string;
+  emptyCategory: string;
   selectTop1000: string;
   scriptAsCreate: string;
   scriptAsInsert: string;
@@ -221,6 +226,11 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     loadingSchemas: 'Loading schemas...',
     loadingObjects: 'Loading objects...',
     noMatchingObjects: 'No matching objects',
+    categoryTables: 'Tables',
+    categoryViews: 'Views',
+    categoryProcedures: 'Procedures',
+    categoryFunctions: 'Functions',
+    emptyCategory: 'No objects',
     selectTop1000: 'Select Top 1000 Rows',
     scriptAsCreate: 'Script as CREATE',
     scriptAsInsert: 'Script as INSERT',
@@ -384,6 +394,11 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     loadingSchemas: 'Memuat skema...',
     loadingObjects: 'Memuat objek...',
     noMatchingObjects: 'Tidak ada objek yang cocok',
+    categoryTables: 'Tabel',
+    categoryViews: 'View',
+    categoryProcedures: 'Prosedur',
+    categoryFunctions: 'Fungsi',
+    emptyCategory: 'Kosong',
     selectTop1000: 'Tampilkan 1000 Baris Teratas',
     scriptAsCreate: 'Buat Skrip CREATE',
     scriptAsInsert: 'Buat Skrip INSERT',

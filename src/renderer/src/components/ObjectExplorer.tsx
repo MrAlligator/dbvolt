@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Braces,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsLeft,
   Database,
+  Eye,
+  FileCode2,
   FolderPlus,
   FolderTree,
   KeyRound,
@@ -16,8 +19,13 @@ import {
   Table2,
 } from 'lucide-react';
 import type { ConnectionProfile, SchemaObjectSummary, ScriptKind } from '../../../shared/types';
-import { getTranslations } from '../i18n/translations';
+import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import {
+  dialectUsesSchemas,
+  groupSchemaObjectsByCategory,
+  type ExplorerCategoryKind,
+} from './explorer-tree';
 
 interface ContextMenuState {
   x: number;
@@ -34,6 +42,40 @@ const DIALECT_DOT: Record<ConnectionProfile['dialect'], string> = {
   mysql: '#38bdf8',
   sqlite: '#34d399',
 };
+
+const CATEGORY_COLOR: Record<ExplorerCategoryKind, string> = {
+  table: '#60a5fa',
+  view: '#c084fc',
+  procedure: '#fbbf24',
+  function: '#34d399',
+};
+
+function renderObjectKindIcon(kind: ExplorerCategoryKind): React.JSX.Element {
+  const color = CATEGORY_COLOR[kind];
+  switch (kind) {
+    case 'table':
+      return <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
+    case 'view':
+      return <Eye className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
+    case 'procedure':
+      return <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
+    case 'function':
+      return <Braces className="h-3.5 w-3.5 shrink-0" style={{ color }} />;
+  }
+}
+
+function getCategoryLabel(kind: ExplorerCategoryKind, t: TranslationDictionary): string {
+  switch (kind) {
+    case 'table':
+      return t.categoryTables;
+    case 'view':
+      return t.categoryViews;
+    case 'procedure':
+      return t.categoryProcedures;
+    case 'function':
+      return t.categoryFunctions;
+  }
+}
 
 export function ObjectExplorer(): React.JSX.Element {
   const connections = useWorkspaceStore((s) => s.connections);
@@ -105,11 +147,54 @@ export function ObjectExplorer(): React.JSX.Element {
     }
   };
 
+  const refreshConnectionTree = (conn: ConnectionProfile): void => {
+    void loadDatabases(conn.id, true);
+    const dbs = databasesByConn[conn.id] ?? [];
+    const usesSchemas = dialectUsesSchemas(conn.dialect);
+    for (const dbName of dbs) {
+      const dbCacheKey = `${conn.id}::${dbName}`;
+      if (!expanded[`dbnode:${dbCacheKey}`]) continue;
+      if (usesSchemas) {
+        void loadSchemas(conn.id, dbName, true);
+        for (const sch of schemasByDb[dbCacheKey] ?? []) {
+          const schCacheKey = `${conn.id}::${dbName}::${sch}`;
+          if (expanded[`schnode:${schCacheKey}`]) {
+            void loadObjects(conn.id, dbName, sch, true);
+          }
+        }
+      } else {
+        const defaultSch = conn.dialect === 'sqlite' ? 'main' : dbName;
+        void loadObjects(conn.id, dbName, defaultSch, true);
+      }
+    }
+  };
+
   const handleRefreshAll = (): void => {
     for (const conn of connections) {
       if (expanded[`conn:${conn.id}`]) {
-        void loadDatabases(conn.id, true);
+        refreshConnectionTree(conn);
       }
+    }
+  };
+
+  const handleExpandDatabase = async (
+    conn: ConnectionProfile,
+    dbName: string
+  ): Promise<void> => {
+    if (dialectUsesSchemas(conn.dialect)) {
+      const loadedSchemas = await loadSchemas(conn.id, dbName);
+      if (loadedSchemas.length === 1) {
+        const onlySchema = loadedSchemas[0];
+        const schCacheKey = `${conn.id}::${dbName}::${onlySchema}`;
+        setExpanded((prev) => ({
+          ...prev,
+          [`schnode:${schCacheKey}`]: true,
+        }));
+        void loadObjects(conn.id, dbName, onlySchema);
+      }
+    } else {
+      const implicitSchema = conn.dialect === 'sqlite' ? 'main' : dbName;
+      void loadObjects(conn.id, dbName, implicitSchema);
     }
   };
 
@@ -131,6 +216,236 @@ export function ObjectExplorer(): React.JSX.Element {
   };
 
   const lowerFilter = filterText.trim().toLowerCase();
+
+  const renderCategorizedObjects = (
+    conn: ConnectionProfile,
+    dbName: string,
+    schemaName: string
+  ): React.JSX.Element => {
+    const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
+    const rawObjects = objectsBySchema[schCacheKey] ?? [];
+    const objLoading = explorerLoading[`obj:${schCacheKey}`];
+    const groups = groupSchemaObjectsByCategory(rawObjects, conn.dialect, filterText);
+
+    if (objLoading && rawObjects.length === 0) {
+      return (
+        <div className="px-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+          {t.loadingObjects}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-0.5">
+        {groups.map((group) => {
+          const catNodeKey = `catnode:${schCacheKey}::${group.kind}`;
+          const isCatOpen = lowerFilter
+            ? group.count > 0
+            : Boolean(expanded[catNodeKey]);
+
+          return (
+            <div key={group.kind}>
+              <button
+                type="button"
+                onClick={() => toggleNode(catNodeKey)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {isCatOpen ? (
+                    <ChevronDown
+                      className="h-3 w-3 shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                  ) : (
+                    <ChevronRight
+                      className="h-3 w-3 shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                  )}
+                  {renderObjectKindIcon(group.kind)}
+                  <span
+                    className="truncate font-medium"
+                    style={{
+                      color:
+                        group.count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {getCategoryLabel(group.kind, t)}
+                  </span>
+                </span>
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.2 font-mono-tabular text-[10.5px]"
+                  style={{
+                    backgroundColor:
+                      group.count > 0 ? 'var(--bg-hover)' : 'transparent',
+                    color:
+                      group.count > 0 ? 'var(--text-secondary)' : 'var(--text-muted)',
+                  }}
+                >
+                  {group.count}
+                </span>
+              </button>
+
+              {isCatOpen && (
+                <div
+                  className="ml-3.5 border-l pl-1.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {group.items.length === 0 ? (
+                    <div
+                      className="px-2 py-1 text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {lowerFilter ? t.noMatchingObjects : t.emptyCategory}
+                    </div>
+                  ) : (
+                    group.items.map((obj) => {
+                      const tblCacheKey = `${conn.id}::${dbName}::${schemaName}::${obj.name}`;
+                      const objNodeKey = `objnode:${tblCacheKey}`;
+                      const isObjOpen = Boolean(expanded[objNodeKey]);
+                      const cols = columnsByTable[tblCacheKey] ?? [];
+                      const canExpandCols =
+                        obj.kind === 'table' || obj.kind === 'view';
+
+                      const openMenuAt = (x: number, y: number): void => {
+                        setMenu({
+                          x,
+                          y,
+                          connectionId: conn.id,
+                          database: dbName,
+                          schema: schemaName,
+                          object: obj,
+                        });
+                      };
+
+                      return (
+                        <div key={`${obj.kind}:${obj.name}`}>
+                          <div
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              openMenuAt(e.clientX, e.clientY);
+                            }}
+                            className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (canExpandCols) {
+                                  toggleNode(objNodeKey, () =>
+                                    void loadColumns(
+                                      conn.id,
+                                      dbName,
+                                      schemaName,
+                                      obj.name
+                                    )
+                                  );
+                                }
+                              }}
+                              onDoubleClick={() => {
+                                if (canExpandCols) {
+                                  void runExplorerObjectScript({
+                                    connectionId: conn.id,
+                                    database: dbName,
+                                    schema: schemaName,
+                                    name: obj.name,
+                                    kind: obj.kind,
+                                    scriptKind: 'SELECT_TOP_1000',
+                                    autoExecute: true,
+                                  });
+                                } else {
+                                  void runExplorerObjectScript({
+                                    connectionId: conn.id,
+                                    database: dbName,
+                                    schema: schemaName,
+                                    name: obj.name,
+                                    kind: obj.kind,
+                                    scriptKind: 'CREATE',
+                                  });
+                                }
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+                            >
+                              {canExpandCols ? (
+                                isObjOpen ? (
+                                  <ChevronDown
+                                    className="h-3 w-3 shrink-0"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  />
+                                ) : (
+                                  <ChevronRight
+                                    className="h-3 w-3 shrink-0"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  />
+                                )
+                              ) : (
+                                <span className="w-3 shrink-0" />
+                              )}
+                              {renderObjectKindIcon(obj.kind)}
+                              <span className="truncate">{obj.name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${obj.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                openMenuAt(rect.right, rect.bottom);
+                              }}
+                              className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          {canExpandCols && isObjOpen && (
+                            <div
+                              className="ml-4 border-l pl-2.5 py-0.5"
+                              style={{ borderColor: 'var(--border-hairline)' }}
+                            >
+                              {cols.map((col) => (
+                                <div
+                                  key={col.name}
+                                  className="flex items-center justify-between gap-1.5 py-0.5 text-[11px] font-mono-tabular"
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                    {col.isPrimaryKey && (
+                                      <KeyRound
+                                        className="h-3 w-3 shrink-0"
+                                        style={{ color: 'var(--status-warn)' }}
+                                        aria-label="Primary Key"
+                                      />
+                                    )}
+                                    {col.foreignKey && (
+                                      <Link2
+                                        className="h-3 w-3 shrink-0"
+                                        style={{ color: 'var(--fk-link)' }}
+                                        aria-label="Foreign Key"
+                                      />
+                                    )}
+                                    <span className="truncate">{col.name}</span>
+                                  </span>
+                                  <span
+                                    className="shrink-0 text-[10px]"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {col.dataType}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <aside
@@ -279,6 +594,7 @@ export function ObjectExplorer(): React.JSX.Element {
             const dbs = databasesByConn[conn.id] ?? [];
             const dbLoading = explorerLoading[`db:${conn.id}`];
             const dbErr = explorerErrors[`db:${conn.id}`];
+            const usesSchemas = dialectUsesSchemas(conn.dialect);
 
             return (
               <div key={conn.id} className="mb-1">
@@ -289,9 +605,15 @@ export function ObjectExplorer(): React.JSX.Element {
                     className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-medium"
                   >
                     {isConnOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <ChevronDown
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <ChevronRight
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
                     )}
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"
@@ -303,7 +625,7 @@ export function ObjectExplorer(): React.JSX.Element {
                     <button
                       type="button"
                       aria-label={`Refresh ${conn.name}`}
-                      onClick={() => void loadDatabases(conn.id, true)}
+                      onClick={() => refreshConnectionTree(conn)}
                       className="rounded-md p-1 hover:bg-[var(--bg-active)]"
                       style={{ color: 'var(--text-muted)' }}
                     >
@@ -342,20 +664,27 @@ export function ObjectExplorer(): React.JSX.Element {
                       const isDbOpen = Boolean(expanded[dbNodeKey]);
                       const schemas = schemasByDb[dbCacheKey] ?? [];
                       const schLoading = explorerLoading[`sch:${dbCacheKey}`];
+                      const implicitSchema = conn.dialect === 'sqlite' ? 'main' : dbName;
 
                       return (
                         <div key={dbName} className="mt-0.5">
                           <button
                             type="button"
                             onClick={() =>
-                              toggleNode(dbNodeKey, () => void loadSchemas(conn.id, dbName))
+                              toggleNode(dbNodeKey, () => void handleExpandDatabase(conn, dbName))
                             }
                             className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
                           >
                             {isDbOpen ? (
-                              <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                              <ChevronDown
+                                className="h-3 w-3 shrink-0"
+                                style={{ color: 'var(--text-muted)' }}
+                              />
                             ) : (
-                              <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                              <ChevronRight
+                                className="h-3 w-3 shrink-0"
+                                style={{ color: 'var(--text-muted)' }}
+                              />
                             )}
                             <Database
                               className="h-3.5 w-3.5 shrink-0"
@@ -369,225 +698,65 @@ export function ObjectExplorer(): React.JSX.Element {
                               className="ml-3 border-l pl-2"
                               style={{ borderColor: 'var(--border-hairline)' }}
                             >
-                              {schLoading && (
-                                <div className="px-2 py-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                                  {t.loadingSchemas}
-                                </div>
-                              )}
-                              {schemas.map((schemaName) => {
-                                const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
-                                const schNodeKey = `schnode:${schCacheKey}`;
-                                const isSchOpen = Boolean(expanded[schNodeKey]);
-                                const objects = (objectsBySchema[schCacheKey] ?? []).filter(
-                                  (obj) =>
-                                    !lowerFilter || obj.name.toLowerCase().includes(lowerFilter)
-                                );
-                                const objLoading = explorerLoading[`obj:${schCacheKey}`];
-
-                                return (
-                                  <div key={schemaName} className="mt-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        toggleNode(
-                                          schNodeKey,
-                                          () => void loadObjects(conn.id, dbName, schemaName)
-                                        )
-                                      }
-                                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                              {usesSchemas ? (
+                                <>
+                                  {schLoading && (
+                                    <div
+                                      className="px-2 py-1 text-xs"
+                                      style={{ color: 'var(--text-muted)' }}
                                     >
-                                      {isSchOpen ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                                      )}
-                                      <FolderTree
-                                        className="h-3.5 w-3.5 shrink-0"
-                                        style={{ color: 'var(--text-muted)' }}
-                                      />
-                                      <span className="truncate">{schemaName}</span>
-                                    </button>
+                                      {t.loadingSchemas}
+                                    </div>
+                                  )}
+                                  {schemas.map((schemaName) => {
+                                    const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
+                                    const schNodeKey = `schnode:${schCacheKey}`;
+                                    const isSchOpen = Boolean(expanded[schNodeKey]);
 
-                                    {isSchOpen && (
-                                      <div
-                                        className="ml-3 border-l pl-1.5"
-                                        style={{ borderColor: 'var(--border-hairline)' }}
-                                      >
-                                        {objLoading && (
-                                          <div
-                                            className="px-2 py-1 text-xs"
+                                    return (
+                                      <div key={schemaName} className="mt-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            toggleNode(schNodeKey, () =>
+                                              void loadObjects(conn.id, dbName, schemaName)
+                                            )
+                                          }
+                                          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                                        >
+                                          {isSchOpen ? (
+                                            <ChevronDown
+                                              className="h-3 w-3 shrink-0"
+                                              style={{ color: 'var(--text-muted)' }}
+                                            />
+                                          ) : (
+                                            <ChevronRight
+                                              className="h-3 w-3 shrink-0"
+                                              style={{ color: 'var(--text-muted)' }}
+                                            />
+                                          )}
+                                          <FolderTree
+                                            className="h-3.5 w-3.5 shrink-0"
                                             style={{ color: 'var(--text-muted)' }}
+                                          />
+                                          <span className="truncate">{schemaName}</span>
+                                        </button>
+
+                                        {isSchOpen && (
+                                          <div
+                                            className="ml-3 border-l pl-1.5"
+                                            style={{ borderColor: 'var(--border-hairline)' }}
                                           >
-                                            {t.loadingObjects}
+                                            {renderCategorizedObjects(conn, dbName, schemaName)}
                                           </div>
                                         )}
-                                        {!objLoading && objects.length === 0 && (
-                                          <div
-                                            className="px-2 py-1 text-xs"
-                                            style={{ color: 'var(--text-muted)' }}
-                                          >
-                                            {t.noMatchingObjects}
-                                          </div>
-                                        )}
-                                        {objects.map((obj) => {
-                                          const tblCacheKey = `${conn.id}::${dbName}::${schemaName}::${obj.name}`;
-                                          const objNodeKey = `objnode:${tblCacheKey}`;
-                                          const isObjOpen = Boolean(expanded[objNodeKey]);
-                                          const cols = columnsByTable[tblCacheKey] ?? [];
-                                          const canExpandCols =
-                                            obj.kind === 'table' || obj.kind === 'view';
-
-                                          const openMenuAt = (x: number, y: number): void => {
-                                            setMenu({
-                                              x,
-                                              y,
-                                              connectionId: conn.id,
-                                              database: dbName,
-                                              schema: schemaName,
-                                              object: obj,
-                                            });
-                                          };
-
-                                          return (
-                                            <div key={`${obj.kind}:${obj.name}`}>
-                                              <div
-                                                onContextMenu={(e) => {
-                                                  e.preventDefault();
-                                                  openMenuAt(e.clientX, e.clientY);
-                                                }}
-                                                className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
-                                              >
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    if (canExpandCols) {
-                                                      toggleNode(
-                                                        objNodeKey,
-                                                        () =>
-                                                          void loadColumns(
-                                                            conn.id,
-                                                            dbName,
-                                                            schemaName,
-                                                            obj.name
-                                                          )
-                                                      );
-                                                    } else {
-                                                      void runExplorerObjectScript({
-                                                        connectionId: conn.id,
-                                                        database: dbName,
-                                                        schema: schemaName,
-                                                        name: obj.name,
-                                                        kind: obj.kind,
-                                                        scriptKind: 'CREATE',
-                                                      });
-                                                    }
-                                                  }}
-                                                  onDoubleClick={() => {
-                                                    if (canExpandCols) {
-                                                      void runExplorerObjectScript({
-                                                        connectionId: conn.id,
-                                                        database: dbName,
-                                                        schema: schemaName,
-                                                        name: obj.name,
-                                                        kind: obj.kind,
-                                                        scriptKind: 'SELECT_TOP_1000',
-                                                        autoExecute: true,
-                                                      });
-                                                    }
-                                                  }}
-                                                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
-                                                >
-                                                  {canExpandCols ? (
-                                                    isObjOpen ? (
-                                                      <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                                                    ) : (
-                                                      <ChevronRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                                                    )
-                                                  ) : (
-                                                    <span className="w-3 shrink-0" />
-                                                  )}
-                                                  <Table2
-                                                    className="h-3.5 w-3.5 shrink-0"
-                                                    style={{
-                                                      color:
-                                                        obj.kind === 'table'
-                                                          ? 'var(--accent-text)'
-                                                          : 'var(--fk-link)',
-                                                    }}
-                                                  />
-                                                  <span className="truncate">{obj.name}</span>
-                                                  {obj.kind !== 'table' && (
-                                                    <span
-                                                      className="rounded px-1 text-[9.5px] uppercase"
-                                                      style={{
-                                                        backgroundColor: 'var(--bg-hover)',
-                                                        color: 'var(--text-muted)',
-                                                      }}
-                                                    >
-                                                      {obj.kind.slice(0, 4)}
-                                                    </span>
-                                                  )}
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  aria-label={`Actions for ${obj.name}`}
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    const rect =
-                                                      e.currentTarget.getBoundingClientRect();
-                                                    openMenuAt(rect.right, rect.bottom);
-                                                  }}
-                                                  className="rounded-md p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-active)]"
-                                                >
-                                                  <MoreHorizontal className="h-3.5 w-3.5" />
-                                                </button>
-                                              </div>
-
-                                              {canExpandCols && isObjOpen && (
-                                                <div
-                                                  className="ml-4 border-l pl-2.5 py-0.5"
-                                                  style={{ borderColor: 'var(--border-hairline)' }}
-                                                >
-                                                  {cols.map((col) => (
-                                                    <div
-                                                      key={col.name}
-                                                      className="flex items-center justify-between gap-1.5 py-0.5 text-[11px] font-mono-tabular"
-                                                    >
-                                                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                                                        {col.isPrimaryKey && (
-                                                          <KeyRound
-                                                            className="h-3 w-3 shrink-0"
-                                                            style={{ color: 'var(--status-warn)' }}
-                                                            aria-label="Primary Key"
-                                                          />
-                                                        )}
-                                                        {col.foreignKey && (
-                                                          <Link2
-                                                            className="h-3 w-3 shrink-0"
-                                                            style={{ color: 'var(--fk-link)' }}
-                                                            aria-label="Foreign Key"
-                                                          />
-                                                        )}
-                                                        <span className="truncate">{col.name}</span>
-                                                      </span>
-                                                      <span
-                                                        className="shrink-0 text-[10px]"
-                                                        style={{ color: 'var(--text-muted)' }}
-                                                      >
-                                                        {col.dataType}
-                                                      </span>
-                                                    </div>
-                                                  ))}
-                                                </div>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
                                       </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                                    );
+                                  })}
+                                </>
+                              ) : (
+                                renderCategorizedObjects(conn, dbName, implicitSchema)
+                              )}
                             </div>
                           )}
                         </div>

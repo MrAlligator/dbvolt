@@ -251,7 +251,7 @@ export class MssqlDriver implements DatabaseDriver {
        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
        WHERE s.name = @schema
          AND o.is_ms_shipped = 0
-         AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+         AND o.type IN ('U', 'V', 'P', 'PC', 'FN', 'IF', 'TF', 'FS', 'FT', 'AF')
        ORDER BY o.type ASC, o.name ASC;`
     );
 
@@ -260,8 +260,17 @@ export class MssqlDriver implements DatabaseDriver {
       const type = String(r[1]).trim();
       let kind: SchemaObjectSummary['kind'] = 'table';
       if (type === 'V') kind = 'view';
-      else if (type === 'P') kind = 'procedure';
-      else if (type === 'FN' || type === 'IF' || type === 'TF') kind = 'function';
+      else if (type === 'P' || type === 'PC') kind = 'procedure';
+      else if (
+        type === 'FN' ||
+        type === 'IF' ||
+        type === 'TF' ||
+        type === 'FS' ||
+        type === 'FT' ||
+        type === 'AF'
+      ) {
+        kind = 'function';
+      }
       return { schema, name, kind };
     });
   }
@@ -357,7 +366,7 @@ export class MssqlDriver implements DatabaseDriver {
        LEFT JOIN ${dbQ}.sys.columns c ON c.object_id = o.object_id
        LEFT JOIN ${dbQ}.sys.types t ON t.user_type_id = c.user_type_id
        WHERE o.is_ms_shipped = 0
-         AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+         AND o.type IN ('U', 'V', 'P', 'PC', 'FN', 'IF', 'TF', 'FS', 'FT', 'AF')
        ORDER BY s.name ASC, o.name ASC, c.column_id ASC;`
     );
 
@@ -374,8 +383,17 @@ export class MssqlDriver implements DatabaseDriver {
       if (!entry) {
         let kind: SchemaObjectSummary['kind'] = 'table';
         if (rawType === 'V') kind = 'view';
-        else if (rawType === 'P') kind = 'procedure';
-        else if (rawType === 'FN' || rawType === 'IF' || rawType === 'TF') kind = 'function';
+        else if (rawType === 'P' || rawType === 'PC') kind = 'procedure';
+        else if (
+          rawType === 'FN' ||
+          rawType === 'IF' ||
+          rawType === 'TF' ||
+          rawType === 'FS' ||
+          rawType === 'FT' ||
+          rawType === 'AF'
+        ) {
+          kind = 'function';
+        }
 
         entry = {
           schema: schemaName,
