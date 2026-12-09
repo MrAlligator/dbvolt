@@ -22,6 +22,43 @@ export type DdlActionKind =
   | 'DROP_DATABASE'
   | 'CREATE_SCHEMA';
 
+export const DBVOLT_DRAG_SQL_MIME = 'application/x-dbvolt-sql-ident';
+export const DBVOLT_DRAG_META_MIME = 'application/x-dbvolt-drag-meta';
+
+export type DragSqlKind = 'database' | 'schema' | 'object' | 'column';
+
+export interface DragMetaPayload {
+  connectionId: string;
+  database: string;
+  sql: string;
+  fullQuerySql?: string;
+}
+
+export function formatDragSqlIdentifier(args: {
+  dialect: DbDialect;
+  kind: DragSqlKind;
+  database?: string;
+  schema?: string;
+  objectName?: string;
+  columnName?: string;
+}): string {
+  const { dialect, kind } = args;
+  if (kind === 'database') {
+    return quoteIdent(dialect, args.database || 'main');
+  }
+  if (kind === 'schema') {
+    return quoteIdent(dialect, args.schema || 'dbo');
+  }
+  if (kind === 'column') {
+    const colQ = quoteIdent(dialect, args.columnName || '');
+    if (args.objectName) {
+      return `${quoteIdent(dialect, args.objectName)}.${colQ}`;
+    }
+    return colQ;
+  }
+  return qualifyObject(dialect, args.schema || '', args.objectName || '');
+}
+
 function toPascalCase(raw: string): string {
   const parts = raw
     .replace(/[^A-Za-z0-9]+/g, ' ')
@@ -277,7 +314,7 @@ export function buildCloneTableStatement(
 export function buildDdlActionStatement(
   dialect: DbDialect,
   action: DdlActionKind,
-  args: { database?: string; schema?: string; name: string }
+  args: { database?: string; schema?: string; tableName?: string; name: string }
 ): string {
   const schema = args.schema || '';
   const name = args.name.trim();
@@ -301,8 +338,20 @@ export function buildDdlActionStatement(
     case 'DROP_FUNCTION':
       return `DROP FUNCTION ${qualifyObject(dialect, schema, name)};`;
 
-    case 'DROP_TRIGGER':
+    case 'DROP_TRIGGER': {
+      if (dialect === 'postgres') {
+        const tbl = args.tableName?.trim();
+        if (!tbl) {
+          throw new Error('PostgreSQL DROP TRIGGER requires parent tableName.');
+        }
+        return `DROP TRIGGER ${quoteIdent('postgres', name)} ON ${qualifyObject(
+          'postgres',
+          schema || 'public',
+          tbl
+        )};`;
+      }
       return `DROP TRIGGER ${qualifyObject(dialect, schema, name)};`;
+    }
 
     case 'CREATE_SCHEMA':
       return `CREATE SCHEMA ${quoteIdent(dialect, name)};`;

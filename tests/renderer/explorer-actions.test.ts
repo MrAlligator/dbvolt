@@ -5,6 +5,7 @@ import {
   buildMarkdownDataDictionary,
   buildRenameTableStatement,
   buildTableCrudScript,
+  formatDragSqlIdentifier,
   formatRowsAsSqlInserts,
   generateCodeModel,
 } from '../../src/renderer/src/utils/explorer-actions';
@@ -115,5 +116,65 @@ describe('explorer-actions: DBX-style context menu generators', () => {
     expect(md).toContain('## dbo.asset_items');
     expect(md).toContain('| asset_code | `nvarchar(50)` | NO |');
     expect(md).toContain('Unique tag');
+  });
+
+  it('builds dialect-accurate DROP TRIGGER statements (including PostgreSQL ON schema.table) and drag-and-drop SQL identifiers', () => {
+    expect(
+      buildDdlActionStatement('postgres', 'DROP_TRIGGER', {
+        schema: 'public',
+        tableName: 'orders',
+        name: 'trg_orders_audit',
+      })
+    ).toBe('DROP TRIGGER "trg_orders_audit" ON "public"."orders";');
+
+    expect(() =>
+      buildDdlActionStatement('postgres', 'DROP_TRIGGER', {
+        schema: 'public',
+        name: 'trg_orders_audit',
+      })
+    ).toThrow(/table/i);
+
+    expect(
+      buildDdlActionStatement('mssql', 'DROP_TRIGGER', {
+        schema: 'dbo',
+        tableName: 'orders',
+        name: 'trg_orders_audit',
+      })
+    ).toBe('DROP TRIGGER [dbo].[trg_orders_audit];');
+
+    expect(
+      buildDdlActionStatement('sqlite', 'DROP_TRIGGER', {
+        schema: 'main',
+        tableName: 'orders',
+        name: 'trg_orders_audit',
+      })
+    ).toBe('DROP TRIGGER "trg_orders_audit";');
+
+    expect(
+      formatDragSqlIdentifier({
+        dialect: 'mssql',
+        kind: 'object',
+        schema: 'dbo',
+        objectName: 'asset_items',
+      })
+    ).toBe('[dbo].[asset_items]');
+
+    expect(
+      formatDragSqlIdentifier({
+        dialect: 'postgres',
+        kind: 'column',
+        schema: 'public',
+        objectName: 'orders',
+        columnName: 'total_amount',
+      })
+    ).toBe('"orders"."total_amount"');
+
+    expect(
+      formatDragSqlIdentifier({
+        dialect: 'mysql',
+        kind: 'database',
+        database: 'shop_prod',
+      })
+    ).toBe('`shop_prod`');
   });
 });
