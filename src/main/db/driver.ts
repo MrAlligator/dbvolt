@@ -1,0 +1,95 @@
+import type {
+  BatchResultSet,
+  CellValue,
+  ColumnMeta,
+  DbDialect,
+  QueryMessage,
+  RowLimitOption,
+  SchemaObjectSummary,
+} from '../../shared/types';
+
+export interface BatchExecutionOutput {
+  resultSets: BatchResultSet[];
+  messages: QueryMessage[];
+  affectedRows: number;
+  hasOpenTransaction: boolean;
+  activeDatabase?: string;
+}
+
+export interface TabSession {
+  executeBatch(
+    sql: string,
+    options: { rowLimit: RowLimitOption; startLine: number }
+  ): Promise<BatchExecutionOutput>;
+  cancelCurrent(): Promise<void>;
+  hasOpenTransaction(): boolean;
+  rollbackAndClose(): Promise<void>;
+}
+
+export interface DatabaseDriver {
+  readonly dialect: DbDialect;
+  testConnection(): Promise<{ ok: true; serverVersion: string }>;
+  listDatabases(): Promise<string[]>;
+  listSchemas(database: string): Promise<string[]>;
+  listObjects(database: string, schema: string): Promise<SchemaObjectSummary[]>;
+  listColumns(database: string, schema: string, table: string): Promise<ColumnMeta[]>;
+  getObjectDefinition(
+    database: string,
+    schema: string,
+    name: string,
+    kind: SchemaObjectSummary['kind']
+  ): Promise<string>;
+  peekRowByColumn(
+    database: string,
+    schema: string,
+    table: string,
+    column: string,
+    value: CellValue
+  ): Promise<BatchResultSet>;
+  createTabSession(database?: string): Promise<TabSession>;
+  closePool(): Promise<void>;
+}
+
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+
+export function serializeCellValue(raw: unknown): CellValue {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === 'boolean' || typeof raw === 'string') {
+    return raw;
+  }
+  if (typeof raw === 'number') {
+    if (Number.isNaN(raw)) {
+      return 'NaN';
+    }
+    if (!Number.isFinite(raw)) {
+      return raw > 0 ? 'Infinity' : '-Infinity';
+    }
+    return raw;
+  }
+  if (typeof raw === 'bigint') {
+    if (raw <= MAX_SAFE_BIGINT && raw >= MIN_SAFE_BIGINT) {
+      return Number(raw);
+    }
+    return raw.toString();
+  }
+  if (raw instanceof Date) {
+    return raw.toISOString();
+  }
+  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    const previewHex = buf.subarray(0, 8).toString('hex');
+    const ellipsis = buf.byteLength > 8 ? '...' : '';
+    return `[0x${previewHex}${ellipsis} (${buf.byteLength} bytes)]`;
+  }
+  if (typeof raw === 'object') {
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return String(raw);
+    }
+  }
+  return String(raw);
+}
