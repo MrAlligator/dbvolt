@@ -100,6 +100,34 @@ export interface TranslationDictionary {
   noReferencedRow: string;
 
   // Connection Modal
+  chooseEngineTitle: string;
+  chooseEngineSubtitle: string;
+  searchEnginePlaceholder: string;
+  relationalCategory: string;
+  tabConnection: string;
+  tabTlsSsl: string;
+  tabAdvanced: string;
+  urlOptionalLabel: string;
+  parseUrlTooltip: string;
+  generatedUrlLabel: string;
+  copyUrlTooltip: string;
+  nameShortLabel: string;
+  nameAutoPlaceholder: string;
+  typeShortLabel: string;
+  changeEngineTooltip: string;
+  colorShortLabel: string;
+  hostShortLabel: string;
+  userShortLabel: string;
+  databaseShortLabel: string;
+  optionalPlaceholder: string;
+  savePasswordCheck: string;
+  showPasswordTooltip: string;
+  hidePasswordTooltip: string;
+  backBtn: string;
+  testShortBtn: string;
+  saveAndConnectBtn: string;
+  tlsTabDescription: string;
+  dpapiSecurityNote: string;
   editConnectionTitle: string;
   newConnectionTitle: string;
   databaseEngine: string;
@@ -227,6 +255,36 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     loadingReferencedRow: 'Loading referenced row...',
     noReferencedRow: 'No matching parent row found.',
 
+    chooseEngineTitle: 'Select Database Engine',
+    chooseEngineSubtitle: 'Choose a database type first to configure its connection parameters.',
+    searchEnginePlaceholder: 'Search database engine...',
+    relationalCategory: 'Relational Databases',
+    tabConnection: 'Connection',
+    tabTlsSsl: 'TLS / SSL',
+    tabAdvanced: 'Advanced',
+    urlOptionalLabel: 'URL (optional)',
+    parseUrlTooltip: 'Parse URL into fields',
+    generatedUrlLabel: 'Generated Connection URL',
+    copyUrlTooltip: 'Copy Connection URL',
+    nameShortLabel: 'Name',
+    nameAutoPlaceholder: 'Connection name, auto-generated if empty',
+    typeShortLabel: 'Type',
+    changeEngineTooltip: 'Change database engine',
+    colorShortLabel: 'Color',
+    hostShortLabel: 'Host',
+    userShortLabel: 'User',
+    databaseShortLabel: 'Database',
+    optionalPlaceholder: 'Optional',
+    savePasswordCheck: 'Save password',
+    showPasswordTooltip: 'Show password',
+    hidePasswordTooltip: 'Hide password',
+    backBtn: 'Back',
+    testShortBtn: 'Test',
+    saveAndConnectBtn: 'Save & Connect',
+    tlsTabDescription:
+      'Encrypt traffic between DBVolt and the database server. Local development self-signed certificates remain accepted.',
+    dpapiSecurityNote:
+      'Saved passwords are encrypted locally with Windows DPAPI (safeStorage) and never stored in plaintext.',
     editConnectionTitle: 'Edit Connection',
     newConnectionTitle: 'New Connection',
     databaseEngine: 'Database Engine',
@@ -353,6 +411,36 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     loadingReferencedRow: 'Memuat baris referensi...',
     noReferencedRow: 'Baris induk tidak ditemukan.',
 
+    chooseEngineTitle: 'Pilih Mesin Database',
+    chooseEngineSubtitle: 'Pilih jenis database terlebih dahulu sebelum mengisi detail koneksi.',
+    searchEnginePlaceholder: 'Cari mesin database...',
+    relationalCategory: 'Database Relasional',
+    tabConnection: 'Koneksi',
+    tabTlsSsl: 'TLS / SSL',
+    tabAdvanced: 'Lanjutan',
+    urlOptionalLabel: 'URL (opsional)',
+    parseUrlTooltip: 'Isi kolom otomatis dari URL',
+    generatedUrlLabel: 'URL Koneksi yang Dihasilkan',
+    copyUrlTooltip: 'Salin URL Koneksi',
+    nameShortLabel: 'Nama',
+    nameAutoPlaceholder: 'Nama koneksi, dibuat otomatis jika kosong',
+    typeShortLabel: 'Tipe',
+    changeEngineTooltip: 'Ganti mesin database',
+    colorShortLabel: 'Warna',
+    hostShortLabel: 'Host',
+    userShortLabel: 'Pengguna',
+    databaseShortLabel: 'Database',
+    optionalPlaceholder: 'Opsional',
+    savePasswordCheck: 'Simpan kata sandi',
+    showPasswordTooltip: 'Tampilkan kata sandi',
+    hidePasswordTooltip: 'Sembunyikan kata sandi',
+    backBtn: 'Sebelumnya',
+    testShortBtn: 'Uji',
+    saveAndConnectBtn: 'Simpan & Hubungkan',
+    tlsTabDescription:
+      'Enkripsi lalu lintas data antara DBVolt dan server database. Sertifikat self-signed pengembangan lokal tetap didukung.',
+    dpapiSecurityNote:
+      'Kata sandi yang disimpan dienkripsi secara lokal memakai Windows DPAPI (safeStorage) dan tidak pernah ditulis dalam teks biasa.',
     editConnectionTitle: 'Ubah Koneksi',
     newConnectionTitle: 'Koneksi Baru',
     databaseEngine: 'Mesin Database',

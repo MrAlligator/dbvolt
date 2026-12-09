@@ -1,5 +1,24 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Database,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  HardDrive,
+  Link2,
+  Pencil,
+  Search,
+  Server,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  buildConnectionUrl,
+  parseConnectionUrl,
+} from '../../../shared/connection-url';
 import type { ConnectionInput, DbDialect, MssqlAuthType } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -11,12 +30,76 @@ const DEFAULT_PORTS: Record<Exclude<DbDialect, 'sqlite'>, number> = {
   mysql: 3306,
 };
 
-const DIALECT_META: Record<DbDialect, { label: string; dot: string }> = {
-  mssql: { label: 'SQL Server', dot: '#60a5fa' },
-  postgres: { label: 'PostgreSQL', dot: '#818cf8' },
-  mysql: { label: 'MySQL', dot: '#38bdf8' },
-  sqlite: { label: 'SQLite', dot: '#34d399' },
-};
+const COLOR_SWATCHES: Array<{ id: string; hex: string | undefined; label: string }> = [
+  { id: 'none', hex: undefined, label: 'Default' },
+  { id: 'green', hex: '#22c55e', label: 'Green' },
+  { id: 'amber', hex: '#eab308', label: 'Amber' },
+  { id: 'orange', hex: '#f97316', label: 'Orange' },
+  { id: 'red', hex: '#ef4444', label: 'Red' },
+  { id: 'blue', hex: '#3b82f6', label: 'Blue' },
+  { id: 'purple', hex: '#a855f7', label: 'Purple' },
+];
+
+interface EngineCardMeta {
+  dialect: DbDialect;
+  label: string;
+  portHint: string;
+  accent: string;
+  urlPlaceholder: string;
+}
+
+const ENGINE_CARDS: EngineCardMeta[] = [
+  {
+    dialect: 'mssql',
+    label: 'SQL Server',
+    portHint: 'Port 1433 · T-SQL / Windows Auth',
+    accent: '#60a5fa',
+    urlPlaceholder: 'mssql://sa:password@localhost:1433/master',
+  },
+  {
+    dialect: 'postgres',
+    label: 'PostgreSQL',
+    portHint: 'Port 5432 · Schemas & PL/pgSQL',
+    accent: '#818cf8',
+    urlPlaceholder: 'postgresql://postgres:password@127.0.0.1:5432/postgres',
+  },
+  {
+    dialect: 'mysql',
+    label: 'MySQL',
+    portHint: 'Port 3306 · MySQL & MariaDB',
+    accent: '#38bdf8',
+    urlPlaceholder: 'mysql://user:password@127.0.0.1:3306/database',
+  },
+  {
+    dialect: 'sqlite',
+    label: 'SQLite',
+    portHint: 'Local File · .sqlite / .db',
+    accent: '#34d399',
+    urlPlaceholder: 'sqlite://D:/data/app.sqlite',
+  },
+];
+
+function EngineGlyph({
+  dialect,
+  accent,
+  size = 'md',
+}: {
+  dialect: DbDialect;
+  accent: string;
+  size?: 'sm' | 'md';
+}): React.JSX.Element {
+  const cls = size === 'sm' ? 'h-4 w-4' : 'h-5 w-5';
+  switch (dialect) {
+    case 'mssql':
+      return <Server className={cls} style={{ color: accent }} />;
+    case 'postgres':
+      return <Database className={cls} style={{ color: accent }} />;
+    case 'mysql':
+      return <FileSpreadsheet className={cls} style={{ color: accent }} />;
+    case 'sqlite':
+      return <HardDrive className={cls} style={{ color: accent }} />;
+  }
+}
 
 export function ConnectionModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.connectionModal);
@@ -29,56 +112,98 @@ export function ConnectionModal(): React.JSX.Element | null {
   const editing = modal.editing;
   const t = getTranslations(language);
 
+  const [step, setStep] = useState<'pick-engine' | 'form'>('pick-engine');
+  const [engineSearch, setEngineSearch] = useState('');
+  const [formTab, setFormTab] = useState<'connection' | 'ssl' | 'advanced'>('connection');
+
   const [name, setName] = useState('');
-  const [dialect, setDialect] = useState<DbDialect>('mssql');
-  const [host, setHost] = useState('localhost');
-  const [port, setPort] = useState('1433');
-  const [database, setDatabase] = useState('master');
-  const [username, setUsername] = useState('sa');
+  const [dialect, setDialect] = useState<DbDialect>('mysql');
+  const [color, setColor] = useState<string | undefined>(undefined);
+  const [urlInput, setUrlInput] = useState('');
+  const [host, setHost] = useState('127.0.0.1');
+  const [port, setPort] = useState('3306');
+  const [database, setDatabase] = useState('');
+  const [username, setUsername] = useState('root');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [savePassword, setSavePassword] = useState(true);
   const [domain, setDomain] = useState('');
   const [authType, setAuthType] = useState<MssqlAuthType>('sql');
   const [ssl, setSsl] = useState(false);
   const [sqlitePath, setSqlitePath] = useState('');
   const [readOnly, setReadOnly] = useState(false);
 
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const applyEngineDefaults = (next: DbDialect): void => {
+    setDialect(next);
+    setTestResult(null);
+    setFormTab('connection');
+    setUrlInput('');
+    if (next === 'mssql') {
+      setHost('localhost');
+      setPort('1433');
+      setDatabase('master');
+      setUsername('sa');
+      setAuthType('sql');
+    } else if (next === 'postgres') {
+      setHost('127.0.0.1');
+      setPort('5432');
+      setDatabase('postgres');
+      setUsername('postgres');
+    } else if (next === 'mysql') {
+      setHost('127.0.0.1');
+      setPort('3306');
+      setDatabase('');
+      setUsername('root');
+    } else {
+      setDatabase('main');
+    }
+  };
+
   useEffect(() => {
     if (!modal.open) return;
     setTestResult(null);
+    setEngineSearch('');
+    setFormTab('connection');
+    setShowPassword(false);
+    setUrlInput('');
+
     if (editing) {
+      setStep('form');
       setName(editing.name);
       setDialect(editing.dialect);
-      setHost(editing.host ?? 'localhost');
+      setColor(editing.color);
+      setHost(editing.host ?? (editing.dialect === 'mssql' ? 'localhost' : '127.0.0.1'));
       setPort(
         String(
           editing.port ?? (editing.dialect === 'sqlite' ? '' : DEFAULT_PORTS[editing.dialect])
         )
       );
-      setDatabase(editing.database);
+      setDatabase(editing.dialect === 'sqlite' ? 'main' : editing.database);
       setUsername(editing.username ?? '');
       setPassword('');
+      setSavePassword(editing.hasPassword || editing.dialect !== 'sqlite');
       setDomain(editing.domain ?? '');
       setAuthType(editing.authType ?? 'sql');
       setSsl(Boolean(editing.ssl));
       setSqlitePath(editing.sqlitePath ?? '');
       setReadOnly(Boolean(editing.readOnly));
     } else {
+      // Step 1 first: let user choose Database Engine before entering form!
+      setStep('pick-engine');
       setName('');
-      setDialect('mssql');
-      setHost('localhost');
-      setPort('1433');
-      setDatabase('master');
-      setUsername('sa');
+      setColor(undefined);
       setPassword('');
+      setSavePassword(true);
       setDomain('');
-      setAuthType('sql');
       setSsl(false);
       setSqlitePath('');
       setReadOnly(false);
+      applyEngineDefaults('mysql');
     }
   }, [modal.open, editing]);
 
@@ -93,39 +218,70 @@ export function ConnectionModal(): React.JSX.Element | null {
     return () => window.removeEventListener('keydown', onKey);
   }, [modal.open, closeConnectionModal]);
 
+  const engineMeta =
+    ENGINE_CARDS.find((c) => c.dialect === dialect) ?? ENGINE_CARDS[0];
+
+  const generatedUrl = useMemo(() => {
+    const parsedPort = Number.parseInt(port, 10);
+    return buildConnectionUrl({
+      dialect,
+      host,
+      port: Number.isFinite(parsedPort) ? parsedPort : undefined,
+      username,
+      database,
+      ssl,
+      authType,
+      sqlitePath,
+    });
+  }, [dialect, host, port, username, database, ssl, authType, sqlitePath]);
+
   if (!modal.open) return null;
 
-  const handleDialectChange = (next: DbDialect): void => {
-    setDialect(next);
-    setTestResult(null);
-    if (next !== 'sqlite') {
-      setPort(String(DEFAULT_PORTS[next]));
-      if (!editing) {
-        if (next === 'mssql') {
-          setDatabase('master');
-          setUsername('sa');
-        } else if (next === 'postgres') {
-          setDatabase('postgres');
-          setUsername('postgres');
-        } else if (next === 'mysql') {
-          setDatabase('');
-          setUsername('root');
-        }
-      }
-    } else if (!editing) {
+  const handleSelectEngineCard = (chosen: DbDialect): void => {
+    if (!editing || chosen !== dialect) {
+      applyEngineDefaults(chosen);
+    }
+    setStep('form');
+  };
+
+  const handleApplyUrl = (raw: string): void => {
+    const parsed = parseConnectionUrl(raw);
+    if (!parsed) return;
+    setDialect(parsed.dialect);
+    if (parsed.dialect === 'sqlite') {
+      if (parsed.sqlitePath) setSqlitePath(parsed.sqlitePath);
       setDatabase('main');
+    } else {
+      if (parsed.host) setHost(parsed.host);
+      if (parsed.port) setPort(String(parsed.port));
+      if (parsed.username !== undefined) setUsername(parsed.username);
+      if (parsed.password !== undefined) setPassword(parsed.password);
+      if (parsed.database !== undefined) setDatabase(parsed.database);
+      if (parsed.ssl !== undefined) setSsl(parsed.ssl);
     }
   };
 
-  const buildInput = (): ConnectionInput => {
+  const handleCopyGeneratedUrl = async (): Promise<void> => {
+    await navigator.clipboard.writeText(generatedUrl);
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 1400);
+  };
+
+  const buildInput = (forTestOnly = false): ConnectionInput => {
     const parsedPort = Number.parseInt(port, 10);
+    const shouldPersistPw = forTestOnly || savePassword;
     return {
       id: editing?.id,
       name:
         name.trim() ||
-        `${DIALECT_META[dialect].label} (${dialect === 'sqlite' ? 'Local' : host})`,
+        `${engineMeta.label} (${
+          dialect === 'sqlite'
+            ? sqlitePath.split(/[/\\]/).pop() || 'Local'
+            : `${host.trim() || '127.0.0.1'}:${port || DEFAULT_PORTS[dialect]}`
+        })`,
       dialect,
-      host: dialect === 'sqlite' ? undefined : host.trim() || 'localhost',
+      color,
+      host: dialect === 'sqlite' ? undefined : host.trim() || '127.0.0.1',
       port:
         dialect === 'sqlite'
           ? undefined
@@ -145,8 +301,10 @@ export function ConnectionModal(): React.JSX.Element | null {
       ssl: dialect === 'sqlite' ? false : ssl,
       sqlitePath: dialect === 'sqlite' ? sqlitePath.trim() : undefined,
       readOnly: dialect === 'sqlite' ? readOnly : false,
-      password: password.length > 0 ? password : undefined,
-      keepExistingPassword: Boolean(editing?.hasPassword && password.length === 0),
+      password: shouldPersistPw && password.length > 0 ? password : undefined,
+      keepExistingPassword: Boolean(
+        shouldPersistPw && editing?.hasPassword && password.length === 0
+      ),
     };
   };
 
@@ -169,7 +327,7 @@ export function ConnectionModal(): React.JSX.Element | null {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await window.dbvolt.connections.test(buildInput());
+      const res = await window.dbvolt.connections.test(buildInput(true));
       setTestResult({ ok: true, text: `${t.connectedLabel} (${res.serverVersion})` });
     } catch (err) {
       setTestResult({
@@ -189,7 +347,7 @@ export function ConnectionModal(): React.JSX.Element | null {
     }
     setSaving(true);
     try {
-      await saveConnection(buildInput());
+      await saveConnection(buildInput(false));
     } catch (err) {
       setTestResult({
         ok: false,
@@ -211,34 +369,47 @@ export function ConnectionModal(): React.JSX.Element | null {
     await duplicateConnection(editing.id);
   };
 
-  const inputStyle: React.CSSProperties = {
+  const fieldStyle: React.CSSProperties = {
     backgroundColor: 'var(--bg-control)',
-    border: '1px solid var(--border-hairline)',
+    border: '1px solid var(--border-subtle)',
   };
+
+  const filteredEngines = ENGINE_CARDS.filter((c) =>
+    c.label.toLowerCase().includes(engineSearch.trim().toLowerCase())
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="conn-modal-title"
       onClick={closeConnectionModal}
     >
       <div
-        className="w-full max-w-lg rounded-2xl shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-popover)',
           border: '1px solid var(--border-popover)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div
-          className="flex items-center justify-between border-b px-5 py-3.5"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <h2 id="conn-modal-title" className="text-sm font-semibold">
-            {editing ? t.editConnectionTitle : t.newConnectionTitle}
-          </h2>
+        {/* Top Modal Header */}
+        <div className="flex items-center justify-between px-5 pt-4 pb-3">
+          <div>
+            <h2 id="conn-modal-title" className="text-[15px] font-semibold">
+              {step === 'pick-engine'
+                ? t.chooseEngineTitle
+                : editing
+                  ? t.editConnectionTitle
+                  : t.newConnectionTitle}
+            </h2>
+            {step === 'pick-engine' && (
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t.chooseEngineSubtitle}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={closeConnectionModal}
@@ -250,350 +421,637 @@ export function ConnectionModal(): React.JSX.Element | null {
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 p-5">
-          <div>
-            <span
-              className="mb-1.5 block text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {t.databaseEngine}
-            </span>
-            <div
-              className="grid grid-cols-4 gap-1.5 rounded-xl p-1"
-              style={{ backgroundColor: 'var(--bg-app)' }}
-            >
-              {(['mssql', 'postgres', 'mysql', 'sqlite'] as DbDialect[]).map((d) => {
-                const active = dialect === d;
-                return (
+        {/* STEP 1: Choose Database Engine First */}
+        {step === 'pick-engine' ? (
+          <div className="space-y-4 overflow-y-auto px-5 pb-5">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="search"
+                autoFocus
+                value={engineSearch}
+                onChange={(e) => setEngineSearch(e.target.value)}
+                placeholder={t.searchEnginePlaceholder}
+                className="w-full rounded-xl py-2 pr-3 pl-9 text-xs"
+                style={fieldStyle}
+              />
+            </div>
+
+            <div>
+              <div
+                className="mb-2.5 text-[11px] font-semibold tracking-wider uppercase"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t.relationalCategory}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {filteredEngines.map((card) => (
                   <button
-                    key={d}
+                    key={card.dialect}
                     type="button"
-                    onClick={() => handleDialectChange(d)}
-                    className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-all"
+                    onClick={() => handleSelectEngineCard(card.dialect)}
+                    className="group flex items-center gap-3.5 rounded-xl p-3.5 text-left transition-all hover:bg-[var(--bg-hover)]"
                     style={{
-                      backgroundColor: active ? 'var(--bg-popover)' : 'transparent',
-                      color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                      boxShadow: active ? '0 1px 3px rgba(0,0,0,0.2)' : undefined,
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
                     }}
                   >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: DIALECT_META[d].dot }}
-                    />
-                    <span>{DIALECT_META[d].label}</span>
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105"
+                      style={{
+                        backgroundColor: `${card.accent}1a`,
+                        border: `1px solid ${card.accent}33`,
+                      }}
+                    >
+                      <EngineGlyph dialect={card.dialect} accent={card.accent} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold">{card.label}</div>
+                      <div
+                        className="mt-0.5 truncate text-[11px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {card.portHint}
+                      </div>
+                    </div>
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
           </div>
-
-          <div>
-            <label
-              htmlFor="conn-name"
-              className="mb-1 block text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {t.connectionName}
-            </label>
-            <input
-              id="conn-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={`Local ${DIALECT_META[dialect].label}`}
-              className="w-full rounded-lg px-3 py-1.5 text-xs"
-              style={inputStyle}
-            />
-          </div>
-
-          {dialect === 'sqlite' ? (
-            <div className="space-y-2.5">
-              <label
-                htmlFor="conn-sqlite-path"
-                className="mb-1 block text-xs font-medium"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {t.sqliteFileLabel}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="conn-sqlite-path"
-                  type="text"
-                  value={sqlitePath}
-                  onChange={(e) => setSqlitePath(e.target.value)}
-                  placeholder="D:/data/app.sqlite"
-                  className="flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                  style={inputStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleBrowseSqlite()}
-                  className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                  style={inputStyle}
-                >
-                  {t.browseFile}
-                </button>
-              </div>
-              <label
-                className="flex items-center gap-2 text-xs"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <input
-                  type="checkbox"
-                  checked={readOnly}
-                  onChange={(e) => setReadOnly(e.target.checked)}
-                />
-                {t.readOnlyMode}
-              </label>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="col-span-2">
-                  <label
-                    htmlFor="conn-host"
-                    className="mb-1 block text-xs font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {t.hostInstanceLabel}
-                  </label>
-                  <input
-                    id="conn-host"
-                    type="text"
-                    value={host}
-                    onChange={(e) => setHost(e.target.value)}
-                    placeholder={
-                      dialect === 'mssql' ? 'localhost or .\\SQLEXPRESS' : '127.0.0.1'
-                    }
-                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="conn-port"
-                    className="mb-1 block text-xs font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {t.portLabel}
-                  </label>
-                  <input
-                    id="conn-port"
-                    type="number"
-                    value={port}
-                    onChange={(e) => setPort(e.target.value)}
-                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="conn-db"
-                  className="mb-1 block text-xs font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {t.defaultDatabaseLabel}
-                </label>
-                <input
-                  id="conn-db"
-                  type="text"
-                  value={database}
-                  onChange={(e) => setDatabase(e.target.value)}
-                  placeholder={
-                    dialect === 'mssql'
-                      ? 'master'
-                      : dialect === 'postgres'
-                        ? 'postgres'
-                        : 'optional_db_name'
-                  }
-                  className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                  style={inputStyle}
-                />
-              </div>
-
-              {dialect === 'mssql' && (
-                <div>
-                  <span
-                    className="mb-1 block text-xs font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {t.authenticationLabel}
-                  </span>
-                  <CustomSelect
-                    value={authType}
-                    ariaLabel={t.authenticationLabel}
-                    minWidth="100%"
-                    options={[
-                      { value: 'sql', label: t.authSqlLogin },
-                      { value: 'windows', label: t.authWindowsIntegrated },
-                      { value: 'ntlm', label: t.authNtlmDomain },
-                    ]}
-                    onChange={(val) => setAuthType(val as MssqlAuthType)}
-                  />
-                </div>
-              )}
-
-              {!(dialect === 'mssql' && authType === 'windows') && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="conn-user"
-                      className="mb-1 block text-xs font-medium"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {t.usernameLabel}
-                    </label>
-                    <input
-                      id="conn-user"
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="conn-pass"
-                      className="mb-1 block text-xs font-medium"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {t.passwordLabel} {editing?.hasPassword ? t.encryptedDpapiHint : ''}
-                    </label>
-                    <input
-                      id="conn-pass"
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={
-                        editing?.hasPassword ? t.keepStoredPasswordPlaceholder : ''
-                      }
-                      className="w-full rounded-lg px-3 py-1.5 text-xs"
-                      style={inputStyle}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {dialect === 'mssql' && authType === 'ntlm' && (
-                <div>
-                  <label
-                    htmlFor="conn-domain"
-                    className="mb-1 block text-xs font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {t.windowsDomainLabel}
-                  </label>
-                  <input
-                    id="conn-domain"
-                    type="text"
-                    value={domain}
-                    onChange={(e) => setDomain(e.target.value)}
-                    placeholder="CORP"
-                    className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
-                    style={inputStyle}
-                  />
-                </div>
-              )}
-
-              <label
-                className="flex items-center gap-2 text-xs"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <input
-                  type="checkbox"
-                  checked={ssl}
-                  onChange={(e) => setSsl(e.target.checked)}
-                />
-                {t.useSslTls}
-              </label>
-            </>
-          )}
-
-          {testResult && (
+        ) : (
+          /* STEP 2: DBX-Style Horizontal Connection Form */
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
+            {/* Sub-Tabs Bar (Koneksi | TLS/SSL | Lanjutan) */}
             <div
-              role="status"
-              className="rounded-xl px-3.5 py-2 text-xs"
-              style={{
-                backgroundColor: testResult.ok
-                  ? 'rgba(52, 211, 153, 0.1)'
-                  : 'rgba(248, 113, 113, 0.1)',
-                border: `1px solid ${
-                  testResult.ok
-                    ? 'rgba(52, 211, 153, 0.35)'
-                    : 'rgba(248, 113, 113, 0.35)'
-                }`,
-                color: testResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
-              }}
+              className="border-b px-5 pb-3"
+              style={{ borderColor: 'var(--border-hairline)' }}
             >
-              {testResult.text}
-            </div>
-          )}
-
-          <div
-            className="flex items-center justify-between border-t pt-3.5"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                disabled={testing}
-                onClick={() => void handleTest()}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                style={inputStyle}
+              <div
+                className="inline-flex items-center gap-1 rounded-lg p-0.5"
+                style={{ backgroundColor: 'var(--bg-app)' }}
+                role="tablist"
               >
-                {testing ? t.testingConnection : t.testConnection}
-              </button>
-              {editing && (
+                {(
+                  [
+                    { id: 'connection', label: t.tabConnection },
+                    { id: 'ssl', label: t.tabTlsSsl },
+                    { id: 'advanced', label: t.tabAdvanced },
+                  ] as const
+                ).map((tab) => {
+                  const active = formTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFormTab(tab.id)}
+                      className="rounded-md px-3 py-1 text-xs font-medium transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-control)' : 'transparent',
+                        border: active
+                          ? '1px solid var(--border-strong)'
+                          : '1px solid transparent',
+                        color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Form Body */}
+            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+              {formTab === 'connection' && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => void handleDuplicate()}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                    style={inputStyle}
-                  >
-                    {t.duplicateBtn}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete()}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors"
-                    style={{
-                      backgroundColor: 'rgba(248, 113, 113, 0.12)',
-                      color: 'var(--status-err)',
-                    }}
-                  >
-                    {t.deleteBtn}
-                  </button>
+                  {/* URL (optional) */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <label
+                      htmlFor="conn-url-input"
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.urlOptionalLabel}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        id="conn-url-input"
+                        type="text"
+                        value={urlInput}
+                        onChange={(e) => setUrlInput(e.target.value)}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData('text');
+                          if (pasted) {
+                            setTimeout(() => handleApplyUrl(pasted), 0);
+                          }
+                        }}
+                        placeholder={engineMeta.urlPlaceholder}
+                        className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                        style={fieldStyle}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleApplyUrl(urlInput)}
+                        title={t.parseUrlTooltip}
+                        aria-label={t.parseUrlTooltip}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+                        style={fieldStyle}
+                      >
+                        <Link2 className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Generated Connection URL */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <span
+                      className="text-xs font-medium leading-snug"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.generatedUrlLabel}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        readOnly
+                        aria-label={t.generatedUrlLabel}
+                        value={generatedUrl}
+                        className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                        style={{
+                          ...fieldStyle,
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyGeneratedUrl()}
+                        title={t.copyUrlTooltip}
+                        aria-label={t.copyUrlTooltip}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+                        style={fieldStyle}
+                      >
+                        {copiedUrl ? (
+                          <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-ok)' }} />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Name */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <label
+                      htmlFor="conn-name"
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.nameShortLabel}
+                    </label>
+                    <input
+                      id="conn-name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t.nameAutoPlaceholder}
+                      className="w-full rounded-lg px-3 py-1.5 text-xs"
+                      style={fieldStyle}
+                    />
+                  </div>
+
+                  {/* Type (click pencil or bar to switch database engine in Step 1) */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.typeShortLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStep('pick-engine')}
+                      title={t.changeEngineTooltip}
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={fieldStyle}
+                    >
+                      <span className="flex items-center gap-2">
+                        <EngineGlyph
+                          dialect={dialect}
+                          accent={engineMeta.accent}
+                          size="sm"
+                        />
+                        <span>{engineMeta.label}</span>
+                      </span>
+                      <Pencil className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                    </button>
+                  </div>
+
+                  {/* Color Swatches */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.colorShortLabel}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {COLOR_SWATCHES.map((sw) => {
+                        const selected = color === sw.hex;
+                        return (
+                          <button
+                            key={sw.id}
+                            type="button"
+                            aria-label={`Color ${sw.label}`}
+                            onClick={() => setColor(sw.hex)}
+                            className="flex h-6 w-6 items-center justify-center rounded-full transition-transform hover:scale-110"
+                            style={{
+                              backgroundColor: sw.hex ?? 'var(--bg-control)',
+                              border: sw.hex
+                                ? '2px solid transparent'
+                                : '1.5px solid var(--border-strong)',
+                              boxShadow: selected
+                                ? '0 0 0 2px var(--bg-popover), 0 0 0 4px var(--accent)'
+                                : undefined,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {dialect === 'sqlite' ? (
+                    <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                      <label
+                        htmlFor="conn-sqlite-path"
+                        className="text-xs font-medium"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t.sqliteFileLabel}
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          id="conn-sqlite-path"
+                          type="text"
+                          value={sqlitePath}
+                          onChange={(e) => setSqlitePath(e.target.value)}
+                          placeholder="D:/data/app.sqlite"
+                          className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                          style={fieldStyle}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleBrowseSqlite()}
+                          className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                          style={fieldStyle}
+                        >
+                          {t.browseFile}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {dialect === 'mssql' && (
+                        <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                          <span
+                            className="text-xs font-medium"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {t.authenticationLabel}
+                          </span>
+                          <CustomSelect
+                            value={authType}
+                            ariaLabel={t.authenticationLabel}
+                            minWidth="100%"
+                            options={[
+                              { value: 'sql', label: t.authSqlLogin },
+                              { value: 'windows', label: t.authWindowsIntegrated },
+                              { value: 'ntlm', label: t.authNtlmDomain },
+                            ]}
+                            onChange={(val) => setAuthType(val as MssqlAuthType)}
+                          />
+                        </div>
+                      )}
+
+                      {/* Host + Port side-by-side on one clean row */}
+                      <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                        <label
+                          htmlFor="conn-host"
+                          className="text-xs font-medium"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {t.hostShortLabel}
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            id="conn-host"
+                            type="text"
+                            value={host}
+                            onChange={(e) => setHost(e.target.value)}
+                            placeholder={
+                              dialect === 'mssql' ? 'localhost or .\\SQLEXPRESS' : '127.0.0.1'
+                            }
+                            className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                            style={fieldStyle}
+                          />
+                          <input
+                            id="conn-port"
+                            type="number"
+                            aria-label={t.portLabel}
+                            value={port}
+                            onChange={(e) => setPort(e.target.value)}
+                            placeholder={String(DEFAULT_PORTS[dialect])}
+                            className="w-28 shrink-0 rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                            style={fieldStyle}
+                          />
+                        </div>
+                      </div>
+
+                      {!(dialect === 'mssql' && authType === 'windows') && (
+                        <>
+                          {/* User */}
+                          <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                            <label
+                              htmlFor="conn-user"
+                              className="text-xs font-medium"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {t.userShortLabel}
+                            </label>
+                            <input
+                              id="conn-user"
+                              type="text"
+                              value={username}
+                              onChange={(e) => setUsername(e.target.value)}
+                              className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                              style={fieldStyle}
+                            />
+                          </div>
+
+                          {/* Password with Eye Reveal + Save Password Checkbox */}
+                          <div className="grid grid-cols-[140px_1fr] items-start gap-3">
+                            <label
+                              htmlFor="conn-pass"
+                              className="pt-1.5 text-xs font-medium"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {t.passwordLabel}
+                            </label>
+                            <div className="space-y-2">
+                              <div className="relative flex items-center">
+                                <input
+                                  id="conn-pass"
+                                  type={showPassword ? 'text' : 'password'}
+                                  value={password}
+                                  onChange={(e) => setPassword(e.target.value)}
+                                  placeholder={
+                                    editing?.hasPassword
+                                      ? t.keepStoredPasswordPlaceholder
+                                      : ''
+                                  }
+                                  className="w-full rounded-lg py-1.5 pr-9 pl-3 text-xs"
+                                  style={fieldStyle}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPassword((v) => !v)}
+                                  aria-label={
+                                    showPassword
+                                      ? t.hidePasswordTooltip
+                                      : t.showPasswordTooltip
+                                  }
+                                  title={
+                                    showPassword
+                                      ? t.hidePasswordTooltip
+                                      : t.showPasswordTooltip
+                                  }
+                                  className="absolute right-2 rounded p-1 transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  {showPassword ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
+
+                              <label
+                                className="inline-flex cursor-pointer items-center gap-2 text-xs"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={savePassword}
+                                  onChange={(e) => setSavePassword(e.target.checked)}
+                                  className="accent-[var(--accent)]"
+                                />
+                                <span>{t.savePasswordCheck}</span>
+                              </label>
+                            </div>
+                          </div>
+                        </>
+                      )}
+
+                      {dialect === 'mssql' && authType === 'ntlm' && (
+                        <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                          <label
+                            htmlFor="conn-domain"
+                            className="text-xs font-medium"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {t.windowsDomainLabel}
+                          </label>
+                          <input
+                            id="conn-domain"
+                            type="text"
+                            value={domain}
+                            onChange={(e) => setDomain(e.target.value)}
+                            placeholder="CORP"
+                            className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                            style={fieldStyle}
+                          />
+                        </div>
+                      )}
+
+                      {/* Database */}
+                      <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                        <label
+                          htmlFor="conn-db"
+                          className="text-xs font-medium"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {t.databaseShortLabel}
+                        </label>
+                        <input
+                          id="conn-db"
+                          type="text"
+                          value={database}
+                          onChange={(e) => setDatabase(e.target.value)}
+                          placeholder={t.optionalPlaceholder}
+                          className="w-full rounded-lg px-3 py-1.5 text-xs font-mono-tabular"
+                          style={fieldStyle}
+                        />
+                      </div>
+                    </>
+                  )}
                 </>
               )}
+
+              {formTab === 'ssl' && (
+                <div className="space-y-3 py-1">
+                  {dialect === 'sqlite' ? (
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      SQLite accesses local files directly and does not use network TLS / SSL sockets.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={ssl}
+                          onChange={(e) => setSsl(e.target.checked)}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{t.useSslTls}</span>
+                      </label>
+                      <p
+                        className="text-xs leading-relaxed"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {t.tlsTabDescription}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {formTab === 'advanced' && (
+                <div className="space-y-4 py-1">
+                  {dialect === 'sqlite' && (
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={readOnly}
+                        onChange={(e) => setReadOnly(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>{t.readOnlyMode}</span>
+                    </label>
+                  )}
+
+                  <div
+                    className="flex items-start gap-2.5 rounded-xl p-3 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <ShieldCheck
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      style={{ color: 'var(--status-ok)' }}
+                    />
+                    <span className="leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      {t.dpapiSecurityNote}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {testResult && (
+                <div
+                  role="status"
+                  className="rounded-xl px-3.5 py-2 text-xs"
+                  style={{
+                    backgroundColor: testResult.ok
+                      ? 'rgba(52, 211, 153, 0.1)'
+                      : 'rgba(248, 113, 113, 0.1)',
+                    border: `1px solid ${
+                      testResult.ok
+                        ? 'rgba(52, 211, 153, 0.35)'
+                        : 'rgba(248, 113, 113, 0.35)'
+                    }`,
+                    color: testResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
+                  }}
+                >
+                  {testResult.text}
+                </div>
+              )}
             </div>
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={closeConnectionModal}
-                className="rounded-lg px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                {saving ? t.savingConnection : t.saveConnectionBtn}
-              </button>
+            {/* Bottom Action Footer (← Back | Duplicate/Delete | Test | Save & Connect) */}
+            <div
+              className="flex items-center justify-between border-t px-5 py-3.5"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStep('pick-engine')}
+                  className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={fieldStyle}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{t.backBtn}</span>
+                </button>
+
+                {editing && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleDuplicate()}
+                      className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={fieldStyle}
+                    >
+                      {t.duplicateBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete()}
+                      className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors"
+                      style={{
+                        backgroundColor: 'rgba(248, 113, 113, 0.12)',
+                        color: 'var(--status-err)',
+                      }}
+                    >
+                      {t.deleteBtn}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={() => void handleTest()}
+                  className="rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  style={fieldStyle}
+                >
+                  {testing ? t.testingConnection : t.testShortBtn}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  {saving ? t.savingConnection : t.saveAndConnectBtn}
+                </button>
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        )}
       </div>
     </div>
   );

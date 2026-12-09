@@ -60,6 +60,22 @@ export function ObjectExplorer(): React.JSX.Element {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const prevConnIdsRef = useRef<Set<string>>(new Set(connections.map((c) => c.id)));
+
+  useEffect(() => {
+    const prev = prevConnIdsRef.current;
+    const newlyAdded = connections.filter((c) => !prev.has(c.id));
+    if (newlyAdded.length > 0) {
+      setExpanded((curr) => {
+        const next = { ...curr };
+        for (const c of newlyAdded) {
+          next[`conn:${c.id}`] = true;
+        }
+        return next;
+      });
+    }
+    prevConnIdsRef.current = new Set(connections.map((c) => c.id));
+  }, [connections]);
 
   useEffect(() => {
     if (!menu) return;
@@ -279,7 +295,7 @@ export function ObjectExplorer(): React.JSX.Element {
                     )}
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: DIALECT_DOT[conn.dialect] }}
+                      style={{ backgroundColor: conn.color || DIALECT_DOT[conn.dialect] }}
                     />
                     <span className="truncate">{conn.name}</span>
                   </button>

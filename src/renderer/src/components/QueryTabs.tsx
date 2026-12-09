@@ -65,7 +65,9 @@ export function QueryTabs(): React.JSX.Element {
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const conn = connections.find((c) => c.id === tab.connectionId);
-          const iconColor = conn ? DIALECT_ICON_COLOR[conn.dialect] : '#60a5fa';
+          const iconColor = conn
+            ? conn.color || DIALECT_ICON_COLOR[conn.dialect]
+            : '#60a5fa';
           const displayTitle = tab.title.endsWith('.sql') ? tab.title : `${tab.title}.sql`;
 
           return (

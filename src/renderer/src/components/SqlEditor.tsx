@@ -222,7 +222,7 @@ export function SqlEditor(): React.JSX.Element {
     value: c.id,
     label: c.name,
     badge: c.dialect.toUpperCase(),
-    dotColor: DIALECT_DOT[c.dialect],
+    dotColor: c.color || DIALECT_DOT[c.dialect],
   }));
 
   const dbSet = new Set(availableDbs);
