@@ -1,0 +1,149 @@
+export type DbDialect = 'mssql' | 'postgres' | 'mysql' | 'sqlite';
+
+export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
+
+export type RowLimitOption = 1000 | 5000 | 50000 | null;
+
+export type ScriptKind = 'SELECT_TOP_1000' | 'CREATE' | 'INSERT' | 'SELECT';
+
+export interface ConnectionProfile {
+  id: string;
+  name: string;
+  dialect: DbDialect;
+  host?: string;
+  port?: number;
+  database: string;
+  username?: string;
+  domain?: string;
+  authType?: MssqlAuthType;
+  ssl?: boolean;
+  sqlitePath?: string;
+  readOnly?: boolean;
+  hasPassword: boolean;
+  color?: string;
+  updatedAt: string;
+}
+
+export interface ConnectionInput extends Omit<ConnectionProfile, 'id' | 'hasPassword' | 'updatedAt'> {
+  id?: string;
+  password?: string;
+  keepExistingPassword?: boolean;
+}
+
+export interface ForeignKeyRef {
+  constraintName: string;
+  referencedSchema: string;
+  referencedTable: string;
+  referencedColumn: string;
+}
+
+export interface ColumnMeta {
+  name: string;
+  dataType: string;
+  nullable?: boolean;
+  isPrimaryKey?: boolean;
+  foreignKey?: ForeignKeyRef;
+}
+
+export type CellValue = string | number | boolean | null;
+
+export interface BatchResultSet {
+  index: number;
+  columns: ColumnMeta[];
+  rows: CellValue[][];
+  truncated: boolean;
+  elapsedMs: number;
+  sourceTable?: {
+    schema: string;
+    table: string;
+  };
+}
+
+export interface QueryMessage {
+  level: 'info' | 'notice' | 'warning' | 'error';
+  text: string;
+  line?: number;
+  batchIndex?: number;
+  timestamp: string;
+}
+
+export interface QueryExecutionRequest {
+  tabId: string;
+  connectionId: string;
+  database?: string;
+  sql: string;
+  selectionStartLine?: number;
+  rowLimit: RowLimitOption;
+}
+
+export interface QueryExecutionResult {
+  resultSets: BatchResultSet[];
+  messages: QueryMessage[];
+  totalAffectedRows: number;
+  totalElapsedMs: number;
+  hasOpenTransaction: boolean;
+  activeDatabase?: string;
+  cancelled?: boolean;
+}
+
+export interface SchemaObjectSummary {
+  schema: string;
+  name: string;
+  kind: 'table' | 'view' | 'procedure' | 'function';
+}
+
+export interface OpenTabDraft {
+  id: string;
+  title: string;
+  connectionId: string | null;
+  database: string | null;
+  sql: string;
+  filePath: string | null;
+  isDirty: boolean;
+  orderIndex: number;
+}
+
+export interface DbVoltApi {
+  connections: {
+    list(): Promise<ConnectionProfile[]>;
+    save(input: ConnectionInput): Promise<ConnectionProfile>;
+    delete(id: string): Promise<void>;
+    test(input: ConnectionInput): Promise<{ ok: true; serverVersion: string }>;
+    pickSqliteFile(): Promise<string | null>;
+  };
+  explorer: {
+    listDatabases(connectionId: string): Promise<string[]>;
+    listSchemas(connectionId: string, database: string): Promise<string[]>;
+    listObjects(connectionId: string, database: string, schema: string): Promise<SchemaObjectSummary[]>;
+    listColumns(connectionId: string, database: string, schema: string, table: string): Promise<ColumnMeta[]>;
+    scriptObject(args: {
+      connectionId: string;
+      database: string;
+      schema: string;
+      name: string;
+      kind: SchemaObjectSummary['kind'];
+      scriptKind: ScriptKind;
+    }): Promise<string>;
+    peekForeignKeyRow(args: {
+      connectionId: string;
+      database: string;
+      schema: string;
+      table: string;
+      column: string;
+      value: CellValue;
+    }): Promise<BatchResultSet>;
+  };
+  query: {
+    execute(req: QueryExecutionRequest): Promise<QueryExecutionResult>;
+    cancel(tabId: string): Promise<void>;
+    closeTabSession(tabId: string): Promise<void>;
+  };
+  tabs: {
+    listDrafts(): Promise<OpenTabDraft[]>;
+    saveDrafts(tabs: OpenTabDraft[]): Promise<void>;
+  };
+  files: {
+    openSql(): Promise<{ filePath: string; content: string } | null>;
+    saveSql(args: { filePath?: string | null; content: string }): Promise<string | null>;
+  };
+}

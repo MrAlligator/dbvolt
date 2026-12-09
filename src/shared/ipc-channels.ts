@@ -1,0 +1,24 @@
+export const IPC_CHANNELS = {
+  CONNECTIONS_LIST: 'connections:list',
+  CONNECTIONS_SAVE: 'connections:save',
+  CONNECTIONS_DELETE: 'connections:delete',
+  CONNECTIONS_TEST: 'connections:test',
+  CONNECTIONS_PICK_SQLITE: 'connections:pickSqlite',
+
+  EXPLORER_LIST_DATABASES: 'explorer:listDatabases',
+  EXPLORER_LIST_SCHEMAS: 'explorer:listSchemas',
+  EXPLORER_LIST_OBJECTS: 'explorer:listObjects',
+  EXPLORER_LIST_COLUMNS: 'explorer:listColumns',
+  EXPLORER_SCRIPT_OBJECT: 'explorer:scriptObject',
+  EXPLORER_PEEK_FK_ROW: 'explorer:peekForeignKeyRow',
+
+  QUERY_EXECUTE: 'query:execute',
+  QUERY_CANCEL: 'query:cancel',
+  QUERY_CLOSE_TAB_SESSION: 'query:closeTabSession',
+
+  TABS_LIST_DRAFTS: 'tabs:listDrafts',
+  TABS_SAVE_DRAFTS: 'tabs:saveDrafts',
+
+  FILES_OPEN_SQL: 'files:openSql',
+  FILES_SAVE_SQL: 'files:saveSql',
+} as const;
