@@ -1,0 +1,168 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { SessionManager } from './db/session-manager';
+import { registerIpcHandlers } from './ipc';
+import { createElectronCredentialVault } from './security/credential-vault';
+import { ConfigStore } from './store/config-store';
+
+let mainWindow: BrowserWindow | null = null;
+let store: ConfigStore | null = null;
+let sessions: SessionManager | null = null;
+let allowForceClose = false;
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'DBVolt',
+    backgroundColor: '#0f1117',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  win.webContents.on('will-navigate', (event, url) => {
+    const devUrl = process.env['ELECTRON_RENDERER_URL'];
+    if (devUrl && url.startsWith(devUrl)) {
+      return;
+    }
+    if (url.startsWith('file://')) {
+      return;
+    }
+    event.preventDefault();
+  });
+
+  win.on('close', (event) => {
+    if (allowForceClose || !sessions) {
+      return;
+    }
+    const openTxTabs = sessions.getOpenTransactionTabIds();
+    if (openTxTabs.length === 0) {
+      return;
+    }
+
+    event.preventDefault();
+    void (async () => {
+      const choice = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Rollback & Exit', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Uncommitted Database Transaction',
+        message: `${openTxTabs.length} query tab(s) still have an uncommitted transaction.`,
+        detail:
+          'Closing DBVolt will automatically ROLLBACK those open transactions so database locks are released.',
+      });
+      if (choice.response === 0) {
+        allowForceClose = true;
+        await sessions?.disposeAll();
+        win.close();
+      }
+    })();
+  });
+
+  const devRendererUrl = process.env['ELECTRON_RENDERER_URL'];
+  if (devRendererUrl) {
+    void win.loadURL(devRendererUrl);
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'));
+  }
+
+  return win;
+}
+
+void app.whenReady().then(() => {
+  const configPath = join(app.getPath('userData'), 'config.sqlite');
+  store = new ConfigStore(configPath, createElectronCredentialVault());
+  sessions = new SessionManager(store);
+
+  registerIpcHandlers(ipcMain, {
+    store,
+    sessions,
+    async pickSqliteFile(): Promise<string | null> {
+      const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
+      const res = parent
+        ? await dialog.showOpenDialog(parent, {
+            title: 'Select SQLite Database File',
+            properties: ['openFile'],
+            filters: [
+              { name: 'SQLite Database', extensions: ['sqlite', 'sqlite3', 'db', 'db3'] },
+              { name: 'All Files', extensions: ['*'] },
+            ],
+          })
+        : await dialog.showOpenDialog({
+            title: 'Select SQLite Database File',
+            properties: ['openFile'],
+          });
+      if (res.canceled || res.filePaths.length === 0) {
+        return null;
+      }
+      return res.filePaths[0];
+    },
+    async openSqlFile(): Promise<{ filePath: string; content: string } | null> {
+      const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
+      const opts: Electron.OpenDialogOptions = {
+        title: 'Open SQL Script',
+        properties: ['openFile'],
+        filters: [
+          { name: 'SQL Scripts', extensions: ['sql'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      };
+      const res = parent
+        ? await dialog.showOpenDialog(parent, opts)
+        : await dialog.showOpenDialog(opts);
+      if (res.canceled || res.filePaths.length === 0) {
+        return null;
+      }
+      const filePath = res.filePaths[0];
+      const content = await readFile(filePath, 'utf8');
+      return { filePath, content };
+    },
+    async saveSqlFile(args: { filePath?: string | null; content: string }): Promise<string | null> {
+      let targetPath = args.filePath ?? null;
+      if (!targetPath) {
+        const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
+        const opts: Electron.SaveDialogOptions = {
+          title: 'Save SQL Script',
+          defaultPath: 'query.sql',
+          filters: [
+            { name: 'SQL Scripts', extensions: ['sql'] },
+            { name: 'All Files', extensions: ['*'] },
+          ],
+        };
+        const res = parent
+          ? await dialog.showSaveDialog(parent, opts)
+          : await dialog.showSaveDialog(opts);
+        if (res.canceled || !res.filePath) {
+          return null;
+        }
+        targetPath = res.filePath;
+      }
+      await writeFile(targetPath, args.content, 'utf8');
+      return targetPath;
+    },
+  });
+
+  mainWindow = createMainWindow();
+});
+
+app.on('window-all-closed', () => {
+  void (async () => {
+    try {
+      await sessions?.disposeAll();
+    } finally {
+      store?.close();
+      app.quit();
+    }
+  })();
+});

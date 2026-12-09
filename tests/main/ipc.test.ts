@@ -1,0 +1,122 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionManager } from '../../src/main/db/session-manager';
+import { registerIpcHandlers } from '../../src/main/ipc';
+import type { CredentialVault } from '../../src/main/security/credential-vault';
+import { ConfigStore } from '../../src/main/store/config-store';
+import { IPC_CHANNELS } from '../../src/shared/ipc-channels';
+
+const testVault: CredentialVault = {
+  encrypt: (s) => `enc:${Buffer.from(s, 'utf8').toString('base64')}`,
+  decrypt: (b) => Buffer.from(b.replace(/^enc:/, ''), 'base64').toString('utf8'),
+};
+
+describe('registerIpcHandlers', () => {
+  let tempDir: string;
+  let store: ConfigStore;
+  let sessions: SessionManager;
+  let handlers: Map<string, (...args: unknown[]) => Promise<unknown>>;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'dbvolt-ipc-'));
+    store = new ConfigStore(join(tempDir, 'config.sqlite'), testVault);
+    sessions = new SessionManager(store);
+    handlers = new Map();
+
+    const fakeIpcMain = {
+      handle(channel: string, fn: (_evt: unknown, ...args: unknown[]) => unknown) {
+        handlers.set(channel, async (...args: unknown[]) => fn({}, ...args));
+      },
+    };
+
+    registerIpcHandlers(fakeIpcMain, {
+      store,
+      sessions,
+      pickSqliteFile: vi.fn(async () => 'D:/sample.sqlite'),
+      openSqlFile: vi.fn(async () => ({ filePath: 'D:/q.sql', content: 'SELECT 1;' })),
+      saveSqlFile: vi.fn(async () => 'D:/saved.sql'),
+    });
+  });
+
+  afterEach(async () => {
+    await sessions.disposeAll();
+    store.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('handles connection CRUD without leaking encrypted password fields over IPC', async () => {
+    const saveFn = handlers.get(IPC_CHANNELS.CONNECTIONS_SAVE)!;
+    const listFn = handlers.get(IPC_CHANNELS.CONNECTIONS_LIST)!;
+
+    const created = (await saveFn({
+      name: 'My PG',
+      dialect: 'postgres',
+      host: 'localhost',
+      port: 5432,
+      database: 'mydb',
+      username: 'postgres',
+      password: 'TopSecretPassword',
+    })) as Record<string, unknown>;
+
+    expect(created.hasPassword).toBe(true);
+    expect('password' in created).toBe(false);
+    expect('encrypted_password' in created).toBe(false);
+
+    const listed = (await listFn()) as Array<Record<string, unknown>>;
+    expect(listed).toHaveLength(1);
+    expect('password' in listed[0]).toBe(false);
+  });
+
+  it('scripts tables via buildTableScript and views via driver.getObjectDefinition, and delegates SQL file dialogs', async () => {
+    const sqliteFile = join(tempDir, 'demo.sqlite');
+    const db = new DatabaseSync(sqliteFile);
+    db.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+      CREATE VIEW v_items AS SELECT id, title FROM items;
+    `);
+    db.close();
+
+    const saveFn = handlers.get(IPC_CHANNELS.CONNECTIONS_SAVE)!;
+    const scriptFn = handlers.get(IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT)!;
+
+    const conn = (await saveFn({
+      name: 'Demo SQLite',
+      dialect: 'sqlite',
+      database: 'main',
+      sqlitePath: sqliteFile,
+    })) as { id: string };
+
+    const top1000 = await scriptFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      name: 'items',
+      kind: 'table',
+      scriptKind: 'SELECT_TOP_1000',
+    });
+    expect(String(top1000)).toContain('SELECT "id", "title"');
+    expect(String(top1000)).toContain('LIMIT 1000;');
+
+    const viewCreate = await scriptFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      name: 'v_items',
+      kind: 'view',
+      scriptKind: 'CREATE',
+    });
+    expect(String(viewCreate)).toContain('CREATE VIEW v_items');
+
+    const opened = await handlers.get(IPC_CHANNELS.FILES_OPEN_SQL)!();
+    expect(opened).toEqual({ filePath: 'D:/q.sql', content: 'SELECT 1;' });
+
+    const savedPath = await handlers.get(IPC_CHANNELS.FILES_SAVE_SQL)!({
+      filePath: null,
+      content: 'SELECT 2;',
+    });
+    expect(savedPath).toBe('D:/saved.sql');
+  });
+});

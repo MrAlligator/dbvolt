@@ -1,0 +1,153 @@
+import { IPC_CHANNELS } from '../shared/ipc-channels';
+import type {
+  CellValue,
+  ConnectionInput,
+  OpenTabDraft,
+  QueryExecutionRequest,
+  SchemaObjectSummary,
+  ScriptKind,
+} from '../shared/types';
+import type { SessionManager } from './db/session-manager';
+import { buildTableScript } from './sql/ddl-scripter';
+import type { ConfigStore } from './store/config-store';
+
+export interface IpcMainLike {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handle(channel: string, listener: (event: unknown, ...args: any[]) => any): void;
+}
+
+export interface IpcDependencies {
+  store: ConfigStore;
+  sessions: SessionManager;
+  pickSqliteFile: () => Promise<string | null>;
+  openSqlFile: () => Promise<{ filePath: string; content: string } | null>;
+  saveSqlFile: (args: { filePath?: string | null; content: string }) => Promise<string | null>;
+}
+
+export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies): void {
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_LIST, async () => {
+    return deps.store.listConnections();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_SAVE, async (_evt, input: ConnectionInput) => {
+    if (input.id) {
+      await deps.sessions.invalidateConnection(input.id);
+    }
+    return deps.store.saveConnection(input);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_DELETE, async (_evt, id: string) => {
+    await deps.sessions.invalidateConnection(id);
+    deps.store.deleteConnection(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_TEST, async (_evt, input: ConnectionInput) => {
+    return deps.sessions.testConnectionInput(input);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_PICK_SQLITE, async () => {
+    return deps.pickSqliteFile();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_LIST_DATABASES, async (_evt, connectionId: string) => {
+    const driver = await deps.sessions.getMetadataDriver(connectionId);
+    return driver.listDatabases();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_LIST_SCHEMAS,
+    async (_evt, connectionId: string, database: string) => {
+      const driver = await deps.sessions.getMetadataDriver(connectionId);
+      return driver.listSchemas(database);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_LIST_OBJECTS,
+    async (_evt, connectionId: string, database: string, schema: string) => {
+      const driver = await deps.sessions.getMetadataDriver(connectionId);
+      return driver.listObjects(database, schema);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_LIST_COLUMNS,
+    async (_evt, connectionId: string, database: string, schema: string, table: string) => {
+      const driver = await deps.sessions.getMetadataDriver(connectionId);
+      return driver.listColumns(database, schema, table);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT,
+    async (
+      _evt,
+      args: {
+        connectionId: string;
+        database: string;
+        schema: string;
+        name: string;
+        kind: SchemaObjectSummary['kind'];
+        scriptKind: ScriptKind;
+      }
+    ) => {
+      const driver = await deps.sessions.getMetadataDriver(args.connectionId);
+      if (args.kind === 'table' || args.scriptKind === 'SELECT_TOP_1000' || args.scriptKind === 'SELECT') {
+        if (args.kind === 'table' || args.kind === 'view') {
+          const cols = await driver.listColumns(args.database, args.schema, args.name);
+          return buildTableScript(driver.dialect, args.schema, args.name, cols, args.scriptKind);
+        }
+      }
+      return driver.getObjectDefinition(args.database, args.schema, args.name, args.kind);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_PEEK_FK_ROW,
+    async (
+      _evt,
+      args: {
+        connectionId: string;
+        database: string;
+        schema: string;
+        table: string;
+        column: string;
+        value: CellValue;
+      }
+    ) => {
+      const driver = await deps.sessions.getMetadataDriver(args.connectionId);
+      return driver.peekRowByColumn(args.database, args.schema, args.table, args.column, args.value);
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_EXECUTE, async (_evt, req: QueryExecutionRequest) => {
+    return deps.sessions.executeTabQuery(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_CANCEL, async (_evt, tabId: string) => {
+    await deps.sessions.cancelTabQuery(tabId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_CLOSE_TAB_SESSION, async (_evt, tabId: string) => {
+    await deps.sessions.closeTabSession(tabId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TABS_LIST_DRAFTS, async () => {
+    return deps.store.listTabDrafts();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TABS_SAVE_DRAFTS, async (_evt, tabs: OpenTabDraft[]) => {
+    deps.store.saveTabDrafts(tabs);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.FILES_OPEN_SQL, async () => {
+    return deps.openSqlFile();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.FILES_SAVE_SQL,
+    async (_evt, args: { filePath?: string | null; content: string }) => {
+      return deps.saveSqlFile(args);
+    }
+  );
+}

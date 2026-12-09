@@ -1,0 +1,40 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { IPC_CHANNELS } from '../shared/ipc-channels';
+import type { DbVoltApi } from '../shared/types';
+
+const api: DbVoltApi = {
+  connections: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_LIST),
+    save: (input) => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_SAVE, input),
+    delete: (id) => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_DELETE, id),
+    test: (input) => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_TEST, input),
+    pickSqliteFile: () => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_PICK_SQLITE),
+  },
+  explorer: {
+    listDatabases: (connectionId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_DATABASES, connectionId),
+    listSchemas: (connectionId, database) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_SCHEMAS, connectionId, database),
+    listObjects: (connectionId, database, schema) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_OBJECTS, connectionId, database, schema),
+    listColumns: (connectionId, database, schema, table) =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_COLUMNS, connectionId, database, schema, table),
+    scriptObject: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT, args),
+    peekForeignKeyRow: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_PEEK_FK_ROW, args),
+  },
+  query: {
+    execute: (req) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXECUTE, req),
+    cancel: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_CANCEL, tabId),
+    closeTabSession: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_CLOSE_TAB_SESSION, tabId),
+  },
+  tabs: {
+    listDrafts: () => ipcRenderer.invoke(IPC_CHANNELS.TABS_LIST_DRAFTS),
+    saveDrafts: (tabs) => ipcRenderer.invoke(IPC_CHANNELS.TABS_SAVE_DRAFTS, tabs),
+  },
+  files: {
+    openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_SQL),
+    saveSql: (args) => ipcRenderer.invoke(IPC_CHANNELS.FILES_SAVE_SQL, args),
+  },
+};
+
+contextBridge.exposeInMainWorld('dbvolt', api);
