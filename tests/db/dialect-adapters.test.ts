@@ -412,6 +412,75 @@ describe('PostgresDriver', () => {
       await s.rollbackAndClose();
     }
   });
+
+  it('includes procedures, functions, and column nullability in Postgres getDatabaseSchemaBundle', async () => {
+    const driver = new PostgresDriver(
+      {
+        id: 'pg-bundle',
+        name: 'PG Bundle',
+        dialect: 'postgres',
+        host: '127.0.0.1',
+        port: 5432,
+        database: 'appdb',
+        username: 'postgres',
+        hasPassword: false,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+      undefined,
+      {
+        createPool: () => {
+          const p = new EventEmitter() as EventEmitter & {
+            connect: () => Promise<PgClientLike>;
+            query: (sql: string) => Promise<{ rows: unknown[] }>;
+            end: () => Promise<void>;
+          };
+          p.connect = async () => {
+            throw new Error('unexpected connect');
+          };
+          p.query = async (sql: string) => {
+            if (sql.includes('pg_catalog.pg_class')) {
+              return {
+                rows: [
+                  {
+                    schema_name: 'public',
+                    obj_name: 'orders',
+                    obj_kind: 'r',
+                    col_name: 'order_id',
+                    data_type: 'bigint',
+                    is_nullable: false,
+                  },
+                ],
+              };
+            }
+            if (sql.includes('pg_catalog.pg_proc')) {
+              return {
+                rows: [
+                  { schema_name: 'public', obj_name: 'sp_close_month', pro_kind: 'p' },
+                  { schema_name: 'public', obj_name: 'fn_tax_rate', pro_kind: 'f' },
+                ],
+              };
+            }
+            return { rows: [] };
+          };
+          p.end = async () => undefined;
+          return p;
+        },
+      }
+    );
+
+    const bundle = await driver.getDatabaseSchemaBundle('appdb');
+    expect(bundle.objects.map((o) => `${o.kind}:${o.name}`)).toEqual([
+      'table:orders',
+      'procedure:sp_close_month',
+      'function:fn_tax_rate',
+    ]);
+    expect(bundle.objects[0].columns[0]).toMatchObject({
+      name: 'order_id',
+      dataType: 'bigint',
+      nullable: false,
+    });
+    await driver.closePool();
+  });
 });
 
 describe('MysqlDriver', () => {
@@ -528,5 +597,70 @@ describe('MysqlDriver', () => {
     });
     expect(out.messages[0].line).toBe(44);
     await session.rollbackAndClose();
+  });
+
+  it('includes procedures, functions, and full COLUMN_TYPE in MySQL getDatabaseSchemaBundle', async () => {
+    const driver = new MysqlDriver(
+      {
+        id: 'mysql-bundle',
+        name: 'MySQL Bundle',
+        dialect: 'mysql',
+        host: '127.0.0.1',
+        port: 3306,
+        database: 'shop',
+        username: 'root',
+        hasPassword: false,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+      undefined,
+      {
+        createConnection: async () => ({
+          threadId: 909,
+          query: async (q: unknown) => {
+            const sql = typeof q === 'string' ? q : (q as { sql: string }).sql;
+            if (sql.includes('INFORMATION_SCHEMA.TABLES')) {
+              return [
+                [
+                  {
+                    obj_name: 'products',
+                    obj_type: 'BASE TABLE',
+                    col_name: 'sku',
+                    data_type: 'varchar(64)',
+                    is_nullable: 'NO',
+                    col_key: 'PRI',
+                  },
+                ],
+                [],
+              ];
+            }
+            if (sql.includes('INFORMATION_SCHEMA.ROUTINES')) {
+              return [
+                [
+                  { obj_name: 'sp_restock', routine_type: 'PROCEDURE' },
+                  { obj_name: 'fn_margin', routine_type: 'FUNCTION' },
+                ],
+                [],
+              ];
+            }
+            return [[], []];
+          },
+          end: async () => undefined,
+        }),
+      }
+    );
+
+    const bundle = await driver.getDatabaseSchemaBundle('shop');
+    expect(bundle.objects.map((o) => `${o.kind}:${o.name}`)).toEqual([
+      'table:products',
+      'procedure:sp_restock',
+      'function:fn_margin',
+    ]);
+    expect(bundle.objects[0].columns[0]).toMatchObject({
+      name: 'sku',
+      dataType: 'varchar(64)',
+      nullable: false,
+      isPrimaryKey: true,
+    });
+    await driver.closePool();
   });
 });

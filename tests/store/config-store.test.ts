@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createElectronCredentialVault,
@@ -148,5 +149,59 @@ describe('ConfigStore & CredentialVault', () => {
       decryptString: () => '',
     });
     expect(() => unavailableVault.encrypt('secret')).toThrow(/DPAPI|encryption/i);
+  });
+
+  it('migrates legacy connections table without group_name/environment columns and persists both fields', () => {
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE connections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        dialect TEXT NOT NULL,
+        host TEXT,
+        port INTEGER,
+        database_name TEXT NOT NULL,
+        username TEXT,
+        domain TEXT,
+        auth_type TEXT,
+        ssl INTEGER NOT NULL DEFAULT 0,
+        sqlite_path TEXT,
+        read_only INTEGER NOT NULL DEFAULT 0,
+        encrypted_password TEXT,
+        color TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO connections (id, name, dialect, host, port, database_name, ssl, read_only, updated_at)
+      VALUES ('legacy-1', 'Legacy DB', 'postgres', '127.0.0.1', 5432, 'app', 0, 0, '2026-12-09T00:00:00.000Z');
+    `);
+    legacyDb.close();
+
+    const store = new ConfigStore(dbPath, createXorTestVault());
+    try {
+      const migrated = store.listConnections();
+      expect(migrated).toHaveLength(1);
+      expect(migrated[0].groupName).toBeUndefined();
+      expect(migrated[0].environment).toBeUndefined();
+
+      const updated = store.saveConnection({
+        id: 'legacy-1',
+        name: 'Legacy DB',
+        dialect: 'postgres',
+        host: '127.0.0.1',
+        port: 5432,
+        database: 'app',
+        groupName: '  Production  ',
+        environment: 'production',
+        keepExistingPassword: true,
+      });
+      expect(updated.groupName).toBe('Production');
+      expect(updated.environment).toBe('production');
+
+      const reloaded = store.listConnections();
+      expect(reloaded[0].groupName).toBe('Production');
+      expect(reloaded[0].environment).toBe('production');
+    } finally {
+      store.close();
+    }
   });
 });

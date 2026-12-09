@@ -8,6 +8,8 @@ export type UiFontScale = 'compact' | 'default' | 'large' | 'xlarge';
 
 export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
 
+export type ConnectionEnvironment = 'local' | 'dev' | 'staging' | 'production';
+
 export type RowLimitOption = 1000 | 5000 | 50000 | null;
 
 export type ScriptKind = 'SELECT_TOP_1000' | 'CREATE' | 'INSERT' | 'SELECT';
@@ -27,6 +29,8 @@ export interface ConnectionProfile {
   readOnly?: boolean;
   hasPassword: boolean;
   color?: string;
+  groupName?: string;
+  environment?: ConnectionEnvironment;
   updatedAt: string;
 }
 
@@ -168,6 +172,7 @@ export interface DbVoltApi {
     list(): Promise<ConnectionProfile[]>;
     save(input: ConnectionInput): Promise<ConnectionProfile>;
     delete(id: string): Promise<void>;
+    disconnect?(id: string): Promise<void>;
     test(input: ConnectionInput): Promise<{ ok: true; serverVersion: string }>;
     pickSqliteFile(): Promise<string | null>;
   };

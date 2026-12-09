@@ -278,7 +278,8 @@ export class PostgresDriver implements DatabaseDriver {
          c.relname AS obj_name,
          c.relkind AS obj_kind,
          a.attname AS col_name,
-         pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
+         pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+         NOT a.attnotnull AS is_nullable
        FROM pg_catalog.pg_class c
        INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
        LEFT JOIN pg_catalog.pg_attribute a
@@ -294,13 +295,14 @@ export class PostgresDriver implements DatabaseDriver {
       const schemaName = String(row.schema_name);
       const objName = String(row.obj_name);
       const relKind = String(row.obj_kind);
-      const key = `${schemaName}.${objName}`;
+      const kind = relKind === 'v' || relKind === 'm' ? 'view' : 'table';
+      const key = `${schemaName}::${kind}::${objName}`;
       let entry = map.get(key);
       if (!entry) {
         entry = {
           schema: schemaName,
           name: objName,
-          kind: relKind === 'v' || relKind === 'm' ? 'view' : 'table',
+          kind,
           columns: [],
         };
         map.set(key, entry);
@@ -309,6 +311,35 @@ export class PostgresDriver implements DatabaseDriver {
         entry.columns.push({
           name: String(row.col_name),
           dataType: String(row.data_type || 'text'),
+          nullable: row.is_nullable === undefined ? undefined : Boolean(row.is_nullable),
+        });
+      }
+    }
+
+    const procRes = await pool.query(
+      `SELECT DISTINCT
+         n.nspname AS schema_name,
+         p.proname AS obj_name,
+         p.prokind AS pro_kind
+       FROM pg_catalog.pg_proc p
+       INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+         AND n.nspname NOT LIKE 'pg_toast%'
+         AND p.prokind IN ('p', 'f')
+       ORDER BY n.nspname ASC, p.proname ASC;`
+    );
+
+    for (const row of (procRes.rows ?? []) as Array<Record<string, unknown>>) {
+      const schemaName = String(row.schema_name);
+      const objName = String(row.obj_name);
+      const kind = String(row.pro_kind) === 'p' ? 'procedure' : 'function';
+      const key = `${schemaName}::${kind}::${objName}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          schema: schemaName,
+          name: objName,
+          kind,
+          columns: [],
         });
       }
     }

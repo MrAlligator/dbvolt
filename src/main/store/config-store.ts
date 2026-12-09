@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  ConnectionEnvironment,
   ConnectionInput,
   ConnectionProfile,
   DbDialect,
@@ -26,8 +27,17 @@ interface ConnectionRow {
   read_only: number;
   encrypted_password: string | null;
   color: string | null;
+  group_name?: string | null;
+  environment?: string | null;
   updated_at: string;
 }
+
+const VALID_ENVIRONMENTS = new Set<ConnectionEnvironment>([
+  'local',
+  'dev',
+  'staging',
+  'production',
+]);
 
 interface TabDraftRow {
   id: string;
@@ -73,6 +83,8 @@ export class ConfigStore {
         read_only INTEGER NOT NULL DEFAULT 0,
         encrypted_password TEXT,
         color TEXT,
+        group_name TEXT,
+        environment TEXT,
         updated_at TEXT NOT NULL
       );
 
@@ -87,9 +99,23 @@ export class ConfigStore {
         order_index INTEGER NOT NULL
       );
     `);
+
+    const cols = this.db
+      .prepare('PRAGMA table_info(connections)')
+      .all() as Array<{ name: string }>;
+    const existingColNames = new Set(cols.map((c) => c.name));
+    if (!existingColNames.has('group_name')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN group_name TEXT;');
+    }
+    if (!existingColNames.has('environment')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN environment TEXT;');
+    }
   }
 
   private mapConnectionRow(row: ConnectionRow): ConnectionProfile {
+    const cleanGroup = row.group_name?.trim() || undefined;
+    const rawEnv = row.environment?.trim() as ConnectionEnvironment | undefined;
+    const validEnv = rawEnv && VALID_ENVIRONMENTS.has(rawEnv) ? rawEnv : undefined;
     return {
       id: row.id,
       name: row.name,
@@ -105,6 +131,8 @@ export class ConfigStore {
       readOnly: row.read_only === 1,
       hasPassword: Boolean(row.encrypted_password),
       color: row.color ?? undefined,
+      groupName: cleanGroup,
+      environment: validEnv,
       updatedAt: row.updated_at,
     };
   }
@@ -134,13 +162,20 @@ export class ConfigStore {
       encryptedPassword = source?.encrypted_password ?? null;
     }
 
+    const cleanGroup = input.groupName?.trim() || null;
+    const cleanEnv =
+      input.environment && VALID_ENVIRONMENTS.has(input.environment)
+        ? input.environment
+        : null;
+
     this.db
       .prepare(
         `
         INSERT INTO connections (
           id, name, dialect, host, port, database_name, username, domain,
-          auth_type, ssl, sqlite_path, read_only, encrypted_password, color, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          auth_type, ssl, sqlite_path, read_only, encrypted_password, color,
+          group_name, environment, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           dialect = excluded.dialect,
@@ -155,6 +190,8 @@ export class ConfigStore {
           read_only = excluded.read_only,
           encrypted_password = excluded.encrypted_password,
           color = excluded.color,
+          group_name = excluded.group_name,
+          environment = excluded.environment,
           updated_at = excluded.updated_at
       `
       )
@@ -173,6 +210,8 @@ export class ConfigStore {
         input.readOnly ? 1 : 0,
         encryptedPassword,
         input.color ?? null,
+        cleanGroup,
+        cleanEnv,
         now
       );
 

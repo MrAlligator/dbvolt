@@ -2,6 +2,7 @@ export const IPC_CHANNELS = {
   CONNECTIONS_LIST: 'connections:list',
   CONNECTIONS_SAVE: 'connections:save',
   CONNECTIONS_DELETE: 'connections:delete',
+  CONNECTIONS_DISCONNECT: 'connections:disconnect',
   CONNECTIONS_TEST: 'connections:test',
   CONNECTIONS_PICK_SQLITE: 'connections:pickSqlite',
 

@@ -242,7 +242,9 @@ export class MysqlDriver implements DatabaseDriver {
          t.TABLE_NAME AS obj_name,
          t.TABLE_TYPE AS obj_type,
          c.COLUMN_NAME AS col_name,
-         c.DATA_TYPE AS data_type
+         COALESCE(c.COLUMN_TYPE, c.DATA_TYPE) AS data_type,
+         c.IS_NULLABLE AS is_nullable,
+         c.COLUMN_KEY AS col_key
        FROM INFORMATION_SCHEMA.TABLES t
        LEFT JOIN INFORMATION_SCHEMA.COLUMNS c
          ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
@@ -254,20 +256,49 @@ export class MysqlDriver implements DatabaseDriver {
     const map = new Map<string, SchemaBundleObject>();
     for (const row of (rows ?? []) as Array<Record<string, unknown>>) {
       const objName = String(row.obj_name);
-      let entry = map.get(objName);
+      const kind = String(row.obj_type) === 'VIEW' ? 'view' : 'table';
+      const key = `${kind}::${objName}`;
+      let entry = map.get(key);
       if (!entry) {
         entry = {
           schema: dbName,
           name: objName,
-          kind: String(row.obj_type) === 'VIEW' ? 'view' : 'table',
+          kind,
           columns: [],
         };
-        map.set(objName, entry);
+        map.set(key, entry);
       }
       if (row.col_name) {
         entry.columns.push({
           name: String(row.col_name),
           dataType: String(row.data_type || 'varchar'),
+          nullable: row.is_nullable === undefined ? undefined : String(row.is_nullable) === 'YES',
+          isPrimaryKey: row.col_key === undefined ? undefined : String(row.col_key) === 'PRI',
+        });
+      }
+    }
+
+    const [routineRows] = await conn.query(
+      `SELECT
+         ROUTINE_NAME AS obj_name,
+         ROUTINE_TYPE AS routine_type
+       FROM INFORMATION_SCHEMA.ROUTINES
+       WHERE ROUTINE_SCHEMA = ?
+         AND ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION')
+       ORDER BY ROUTINE_NAME ASC;`,
+      [dbName]
+    );
+
+    for (const row of (routineRows ?? []) as Array<Record<string, unknown>>) {
+      const objName = String(row.obj_name);
+      const kind = String(row.routine_type).toUpperCase() === 'PROCEDURE' ? 'procedure' : 'function';
+      const key = `${kind}::${objName}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          schema: dbName,
+          name: objName,
+          kind,
+          columns: [],
         });
       }
     }

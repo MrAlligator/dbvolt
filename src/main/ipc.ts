@@ -69,6 +69,10 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
     deps.store.deleteConnection(id);
   });
 
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_DISCONNECT, async (_evt, id: string) => {
+    await deps.sessions.invalidateConnection(id);
+  });
+
   ipcMain.handle(IPC_CHANNELS.CONNECTIONS_TEST, async (_evt, input: ConnectionInput) => {
     return deps.sessions.testConnectionInput(input);
   });

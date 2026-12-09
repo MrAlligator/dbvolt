@@ -284,4 +284,16 @@ describe('registerIpcHandlers', () => {
     expect(afterCommit.columns.map((c) => c.name)).toContain('stock');
     expect(afterCommit.rows[0]).toEqual([1, 'A-100', 120, 5]);
   });
+
+  it('disconnects an active connection over IPC by invalidating its SessionManager pools and tab sessions', async () => {
+    const spy = vi.spyOn(sessions, 'invalidateConnection');
+    const disconnectChannel = (IPC_CHANNELS as Record<string, string>).CONNECTIONS_DISCONNECT;
+    expect(disconnectChannel).toBe('connections:disconnect');
+
+    const disconnectFn = handlers.get(disconnectChannel);
+    expect(disconnectFn).toBeTypeOf('function');
+
+    await disconnectFn!('conn-abc');
+    expect(spy).toHaveBeenCalledWith('conn-abc');
+  });
 });
