@@ -59,6 +59,12 @@ export function App(): React.JSX.Element {
         return;
       }
 
+      if (mod && (e.key === 'b' || e.key === 'B')) {
+        e.preventDefault();
+        store.toggleSidebar();
+        return;
+      }
+
       if (mod && e.key === ',') {
         e.preventDefault();
         store.setSettingsOpen(true);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, FileCode2, FilePlus2, X } from 'lucide-react';
+import { AlertTriangle, ChevronsRight, FileCode2, FilePlus2, X } from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -16,12 +16,14 @@ export function QueryTabs(): React.JSX.Element {
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const connections = useWorkspaceStore((s) => s.connections);
   const language = useWorkspaceStore((s) => s.language);
+  const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const pendingTxCloseTabId = useWorkspaceStore((s) => s.pendingTxCloseTabId);
   const pendingTxTargetChange = useWorkspaceStore((s) => s.pendingTxTargetChange);
 
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
+  const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const confirmPendingTxTargetChange = useWorkspaceStore((s) => s.confirmPendingTxTargetChange);
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
 
@@ -44,6 +46,22 @@ export function QueryTabs(): React.JSX.Element {
         }}
         role="tablist"
       >
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={t.toggleSidebar}
+            title={`${t.toggleSidebar} (Ctrl+B)`}
+            className="flex h-full w-9 shrink-0 items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ChevronsRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const conn = connections.find((c) => c.id === tab.connectionId);
