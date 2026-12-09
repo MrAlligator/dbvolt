@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+:root,
+html[data-theme="dark"] {
+  --bg-app: #0d1117;
+  --bg-panel: #141922;
+  --bg-elevated: #1b2230;
+  --bg-hover: #232c3d;
+  --bg-active: #2b364b;
+  --border-subtle: #283244;
+  --border-strong: #3a475e;
+  --text-primary: #e6edf3;
+  --text-secondary: #b1bac4;
+  --text-muted: #848d97;
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-fg: #0d1117;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --fk-link: #38bdf8;
+  --status-ok: #10b981;
+  --status-warn: #f59e0b;
+  --status-err: #f87171;
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --bg-app: #f8fafc;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-hover: #e2e8f0;
+  --bg-active: #cbd5e1;
+  --border-subtle: #cbd5e1;
+  --border-strong: #94a3b8;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(180, 83, 9, 0.12);
+  --fk-link: #0369a1;
+  --status-ok: #047857;
+  --status-warn: #b45309;
+  --status-err: #b91c1c;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+}
+
+.font-mono-tabular {
+  font-family: "Cascadia Mono", Consolas, "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-app);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+
+.cm-editor {
+  height: 100%;
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}

@@ -1,0 +1,794 @@
+import { useStore } from 'zustand';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+import type {
+  BatchResultSet,
+  CellValue,
+  ColumnMeta,
+  ConnectionInput,
+  ConnectionProfile,
+  DbVoltApi,
+  ForeignKeyRef,
+  OpenTabDraft,
+  QueryExecutionResult,
+  RowLimitOption,
+  SchemaObjectSummary,
+  ScriptKind,
+} from '../../../shared/types';
+
+export interface WorkspaceTab {
+  id: string;
+  title: string;
+  connectionId: string | null;
+  database: string | null;
+  sql: string;
+  filePath: string | null;
+  isDirty: boolean;
+  rowLimit: RowLimitOption;
+  selection: { from: number; to: number } | null;
+  isRunning: boolean;
+  hasOpenTransaction: boolean;
+  result: QueryExecutionResult | null;
+  activeSubView: 'results' | 'messages';
+  jumpToLine: { line: number; nonce: number } | null;
+}
+
+export interface InspectedRowState {
+  columns: ColumnMeta[];
+  row: CellValue[];
+  rowIndex: number;
+  tableLabel?: string;
+}
+
+export interface ForeignKeyPeekState {
+  connectionId: string;
+  database: string;
+  fk: ForeignKeyRef;
+  value: CellValue;
+  anchor: { x: number; y: number };
+  loading: boolean;
+  error: string | null;
+  result: BatchResultSet | null;
+}
+
+export interface WorkspaceState {
+  theme: 'dark' | 'light';
+  initialized: boolean;
+  connections: ConnectionProfile[];
+  connectionModal: {
+    open: boolean;
+    editing: ConnectionProfile | null;
+  };
+
+  databasesByConn: Record<string, string[]>;
+  schemasByDb: Record<string, string[]>;
+  objectsBySchema: Record<string, SchemaObjectSummary[]>;
+  columnsByTable: Record<string, ColumnMeta[]>;
+  explorerLoading: Record<string, boolean>;
+  explorerErrors: Record<string, string>;
+
+  tabs: WorkspaceTab[];
+  activeTabId: string | null;
+  pendingTxCloseTabId: string | null;
+
+  inspectedRow: InspectedRowState | null;
+  inspectorOpen: boolean;
+  fkPeek: ForeignKeyPeekState | null;
+
+  bootstrap(): Promise<void>;
+  toggleTheme(): void;
+  openConnectionModal(editing?: ConnectionProfile | null): void;
+  closeConnectionModal(): void;
+  saveConnection(input: ConnectionInput): Promise<ConnectionProfile>;
+  deleteConnection(id: string): Promise<void>;
+
+  loadDatabases(connectionId: string, force?: boolean): Promise<string[]>;
+  loadSchemas(connectionId: string, database: string, force?: boolean): Promise<string[]>;
+  loadObjects(
+    connectionId: string,
+    database: string,
+    schema: string,
+    force?: boolean
+  ): Promise<SchemaObjectSummary[]>;
+  loadColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    force?: boolean
+  ): Promise<ColumnMeta[]>;
+
+  openNewTab(init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>): string;
+  setActiveTab(tabId: string): void;
+  updateTabSql(tabId: string, sql: string): void;
+  updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void;
+  updateTabTarget(tabId: string, connectionId: string | null, database?: string | null): void;
+  updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void;
+  setTabSubView(tabId: string, view: 'results' | 'messages'): void;
+  jumpEditorToLine(tabId: string, line: number): void;
+
+  runActiveQuery(): Promise<void>;
+  cancelActiveQuery(): Promise<void>;
+  closeTab(
+    tabId: string,
+    opts?: { forceRollback?: boolean }
+  ): Promise<{ closed: boolean; requiresTransactionConfirm?: boolean }>;
+  dismissPendingTxClose(): void;
+
+  openSqlFromDisk(): Promise<void>;
+  saveActiveSqlToDisk(saveAs?: boolean): Promise<void>;
+  runExplorerObjectScript(args: {
+    connectionId: string;
+    database: string;
+    schema: string;
+    name: string;
+    kind: SchemaObjectSummary['kind'];
+    scriptKind: ScriptKind;
+    autoExecute?: boolean;
+  }): Promise<void>;
+
+  inspectGridRow(info: InspectedRowState): void;
+  closeInspector(): void;
+
+  openForeignKeyPeek(args: {
+    connectionId: string;
+    database: string;
+    fk: ForeignKeyRef;
+    value: CellValue;
+    anchor: { x: number; y: number };
+  }): Promise<void>;
+  closeForeignKeyPeek(): void;
+  openForeignKeyInNewTab(): Promise<void>;
+}
+
+let tabSeq = 1;
+function nextTabId(): string {
+  return `tab-${Date.now()}-${tabSeq++}`;
+}
+
+function fileNameFromPath(filePath: string): string {
+  const parts = filePath.split(/[/\\]/);
+  return parts[parts.length - 1] || 'query.sql';
+}
+
+function createBlankTab(
+  connections: ConnectionProfile[],
+  init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>,
+  indexHint = 1
+): WorkspaceTab {
+  const fallbackConn = connections[0] ?? null;
+  const connId = init?.connectionId !== undefined ? init.connectionId : fallbackConn?.id ?? null;
+  const connObj = connections.find((c) => c.id === connId) ?? null;
+  const db =
+    init?.database !== undefined ? init.database : connObj?.database ?? null;
+
+  return {
+    id: nextTabId(),
+    title: init?.title ?? `Query ${indexHint}`,
+    connectionId: connId,
+    database: db,
+    sql: init?.sql ?? '',
+    filePath: init?.filePath ?? null,
+    isDirty: false,
+    rowLimit: 5000,
+    selection: null,
+    isRunning: false,
+    hasOpenTransaction: false,
+    result: null,
+    activeSubView: 'results',
+    jumpToLine: null,
+  };
+}
+
+export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<WorkspaceState> {
+  const getApi = (): DbVoltApi => {
+    if (injectedApi) return injectedApi;
+    return window.dbvolt;
+  };
+
+  let draftTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
+    const write = (): void => {
+      const drafts: OpenTabDraft[] = tabs.map((t, idx) => ({
+        id: t.id,
+        title: t.title,
+        connectionId: t.connectionId,
+        database: t.database,
+        sql: t.sql,
+        filePath: t.filePath,
+        isDirty: t.isDirty,
+        orderIndex: idx,
+      }));
+      void getApi().tabs.saveDrafts(drafts).catch(() => undefined);
+    };
+
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    if (immediate) {
+      write();
+    } else {
+      draftTimer = setTimeout(write, 350);
+    }
+  };
+
+  return createStore<WorkspaceState>((set, get) => ({
+    theme: 'dark',
+    initialized: false,
+    connections: [],
+    connectionModal: { open: false, editing: null },
+
+    databasesByConn: {},
+    schemasByDb: {},
+    objectsBySchema: {},
+    columnsByTable: {},
+    explorerLoading: {},
+    explorerErrors: {},
+
+    tabs: [],
+    activeTabId: null,
+    pendingTxCloseTabId: null,
+
+    inspectedRow: null,
+    inspectorOpen: false,
+    fkPeek: null,
+
+    async bootstrap(): Promise<void> {
+      const api = getApi();
+      const [connections, drafts] = await Promise.all([
+        api.connections.list(),
+        api.tabs.listDrafts(),
+      ]);
+
+      let tabs: WorkspaceTab[];
+      if (drafts.length > 0) {
+        tabs = drafts.map((d) => ({
+          id: d.id,
+          title: d.title,
+          connectionId:
+            d.connectionId && connections.some((c) => c.id === d.connectionId)
+              ? d.connectionId
+              : connections[0]?.id ?? null,
+          database: d.database ?? connections[0]?.database ?? null,
+          sql: d.sql,
+          filePath: d.filePath,
+          isDirty: d.isDirty,
+          rowLimit: 5000,
+          selection: null,
+          isRunning: false,
+          hasOpenTransaction: false,
+          result: null,
+          activeSubView: 'results',
+          jumpToLine: null,
+        }));
+      } else {
+        tabs = [createBlankTab(connections, undefined, 1)];
+      }
+
+      set({
+        initialized: true,
+        connections,
+        tabs,
+        activeTabId: tabs[0]?.id ?? null,
+      });
+    },
+
+    toggleTheme(): void {
+      const next = get().theme === 'dark' ? 'light' : 'dark';
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.theme = next;
+      }
+      set({ theme: next });
+    },
+
+    openConnectionModal(editing = null): void {
+      set({ connectionModal: { open: true, editing } });
+    },
+
+    closeConnectionModal(): void {
+      set({ connectionModal: { open: false, editing: null } });
+    },
+
+    async saveConnection(input: ConnectionInput): Promise<ConnectionProfile> {
+      const saved = await getApi().connections.save(input);
+      const connections = await getApi().connections.list();
+
+      set((state) => ({
+        connections,
+        connectionModal: { open: false, editing: null },
+        tabs: state.tabs.map((t) =>
+          t.connectionId === null
+            ? { ...t, connectionId: saved.id, database: saved.database }
+            : t
+        ),
+      }));
+      void get().loadDatabases(saved.id, true);
+      return saved;
+    },
+
+    async deleteConnection(id: string): Promise<void> {
+      await getApi().connections.delete(id);
+      const connections = await getApi().connections.list();
+      set((state) => ({
+        connections,
+        tabs: state.tabs.map((t) =>
+          t.connectionId === id
+            ? {
+                ...t,
+                connectionId: connections[0]?.id ?? null,
+                database: connections[0]?.database ?? null,
+                hasOpenTransaction: false,
+              }
+            : t
+        ),
+      }));
+    },
+
+    async loadDatabases(connectionId: string, force = false): Promise<string[]> {
+      const cached = get().databasesByConn[connectionId];
+      if (cached && !force) return cached;
+
+      const key = `db:${connectionId}`;
+      set((s) => ({
+        explorerLoading: { ...s.explorerLoading, [key]: true },
+        explorerErrors: { ...s.explorerErrors, [key]: '' },
+      }));
+      try {
+        const dbs = await getApi().explorer.listDatabases(connectionId);
+        set((s) => ({
+          databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
+          explorerLoading: { ...s.explorerLoading, [key]: false },
+        }));
+        return dbs;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          explorerLoading: { ...s.explorerLoading, [key]: false },
+          explorerErrors: { ...s.explorerErrors, [key]: msg },
+        }));
+        return [];
+      }
+    },
+
+    async loadSchemas(connectionId: string, database: string, force = false): Promise<string[]> {
+      const cacheKey = `${connectionId}::${database}`;
+      const cached = get().schemasByDb[cacheKey];
+      if (cached && !force) return cached;
+
+      const loadKey = `sch:${cacheKey}`;
+      set((s) => ({
+        explorerLoading: { ...s.explorerLoading, [loadKey]: true },
+        explorerErrors: { ...s.explorerErrors, [loadKey]: '' },
+      }));
+      try {
+        const schemas = await getApi().explorer.listSchemas(connectionId, database);
+        set((s) => ({
+          schemasByDb: { ...s.schemasByDb, [cacheKey]: schemas },
+          explorerLoading: { ...s.explorerLoading, [loadKey]: false },
+        }));
+        return schemas;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          explorerLoading: { ...s.explorerLoading, [loadKey]: false },
+          explorerErrors: { ...s.explorerErrors, [loadKey]: msg },
+        }));
+        return [];
+      }
+    },
+
+    async loadObjects(
+      connectionId: string,
+      database: string,
+      schema: string,
+      force = false
+    ): Promise<SchemaObjectSummary[]> {
+      const cacheKey = `${connectionId}::${database}::${schema}`;
+      const cached = get().objectsBySchema[cacheKey];
+      if (cached && !force) return cached;
+
+      const loadKey = `obj:${cacheKey}`;
+      set((s) => ({
+        explorerLoading: { ...s.explorerLoading, [loadKey]: true },
+        explorerErrors: { ...s.explorerErrors, [loadKey]: '' },
+      }));
+      try {
+        const objects = await getApi().explorer.listObjects(connectionId, database, schema);
+        set((s) => ({
+          objectsBySchema: { ...s.objectsBySchema, [cacheKey]: objects },
+          explorerLoading: { ...s.explorerLoading, [loadKey]: false },
+        }));
+        return objects;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          explorerLoading: { ...s.explorerLoading, [loadKey]: false },
+          explorerErrors: { ...s.explorerErrors, [loadKey]: msg },
+        }));
+        return [];
+      }
+    },
+
+    async loadColumns(
+      connectionId: string,
+      database: string,
+      schema: string,
+      table: string,
+      force = false
+    ): Promise<ColumnMeta[]> {
+      const cacheKey = `${connectionId}::${database}::${schema}::${table}`;
+      const cached = get().columnsByTable[cacheKey];
+      if (cached && !force) return cached;
+
+      const loadKey = `col:${cacheKey}`;
+      set((s) => ({ explorerLoading: { ...s.explorerLoading, [loadKey]: true } }));
+      try {
+        const cols = await getApi().explorer.listColumns(connectionId, database, schema, table);
+        set((s) => ({
+          columnsByTable: { ...s.columnsByTable, [cacheKey]: cols },
+          explorerLoading: { ...s.explorerLoading, [loadKey]: false },
+        }));
+        return cols;
+      } catch {
+        set((s) => ({ explorerLoading: { ...s.explorerLoading, [loadKey]: false } }));
+        return [];
+      }
+    },
+
+    openNewTab(init): string {
+      const state = get();
+      const active = state.tabs.find((t) => t.id === state.activeTabId);
+      const tab = createBlankTab(
+        state.connections,
+        {
+          connectionId: init?.connectionId ?? active?.connectionId ?? state.connections[0]?.id ?? null,
+          database: init?.database ?? active?.database ?? state.connections[0]?.database ?? null,
+          title: init?.title,
+          sql: init?.sql,
+          filePath: init?.filePath,
+        },
+        state.tabs.length + 1
+      );
+      const nextTabs = [...state.tabs, tab];
+      set({ tabs: nextTabs, activeTabId: tab.id });
+      persistDrafts(nextTabs);
+      return tab.id;
+    },
+
+    setActiveTab(tabId: string): void {
+      set({ activeTabId: tabId, fkPeek: null });
+    },
+
+    updateTabSql(tabId: string, sql: string): void {
+      const nextTabs = get().tabs.map((t) =>
+        t.id === tabId ? { ...t, sql, isDirty: true } : t
+      );
+      set({ tabs: nextTabs });
+      persistDrafts(nextTabs);
+    },
+
+    updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, selection } : t)),
+      }));
+    },
+
+    updateTabTarget(tabId: string, connectionId: string | null, database?: string | null): void {
+      const conn = get().connections.find((c) => c.id === connectionId) ?? null;
+      const resolvedDb = database !== undefined ? database : conn?.database ?? null;
+      const nextTabs = get().tabs.map((t) =>
+        t.id === tabId ? { ...t, connectionId, database: resolvedDb } : t
+      );
+      set({ tabs: nextTabs });
+      persistDrafts(nextTabs);
+    },
+
+    updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, rowLimit } : t)),
+      }));
+    },
+
+    setTabSubView(tabId: string, view: 'results' | 'messages'): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, activeSubView: view } : t)),
+      }));
+    },
+
+    jumpEditorToLine(tabId: string, line: number): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? { ...t, jumpToLine: { line, nonce: (t.jumpToLine?.nonce ?? 0) + 1 } }
+            : t
+        ),
+      }));
+    },
+
+    async runActiveQuery(): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      if (!tab || tab.isRunning || !tab.connectionId) {
+        return;
+      }
+
+      let sqlToRun = tab.sql;
+      let selectionStartLine = 1;
+
+      if (tab.selection && tab.selection.to > tab.selection.from) {
+        const slice = tab.sql.slice(tab.selection.from, tab.selection.to);
+        if (slice.trim().length > 0) {
+          sqlToRun = slice;
+          selectionStartLine = tab.sql.slice(0, tab.selection.from).split('\n').length;
+        }
+      }
+
+      if (!sqlToRun.trim()) {
+        return;
+      }
+
+      set((s) => ({
+        fkPeek: null,
+        tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, isRunning: true } : t)),
+      }));
+
+      try {
+        const res = await getApi().query.execute({
+          tabId: tab.id,
+          connectionId: tab.connectionId,
+          database: tab.database ?? undefined,
+          sql: sqlToRun,
+          selectionStartLine,
+          rowLimit: tab.rowLimit,
+        });
+
+        const hasErrors = res.messages.some((m) => m.level === 'error');
+        const nextView: 'results' | 'messages' =
+          res.resultSets.length > 0 && !hasErrors ? 'results' : res.resultSets.length > 0 ? 'results' : 'messages';
+
+        set((s) => ({
+          tabs: s.tabs.map((t) =>
+            t.id === tab.id
+              ? {
+                  ...t,
+                  isRunning: false,
+                  result: res,
+                  hasOpenTransaction: res.hasOpenTransaction,
+                  database: res.activeDatabase ?? t.database,
+                  activeSubView: nextView,
+                }
+              : t
+          ),
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          tabs: s.tabs.map((t) =>
+            t.id === tab.id
+              ? {
+                  ...t,
+                  isRunning: false,
+                  activeSubView: 'messages',
+                  result: {
+                    resultSets: [],
+                    messages: [
+                      {
+                        level: 'error',
+                        text: msg,
+                        timestamp: new Date().toISOString(),
+                      },
+                    ],
+                    totalAffectedRows: 0,
+                    totalElapsedMs: 0,
+                    hasOpenTransaction: t.hasOpenTransaction,
+                  },
+                }
+              : t
+          ),
+        }));
+      }
+    },
+
+    async cancelActiveQuery(): Promise<void> {
+      const tab = get().tabs.find((t) => t.id === get().activeTabId);
+      if (!tab || !tab.isRunning) return;
+      await getApi().query.cancel(tab.id);
+    },
+
+    async closeTab(
+      tabId: string,
+      opts?: { forceRollback?: boolean }
+    ): Promise<{ closed: boolean; requiresTransactionConfirm?: boolean }> {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab) return { closed: true };
+
+      if (tab.hasOpenTransaction && !opts?.forceRollback) {
+        set({ pendingTxCloseTabId: tabId });
+        return { closed: false, requiresTransactionConfirm: true };
+      }
+
+      await getApi().query.closeTabSession(tabId);
+
+      const remaining = get().tabs.filter((t) => t.id !== tabId);
+      const nextTabs =
+        remaining.length > 0 ? remaining : [createBlankTab(get().connections, undefined, 1)];
+      const currentActive = get().activeTabId;
+      const nextActive =
+        currentActive === tabId ? nextTabs[nextTabs.length - 1]?.id ?? null : currentActive;
+
+      set({
+        tabs: nextTabs,
+        activeTabId: nextActive,
+        pendingTxCloseTabId: null,
+      });
+      persistDrafts(nextTabs, true);
+      return { closed: true };
+    },
+
+    dismissPendingTxClose(): void {
+      set({ pendingTxCloseTabId: null });
+    },
+
+    async openSqlFromDisk(): Promise<void> {
+      const opened = await getApi().files.openSql();
+      if (!opened) return;
+      get().openNewTab({
+        title: fileNameFromPath(opened.filePath),
+        sql: opened.content,
+        filePath: opened.filePath,
+      });
+    },
+
+    async saveActiveSqlToDisk(saveAs = false): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      if (!tab) return;
+
+      const savedPath = await getApi().files.saveSql({
+        filePath: saveAs ? null : tab.filePath,
+        content: tab.sql,
+      });
+      if (!savedPath) return;
+
+      const nextTabs = state.tabs.map((t) =>
+        t.id === tab.id
+          ? {
+              ...t,
+              filePath: savedPath,
+              title: fileNameFromPath(savedPath),
+              isDirty: false,
+            }
+          : t
+      );
+      set({ tabs: nextTabs });
+      persistDrafts(nextTabs, true);
+    },
+
+    async runExplorerObjectScript(args): Promise<void> {
+      const sql = await getApi().explorer.scriptObject({
+        connectionId: args.connectionId,
+        database: args.database,
+        schema: args.schema,
+        name: args.name,
+        kind: args.kind,
+        scriptKind: args.scriptKind,
+      });
+      const tabId = get().openNewTab({
+        title: `${args.name}.sql`,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+      });
+      set({ activeTabId: tabId });
+      if (args.autoExecute) {
+        await get().runActiveQuery();
+      }
+    },
+
+    inspectGridRow(info: InspectedRowState): void {
+      set({ inspectedRow: info, inspectorOpen: true });
+    },
+
+    closeInspector(): void {
+      set({ inspectorOpen: false });
+    },
+
+    async openForeignKeyPeek(args): Promise<void> {
+      set({
+        fkPeek: {
+          connectionId: args.connectionId,
+          database: args.database,
+          fk: args.fk,
+          value: args.value,
+          anchor: args.anchor,
+          loading: true,
+          error: null,
+          result: null,
+        },
+      });
+      try {
+        const result = await getApi().explorer.peekForeignKeyRow({
+          connectionId: args.connectionId,
+          database: args.database,
+          schema: args.fk.referencedSchema,
+          table: args.fk.referencedTable,
+          column: args.fk.referencedColumn,
+          value: args.value,
+        });
+        set((s) =>
+          s.fkPeek
+            ? {
+                fkPeek: {
+                  ...s.fkPeek,
+                  loading: false,
+                  result,
+                },
+              }
+            : {}
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) =>
+          s.fkPeek
+            ? {
+                fkPeek: {
+                  ...s.fkPeek,
+                  loading: false,
+                  error: msg,
+                },
+              }
+            : {}
+        );
+      }
+    },
+
+    closeForeignKeyPeek(): void {
+      set({ fkPeek: null });
+    },
+
+    async openForeignKeyInNewTab(): Promise<void> {
+      const peek = get().fkPeek;
+      if (!peek) return;
+      const conn = get().connections.find((c) => c.id === peek.connectionId);
+      const dialect = conn?.dialect ?? 'postgres';
+      const quote = (id: string): string => {
+        if (dialect === 'mssql') return `[${id.replace(/\]/g, ']]')}]`;
+        if (dialect === 'mysql') return `\`${id.replace(/`/g, '``')}\``;
+        return `"${id.replace(/"/g, '""')}"`;
+      };
+      const tableRef =
+        dialect === 'sqlite'
+          ? quote(peek.fk.referencedTable)
+          : `${quote(peek.fk.referencedSchema)}.${quote(peek.fk.referencedTable)}`;
+      const formattedVal =
+        typeof peek.value === 'number'
+          ? String(peek.value)
+          : `'${String(peek.value ?? '').replace(/'/g, "''")}'`;
+      const sql = `SELECT *\nFROM ${tableRef}\nWHERE ${quote(peek.fk.referencedColumn)} = ${formattedVal};`;
+
+      set({ fkPeek: null });
+      const newId = get().openNewTab({
+        title: `${peek.fk.referencedTable} (${String(peek.value)})`,
+        connectionId: peek.connectionId,
+        database: peek.database,
+        sql,
+      });
+      set({ activeTabId: newId });
+      await get().runActiveQuery();
+    },
+  }));
+}
+
+let singletonStore: StoreApi<WorkspaceState> | null = null;
+
+export function getWorkspaceStore(): StoreApi<WorkspaceState> {
+  if (!singletonStore) {
+    singletonStore = createWorkspaceStore();
+  }
+  return singletonStore;
+}
+
+export function useWorkspaceStore<T>(selector: (state: WorkspaceState) => T): T {
+  return useStore(getWorkspaceStore(), selector);
+}
