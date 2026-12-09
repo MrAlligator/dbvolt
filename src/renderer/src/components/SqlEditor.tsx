@@ -14,6 +14,7 @@ import {
   type SmartSqlCompletionConfig,
 } from '../sql/sql-completion';
 import { getWorkspaceStore, useWorkspaceStore } from '../store/workspace-store';
+import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 
 const DIALECT_DOT: Record<DbDialect, string> = {
@@ -45,6 +46,7 @@ export function SqlEditor(): React.JSX.Element {
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const schemaBundleLoading = useWorkspaceStore((s) => s.schemaBundleLoading);
+  const disconnectedConnectionIds = useWorkspaceStore((s) => s.disconnectedConnectionIds);
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
 
@@ -69,18 +71,22 @@ export function SqlEditor(): React.JSX.Element {
   const activeBundle = bundleKey ? schemaBundles[bundleKey] ?? null : null;
   const isIndexingSchema = bundleKey ? Boolean(schemaBundleLoading[bundleKey]) : false;
 
+  const isActiveConnDisconnected = Boolean(
+    activeConn && disconnectedConnectionIds[activeConn.id]
+  );
+
   useEffect(() => {
-    if (activeConn && !databasesByConn[activeConn.id]) {
+    if (activeConn && !isActiveConnDisconnected && !databasesByConn[activeConn.id]) {
       void loadDatabases(activeConn.id);
     }
-  }, [activeConn, databasesByConn, loadDatabases]);
+  }, [activeConn, isActiveConnDisconnected, databasesByConn, loadDatabases]);
 
   // Automatically introspect tables & columns as soon as a connection/database is chosen!
   useEffect(() => {
-    if (activeConn && effectiveDb) {
+    if (activeConn && !isActiveConnDisconnected && effectiveDb) {
       void loadSchemaBundle(activeConn.id, effectiveDb);
     }
-  }, [activeConn, effectiveDb, loadSchemaBundle]);
+  }, [activeConn, isActiveConnDisconnected, effectiveDb, loadSchemaBundle]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -140,11 +146,13 @@ export function SqlEditor(): React.JSX.Element {
                 availableDatabases: state.databasesByConn[conn.id] ?? [],
                 bundlesByDb,
                 ensureDatabases:
-                  conn.dialect === 'sqlite'
+                  conn.dialect === 'sqlite' || state.disconnectedConnectionIds[conn.id]
                     ? undefined
                     : () => getWorkspaceStore().getState().loadDatabases(conn.id),
-                ensureDatabaseBundle: (targetDb: string) =>
-                  getWorkspaceStore().getState().loadSchemaBundle(conn.id, targetDb),
+                ensureDatabaseBundle: state.disconnectedConnectionIds[conn.id]
+                  ? undefined
+                  : (targetDb: string) =>
+                      getWorkspaceStore().getState().loadSchemaBundle(conn.id, targetDb),
               };
             }),
           ],
@@ -177,6 +185,33 @@ export function SqlEditor(): React.JSX.Element {
           ...defaultKeymap,
           ...historyKeymap,
         ]),
+        EditorView.domEventHandlers({
+          dragover(event) {
+            if (event.dataTransfer?.types.includes(DBVOLT_DRAG_SQL_MIME)) {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'copy';
+              return true;
+            }
+            return false;
+          },
+          drop(event, view) {
+            const sqlIdent = event.dataTransfer?.getData(DBVOLT_DRAG_SQL_MIME);
+            if (!sqlIdent) {
+              return false;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            const pos =
+              view.posAtCoords({ x: event.clientX, y: event.clientY }) ??
+              view.state.selection.main.head;
+            view.dispatch({
+              changes: { from: pos, to: pos, insert: sqlIdent },
+              selection: { anchor: pos + sqlIdent.length },
+            });
+            view.focus();
+            return true;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           const tabId = activeTabIdRef.current;
           if (!tabId) return;

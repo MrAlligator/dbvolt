@@ -19,7 +19,12 @@ import {
   buildConnectionUrl,
   parseConnectionUrl,
 } from '../../../shared/connection-url';
-import type { ConnectionInput, DbDialect, MssqlAuthType } from '../../../shared/types';
+import type {
+  ConnectionEnvironment,
+  ConnectionInput,
+  DbDialect,
+  MssqlAuthType,
+} from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { CustomSelect } from './CustomSelect';
@@ -103,6 +108,7 @@ function EngineGlyph({
 
 export function ConnectionModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.connectionModal);
+  const connections = useWorkspaceStore((s) => s.connections);
   const language = useWorkspaceStore((s) => s.language);
   const closeConnectionModal = useWorkspaceStore((s) => s.closeConnectionModal);
   const saveConnection = useWorkspaceStore((s) => s.saveConnection);
@@ -119,6 +125,8 @@ export function ConnectionModal(): React.JSX.Element | null {
   const [name, setName] = useState('');
   const [dialect, setDialect] = useState<DbDialect>('mysql');
   const [color, setColor] = useState<string | undefined>(undefined);
+  const [groupName, setGroupName] = useState('');
+  const [environment, setEnvironment] = useState<ConnectionEnvironment | ''>('');
   const [urlInput, setUrlInput] = useState('');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('3306');
@@ -177,6 +185,8 @@ export function ConnectionModal(): React.JSX.Element | null {
       setName(editing.name);
       setDialect(editing.dialect);
       setColor(editing.color);
+      setGroupName(editing.groupName ?? '');
+      setEnvironment(editing.environment ?? '');
       setHost(editing.host ?? (editing.dialect === 'mssql' ? 'localhost' : '127.0.0.1'));
       setPort(
         String(
@@ -197,6 +207,8 @@ export function ConnectionModal(): React.JSX.Element | null {
       setStep('pick-engine');
       setName('');
       setColor(undefined);
+      setGroupName(modal.presetGroup ?? '');
+      setEnvironment('');
       setPassword('');
       setSavePassword(true);
       setDomain('');
@@ -205,7 +217,15 @@ export function ConnectionModal(): React.JSX.Element | null {
       setReadOnly(false);
       applyEngineDefaults('mysql');
     }
-  }, [modal.open, editing]);
+  }, [modal.open, editing, modal.presetGroup]);
+
+  const existingGroups = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of connections) {
+      if (c.groupName?.trim()) set.add(c.groupName.trim());
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [connections]);
 
   useEffect(() => {
     if (!modal.open) return;
@@ -281,6 +301,8 @@ export function ConnectionModal(): React.JSX.Element | null {
         })`,
       dialect,
       color,
+      groupName: groupName.trim() || undefined,
+      environment: environment || undefined,
       host: dialect === 'sqlite' ? undefined : host.trim() || '127.0.0.1',
       port:
         dialect === 'sqlite'
@@ -683,6 +705,53 @@ export function ConnectionModal(): React.JSX.Element | null {
                           />
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Folder Group & Safety Environment */}
+                  <div className="grid grid-cols-[140px_1fr] items-center gap-3">
+                    <label
+                      htmlFor="conn-group"
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t.connGroupLabel}
+                    </label>
+                    <div className="grid grid-cols-[1fr_150px] items-center gap-2">
+                      <div>
+                        <input
+                          id="conn-group"
+                          type="text"
+                          list="dbvolt-conn-groups"
+                          value={groupName}
+                          onChange={(e) => setGroupName(e.target.value)}
+                          placeholder={t.ctxGroupPlaceholder}
+                          className="w-full rounded-lg px-3 py-1.5 text-xs"
+                          style={fieldStyle}
+                        />
+                        <datalist id="dbvolt-conn-groups">
+                          {existingGroups.map((g) => (
+                            <option key={g} value={g} />
+                          ))}
+                        </datalist>
+                      </div>
+                      <CustomSelect
+                        value={environment || 'none'}
+                        ariaLabel={t.connEnvironmentLabel}
+                        minWidth="100%"
+                        options={[
+                          { value: 'none', label: t.ctxEnvNone },
+                          { value: 'local', label: t.ctxEnvLocal, dotColor: '#34d399' },
+                          { value: 'dev', label: t.ctxEnvDev, dotColor: '#38bdf8' },
+                          { value: 'staging', label: t.ctxEnvStaging, dotColor: '#fbbf24' },
+                          { value: 'production', label: t.ctxEnvProduction, dotColor: '#fb7185' },
+                        ]}
+                        onChange={(val) =>
+                          setEnvironment(
+                            val === 'none' ? '' : (val as ConnectionEnvironment)
+                          )
+                        }
+                      />
                     </div>
                   </div>
 

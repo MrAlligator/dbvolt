@@ -1430,6 +1430,8 @@ export function ObjectDataGrid({
         open={previewStatements !== null}
         statements={previewStatements ?? []}
         language={language}
+        environment={connection.environment}
+        connectionName={connection.name}
         onClose={() => setPreviewStatements(null)}
         onOpenInQueryTab={(sqlText) =>
           openNewTab({

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, Copy, ExternalLink, Play, X } from 'lucide-react';
-import type { UiLanguage } from '../../../shared/types';
+import { AlertTriangle, Check, Copy, ExternalLink, Play, ShieldAlert, X } from 'lucide-react';
+import type { ConnectionEnvironment, UiLanguage } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 
 export interface SqlPreviewModalProps {
@@ -8,6 +8,8 @@ export interface SqlPreviewModalProps {
   statements: string[];
   language: UiLanguage;
   nonTransactionalWarning?: boolean;
+  environment?: ConnectionEnvironment;
+  connectionName?: string;
   onClose: () => void;
   onOpenInQueryTab: (combinedSql: string) => void;
   onConfirmExecute: () => Promise<void>;
@@ -18,6 +20,8 @@ export function SqlPreviewModal({
   statements,
   language,
   nonTransactionalWarning = false,
+  environment,
+  connectionName,
   onClose,
   onOpenInQueryTab,
   onConfirmExecute,
@@ -97,6 +101,22 @@ export function SqlPreviewModal({
         </div>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+          {environment === 'production' && (
+            <div
+              className="flex items-start gap-2.5 rounded-xl p-3 text-xs font-medium leading-relaxed"
+              style={{
+                backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                border: '1px solid rgba(244, 63, 94, 0.42)',
+                color: '#fb7185',
+              }}
+            >
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                {t.prodSqlPreviewWarning} <strong>{connectionName || 'PRODUCTION'}</strong>.
+              </span>
+            </div>
+          )}
+
           {nonTransactionalWarning && (
             <div
               className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"

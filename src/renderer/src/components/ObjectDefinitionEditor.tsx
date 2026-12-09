@@ -366,6 +366,8 @@ export function ObjectDefinitionEditor({
         statements={previewPlan?.statements ?? []}
         language={language}
         nonTransactionalWarning={Boolean(previewPlan?.nonTransactionalWarning)}
+        environment={connection.environment}
+        connectionName={connection.name}
         onClose={() => setPreviewPlan(null)}
         onOpenInQueryTab={(sqlText) =>
           openNewTab({

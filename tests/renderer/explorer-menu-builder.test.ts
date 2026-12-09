@@ -105,7 +105,6 @@ describe('explorer-menu-builder: pure multi-level context menus across all 15 tr
         trigger: {
           name: 'trg_invoices_updated',
           tableName: 'invoices',
-          timing: 'BEFORE UPDATE',
           status: 'ENABLED',
           ddl: 'CREATE TRIGGER ...',
         },

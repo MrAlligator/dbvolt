@@ -1465,6 +1465,8 @@ export function TableStructureDesigner({
         statements={compiledStatements}
         language={language}
         nonTransactionalWarning={connection.dialect === 'mysql'}
+        environment={connection.environment}
+        connectionName={connection.name}
         onClose={() => setConfirmModalOpen(false)}
         onOpenInQueryTab={(sqlText) => {
           openNewTab({

@@ -13,6 +13,26 @@ import { SystemDiagnosticPane } from './components/SystemDiagnosticPane';
 import { TopBar } from './components/TopBar';
 import { getTranslations } from './i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
+import {
+  DBVOLT_DRAG_META_MIME,
+  type DragMetaPayload,
+} from './utils/explorer-actions';
+
+const SIDEBAR_WIDTH_STORAGE_KEY = 'dbvolt:sidebar-width';
+
+function loadSavedSidebarWidth(): number {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = Number.parseInt(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY) ?? '', 10);
+      if (Number.isFinite(raw)) {
+        return Math.max(195, Math.min(480, raw));
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return 258;
+}
 
 export function App(): React.JSX.Element {
   const initialized = useWorkspaceStore((s) => s.initialized);
@@ -29,7 +49,7 @@ export function App(): React.JSX.Element {
 
   const t = getTranslations(language);
 
-  const [sidebarWidth, setSidebarWidth] = useState(258);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSavedSidebarWidth());
   const [editorRatio, setEditorRatio] = useState(0.46);
 
   useEffect(() => {
@@ -111,13 +131,19 @@ export function App(): React.JSX.Element {
     e.preventDefault();
     const startX = e.clientX;
     const startW = sidebarWidth;
+    let latestW = startW;
     const onMove = (ev: MouseEvent): void => {
-      const next = Math.max(195, Math.min(480, startW + (ev.clientX - startX)));
-      setSidebarWidth(next);
+      latestW = Math.max(195, Math.min(480, startW + (ev.clientX - startX)));
+      setSidebarWidth(latestW);
     };
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      try {
+        localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(latestW));
+      } catch {
+        // Ignore storage error
+      }
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -213,6 +239,27 @@ export function App(): React.JSX.Element {
             )
           ) : (
             <div
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types.includes(DBVOLT_DRAG_META_MIME)) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                }
+              }}
+              onDrop={(e) => {
+                const rawMeta = e.dataTransfer?.getData(DBVOLT_DRAG_META_MIME);
+                if (!rawMeta) return;
+                e.preventDefault();
+                try {
+                  const meta = JSON.parse(rawMeta) as DragMetaPayload;
+                  openNewTab({
+                    connectionId: meta.connectionId,
+                    database: meta.database || null,
+                    sql: meta.fullQuerySql || meta.sql,
+                  });
+                } catch {
+                  // Ignore malformed drop payload
+                }
+              }}
               className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none"
               style={{ backgroundColor: 'var(--bg-app)' }}
             >
