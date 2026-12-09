@@ -28,6 +28,7 @@ import {
   useWorkspaceStore,
   type ObjectTabTarget,
 } from '../store/workspace-store';
+import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
 function mapCmDialect(dialect: DbDialect) {
@@ -112,10 +113,12 @@ export function ObjectDefinitionEditor({
   }, [connection.id, target.database, target.schema, target.name, target.objectKind, readOnly]);
 
   const isDirty = !readOnly && draftDdl.trim() !== originalDdl.trim();
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
 
   useEffect(() => {
-    onDirtyChange(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChangeRef.current(isDirty);
+  }, [isDirty]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -239,10 +242,7 @@ export function ObjectDefinitionEditor({
 
   const handleExecuteSave = async (): Promise<void> => {
     if (!previewPlan || previewPlan.statements.length === 0) return;
-    if (!window.dbvolt.explorer.applyMutations) {
-      throw new Error('Mutation bridge unavailable.');
-    }
-    await window.dbvolt.explorer.applyMutations({
+    await applyObjectMutationsWithFallback(window.dbvolt, connection.dialect, {
       connectionId: connection.id,
       database: target.database,
       statements: previewPlan.statements,
@@ -254,7 +254,10 @@ export function ObjectDefinitionEditor({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
+    >
       <div
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
         style={{

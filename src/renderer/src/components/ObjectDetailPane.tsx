@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Braces,
   ChevronRight,
@@ -53,6 +53,15 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colSearch, setColSearch] = useState('');
   const colPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleDirtyChange = useCallback(
+    (dirty: boolean) => {
+      setObjectTabDirty(tab.id, dirty);
+    },
+    [setObjectTabDirty, tab.id]
+  );
+
+  const noopDirtyChange = useCallback(() => undefined, []);
 
   useEffect(() => {
     setHiddenColumns(new Set());
@@ -111,7 +120,10 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
     }`;
 
   return (
-    <section className="flex h-full flex-col overflow-hidden" aria-label="Object Detail Workspace">
+    <section
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      aria-label="Object Detail Workspace"
+    >
       {/* Row 1 DBX-Style Object Breadcrumb & Action Bar */}
       <div
         className="flex h-9 shrink-0 items-center justify-between gap-3 border-b px-3 select-none"
@@ -363,7 +375,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
       </div>
 
       {/* Section Body */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {(isTable || isView) && activeSection === 'data' && (
           <ObjectDataGrid
             connection={conn}
@@ -372,7 +384,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             theme={theme}
             hiddenColumns={hiddenColumns}
             onColumnsLoaded={setColumns}
-            onDirtyChange={(d) => setObjectTabDirty(tab.id, d)}
+            onDirtyChange={handleDirtyChange}
           />
         )}
 
@@ -383,7 +395,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             language={language}
             readOnly={false}
             onColumnsUpdated={setColumns}
-            onDirtyChange={(d) => setObjectTabDirty(tab.id, d)}
+            onDirtyChange={handleDirtyChange}
           />
         )}
 
@@ -394,7 +406,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             language={language}
             readOnly
             onColumnsUpdated={setColumns}
-            onDirtyChange={() => undefined}
+            onDirtyChange={noopDirtyChange}
           />
         )}
 
@@ -405,7 +417,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             language={language}
             theme={theme}
             readOnly
-            onDirtyChange={() => undefined}
+            onDirtyChange={noopDirtyChange}
           />
         )}
 
@@ -416,7 +428,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             language={language}
             theme={theme}
             readOnly={false}
-            onDirtyChange={(d) => setObjectTabDirty(tab.id, d)}
+            onDirtyChange={handleDirtyChange}
           />
         )}
       </div>

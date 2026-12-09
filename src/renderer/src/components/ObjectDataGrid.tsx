@@ -38,6 +38,11 @@ import type {
 } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore, type ObjectTabTarget } from '../store/workspace-store';
+import {
+  applyObjectMutationsWithFallback,
+  countObjectRowsWithFallback,
+  fetchObjectDataWithFallback,
+} from '../utils/object-data-client';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
 type ValueCategory = 'null' | 'date' | 'number' | 'boolean' | 'string';
@@ -206,10 +211,12 @@ export function ObjectDataGrid({
   }, [cellEdits, deletedRowIndices, insertedRows]);
 
   const isDirty = pendingChangeCount > 0;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
 
   useEffect(() => {
-    onDirtyChange(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChangeRef.current(isDirty);
+  }, [isDirty]);
 
   const clearStagedEdits = (): void => {
     setCellEdits({});
@@ -230,8 +237,6 @@ export function ObjectDataGrid({
     nextOrderBy?: string;
     resetTotalCount?: boolean;
   }): Promise<void> => {
-    if (!window.dbvolt.explorer.fetchObjectData) return;
-
     const targetPage = opts?.nextPage ?? page;
     const targetPageSize = opts?.nextPageSize ?? pageSize;
     const targetWhere = opts?.nextWhere !== undefined ? opts.nextWhere : appliedWhere;
@@ -244,7 +249,7 @@ export function ObjectDataGrid({
     }
 
     try {
-      const res = await window.dbvolt.explorer.fetchObjectData({
+      const res = await fetchObjectDataWithFallback(window.dbvolt, connection.dialect, {
         connectionId: connection.id,
         database: target.database,
         schema: target.schema,
@@ -350,10 +355,9 @@ export function ObjectDataGrid({
   };
 
   const handleCountTotalRows = async (): Promise<void> => {
-    if (!window.dbvolt.explorer.countObjectRows) return;
     setCountingRows(true);
     try {
-      const cnt = await window.dbvolt.explorer.countObjectRows({
+      const cnt = await countObjectRowsWithFallback(window.dbvolt, connection.dialect, {
         connectionId: connection.id,
         database: target.database,
         schema: target.schema,
@@ -518,10 +522,7 @@ export function ObjectDataGrid({
 
   const handleExecuteMutations = async (): Promise<void> => {
     if (!previewStatements || previewStatements.length === 0) return;
-    if (!window.dbvolt.explorer.applyMutations) {
-      throw new Error('Mutation bridge unavailable.');
-    }
-    await window.dbvolt.explorer.applyMutations({
+    await applyObjectMutationsWithFallback(window.dbvolt, connection.dialect, {
       connectionId: connection.id,
       database: target.database,
       statements: previewStatements,
@@ -572,7 +573,10 @@ export function ObjectDataGrid({
     maxPage !== null ? page < maxPage : rows.length >= pageSize;
 
   return (
-    <div className="flex h-full flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
+    >
       {/* DBX-style Split WHERE & ORDER BY Filter Bar + Virtual Key & Refresh */}
       <div
         className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1"

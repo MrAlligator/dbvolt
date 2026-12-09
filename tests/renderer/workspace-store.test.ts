@@ -321,6 +321,19 @@ describe('workspace-store', () => {
     store.getState().setObjectTabDirty(tblTabId, true);
     expect(store.getState().tabs.find((t) => t.id === tblTabId)?.isDirty).toBe(true);
 
+    // Calling setObjectTabDirty or setObjectTabSection with unchanged values MUST NOT
+    // emit store updates or clone tabs (prevents React Maximum update depth exceeded loop!)
+    const tabsRefBefore = store.getState().tabs;
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount++;
+    });
+    store.getState().setObjectTabDirty(tblTabId, true);
+    store.getState().setObjectTabSection(tblTabId, 'structure');
+    unsub();
+    expect(notifyCount).toBe(0);
+    expect(store.getState().tabs).toBe(tabsRefBefore);
+
     // Opening one regular .sql query tab persists ONLY the query tab to drafts
     const queryId = store.getState().openNewTab({ sql: 'SELECT 1;' });
     await new Promise((r) => setTimeout(r, 400));

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Info,
   KeyRound,
@@ -17,6 +17,7 @@ import type { ColumnMeta, ConnectionProfile, UiLanguage } from '../../../shared/
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import type { ObjectTabTarget } from '../store/workspace-store';
+import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
 const DIALECT_TYPES: Record<ConnectionProfile['dialect'], string[]> = {
@@ -174,10 +175,12 @@ export function TableStructureDesigner({
   }, [readOnly, connection.dialect, target.schema, target.name, originalCols, drafts]);
 
   const isDirty = !readOnly && compiledStatements.length > 0;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
 
   useEffect(() => {
-    onDirtyChange(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChangeRef.current(isDirty);
+  }, [isDirty]);
 
   const handleAddColumn = (): void => {
     const defaultType =
@@ -221,10 +224,7 @@ export function TableStructureDesigner({
 
   const handleExecuteMutations = async (): Promise<void> => {
     if (!previewStatements || previewStatements.length === 0) return;
-    if (!window.dbvolt.explorer.applyMutations) {
-      throw new Error('Mutation bridge unavailable.');
-    }
-    await window.dbvolt.explorer.applyMutations({
+    await applyObjectMutationsWithFallback(window.dbvolt, connection.dialect, {
       connectionId: connection.id,
       database: target.database,
       statements: previewStatements,
@@ -238,7 +238,10 @@ export function TableStructureDesigner({
   const isSqlite = connection.dialect === 'sqlite';
 
   return (
-    <div className="flex h-full flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
+    >
       {/* Action Sub-Toolbar */}
       <div
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"

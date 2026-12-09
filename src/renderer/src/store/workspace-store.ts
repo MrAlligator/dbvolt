@@ -799,6 +799,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setObjectTabSection(tabId: string, section: ObjectDetailSection): void {
+      const current = get().tabs.find((t) => t.id === tabId);
+      if (!current?.objectTarget || current.objectTarget.activeSection === section) {
+        return;
+      }
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId && t.objectTarget
@@ -809,6 +813,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setObjectTabDirty(tabId: string, isDirty: boolean): void {
+      const current = get().tabs.find((t) => t.id === tabId);
+      if (!current || current.isDirty === isDirty) {
+        return;
+      }
       set((s) => ({
         tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, isDirty } : t)),
       }));
