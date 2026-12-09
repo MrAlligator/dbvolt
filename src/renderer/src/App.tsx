@@ -77,6 +77,24 @@ export function App(): React.JSX.Element {
       if (mod && e.key === ',') {
         e.preventDefault();
         store.setSettingsOpen(true);
+        return;
+      }
+
+      if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        store.zoomInFont();
+        return;
+      }
+
+      if (mod && e.key === '-') {
+        e.preventDefault();
+        store.zoomOutFont();
+        return;
+      }
+
+      if (mod && e.key === '0') {
+        e.preventDefault();
+        store.resetFontScale();
       }
     };
 

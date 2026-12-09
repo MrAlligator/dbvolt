@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createColumnHelper,
   flexRender,
@@ -54,6 +54,7 @@ function SingleStackedGrid({
 }: SingleStackedGridProps): React.JSX.Element {
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
+  const fontScale = useWorkspaceStore((s) => s.fontScale);
 
   const [collapsed, setCollapsed] = useState(false);
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
@@ -136,12 +137,19 @@ function SingleStackedGrid({
 
   const tableRows = table.getRowModel().rows;
 
+  const rowHeight =
+    fontScale === 'xlarge' ? 38 : fontScale === 'large' ? 35 : fontScale === 'compact' ? 29 : 32;
+
   const rowVirtualizer = useVirtualizer({
     count: tableRows.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 29,
+    estimateSize: () => rowHeight,
     overscan: 15,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
 
   const handleCopy = async (kind: 'csv' | 'json'): Promise<void> => {
     const content =

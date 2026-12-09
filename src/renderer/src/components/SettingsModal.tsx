@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-import { Check, Globe, Keyboard, Palette, X } from 'lucide-react';
-import type { UiLanguage, UiTheme } from '../../../shared/types';
+import { Check, Globe, Keyboard, Palette, Type, X } from 'lucide-react';
+import type { UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 
@@ -8,10 +8,12 @@ export function SettingsModal(): React.JSX.Element | null {
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
+  const fontScale = useWorkspaceStore((s) => s.fontScale);
 
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const setTheme = useWorkspaceStore((s) => s.setTheme);
   const setLanguage = useWorkspaceStore((s) => s.setLanguage);
+  const setFontScale = useWorkspaceStore((s) => s.setFontScale);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -65,6 +67,13 @@ export function SettingsModal(): React.JSX.Element | null {
   const langOptions: Array<{ id: UiLanguage; label: string; tag: string }> = [
     { id: 'en', label: 'English', tag: 'Default' },
     { id: 'id', label: 'Bahasa Indonesia', tag: 'ID' },
+  ];
+
+  const fontOptions: Array<{ id: UiFontScale; label: string; sizeHint: string }> = [
+    { id: 'compact', label: t.fontCompact, sizeHint: '13px' },
+    { id: 'default', label: t.fontDefault, sizeHint: '14px' },
+    { id: 'large', label: t.fontLarge, sizeHint: '15.5px' },
+    { id: 'xlarge', label: t.fontXLarge, sizeHint: '17px' },
   ];
 
   return (
@@ -178,6 +187,50 @@ export function SettingsModal(): React.JSX.Element | null {
           </div>
         </div>
 
+        {/* Font Size Section */}
+        <div className="mt-5">
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
+            <Type className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span>{t.fontSizeSection}</span>
+          </div>
+          <p className="mb-2.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {t.fontSizeDesc}
+          </p>
+
+          <div className="grid grid-cols-4 gap-2">
+            {fontOptions.map((opt) => {
+              const selected = fontScale === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setFontScale(opt.id)}
+                  className="flex flex-col items-start justify-between rounded-xl px-3 py-2 text-left text-xs transition-all"
+                  style={{
+                    backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-control)',
+                    border: selected
+                      ? '1px solid var(--accent)'
+                      : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span className="truncate font-semibold">{opt.label}</span>
+                    {selected && (
+                      <Check className="h-3 w-3 shrink-0" style={{ color: 'var(--accent)' }} />
+                    )}
+                  </div>
+                  <span
+                    className="mt-0.5 text-[10.5px] font-mono-tabular"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    SQL {opt.sizeHint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Language Section */}
         <div className="mt-5">
           <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
@@ -260,6 +313,12 @@ export function SettingsModal(): React.JSX.Element | null {
               <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutOpenSave}</span>
               <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl+O / Ctrl+S
+              </kbd>
+            </div>
+            <div className="col-span-2 flex items-center justify-between">
+              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutZoom}</span>
+              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl + = / - / 0
               </kbd>
             </div>
           </div>

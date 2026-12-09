@@ -99,6 +99,27 @@ html[data-theme="daylight"] {
 }
 
 html,
+html[data-font-scale="default"] {
+  font-size: 16px;
+  --font-editor: 14px;
+}
+
+html[data-font-scale="compact"] {
+  font-size: 14.5px;
+  --font-editor: 13px;
+}
+
+html[data-font-scale="large"] {
+  font-size: 17.5px;
+  --font-editor: 15.5px;
+}
+
+html[data-font-scale="xlarge"] {
+  font-size: 19px;
+  --font-editor: 17px;
+}
+
+html,
 body,
 #root {
   height: 100%;
@@ -109,7 +130,6 @@ body,
   background-color: var(--bg-app);
   color: var(--text-primary);
   font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -153,7 +173,7 @@ body,
   height: 100%;
   background-color: var(--bg-app) !important;
   font-family: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
-  font-size: 13px;
+  font-size: var(--font-editor, 14px);
 }
 
 .cm-gutters {

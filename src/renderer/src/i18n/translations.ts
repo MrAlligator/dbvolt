@@ -31,6 +31,13 @@ export interface TranslationDictionary {
   themeDaylightDesc: string;
   languageSection: string;
   languageDesc: string;
+  fontSizeSection: string;
+  fontSizeDesc: string;
+  fontCompact: string;
+  fontDefault: string;
+  fontLarge: string;
+  fontXLarge: string;
+  shortcutZoom: string;
   shortcutsSection: string;
   shortcutRun: string;
   shortcutNewTab: string;
@@ -188,6 +195,13 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     themeDaylightDesc: 'Clean warm light surfaces with high readability',
     languageSection: 'Interface Language',
     languageDesc: 'Applies immediately across menus, toolbars, and dialogs.',
+    fontSizeSection: 'Font Size',
+    fontSizeDesc: 'Scales interface text, SQL editor code, and result grids.',
+    fontCompact: 'Compact',
+    fontDefault: 'Default',
+    fontLarge: 'Large',
+    fontXLarge: 'Extra Large',
+    shortcutZoom: 'Zoom font in / out / reset',
     shortcutsSection: 'Keyboard Shortcuts',
     shortcutRun: 'Execute query or selection',
     shortcutNewTab: 'New query tab',
@@ -344,6 +358,13 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     themeDaylightDesc: 'Tampilan terang bersih dengan kontras baca nyaman',
     languageSection: 'Bahasa Antarmuka',
     languageDesc: 'Langsung diterapkan ke seluruh menu, toolbar, dan dialog.',
+    fontSizeSection: 'Ukuran Font',
+    fontSizeDesc: 'Mengatur ukuran teks menu, kode SQL editor, dan tabel hasil.',
+    fontCompact: 'Ringkas',
+    fontDefault: 'Standar',
+    fontLarge: 'Besar',
+    fontXLarge: 'Ekstra Besar',
+    shortcutZoom: 'Perbesar / perkecil / reset font',
     shortcutsSection: 'Pintasan Keyboard',
     shortcutRun: 'Jalankan kueri atau blok teks',
     shortcutNewTab: 'Buka tab kueri baru',

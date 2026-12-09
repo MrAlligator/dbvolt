@@ -13,6 +13,7 @@ import type {
   RowLimitOption,
   SchemaObjectSummary,
   ScriptKind,
+  UiFontScale,
   UiLanguage,
   UiTheme,
 } from '../../../shared/types';
@@ -55,6 +56,7 @@ export interface ForeignKeyPeekState {
 export interface WorkspaceState {
   theme: UiTheme;
   language: UiLanguage;
+  fontScale: UiFontScale;
   sidebarCollapsed: boolean;
   settingsOpen: boolean;
   initialized: boolean;
@@ -88,6 +90,10 @@ export interface WorkspaceState {
   setTheme(theme: UiTheme): void;
   cycleTheme(): void;
   setLanguage(language: UiLanguage): void;
+  setFontScale(scale: UiFontScale): void;
+  zoomInFont(): void;
+  zoomOutFont(): void;
+  resetFontScale(): void;
   toggleSidebar(): void;
   setSettingsOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
@@ -207,28 +213,48 @@ function createBlankTab(
 
 const UI_PREFS_STORAGE_KEY = 'dbvolt:ui-preferences';
 const THEME_ORDER: UiTheme[] = ['midnight', 'ocean', 'daylight'];
+const FONT_SCALE_ORDER: UiFontScale[] = ['compact', 'default', 'large', 'xlarge'];
 
-function readSavedUiPreferences(): { theme: UiTheme; language: UiLanguage } {
+function readSavedUiPreferences(): {
+  theme: UiTheme;
+  language: UiLanguage;
+  fontScale: UiFontScale;
+} {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { theme?: string; language?: string };
+        const parsed = JSON.parse(raw) as {
+          theme?: string;
+          language?: string;
+          fontScale?: string;
+        };
         const theme: UiTheme =
           parsed.theme === 'ocean' || parsed.theme === 'daylight' || parsed.theme === 'midnight'
             ? parsed.theme
             : 'midnight';
         const language: UiLanguage = parsed.language === 'id' ? 'id' : 'en';
-        return { theme, language };
+        const fontScale: UiFontScale =
+          parsed.fontScale === 'compact' ||
+          parsed.fontScale === 'default' ||
+          parsed.fontScale === 'large' ||
+          parsed.fontScale === 'xlarge'
+            ? parsed.fontScale
+            : 'default';
+        return { theme, language, fontScale };
       }
     }
   } catch {
     // Ignore unavailable localStorage in headless test environments
   }
-  return { theme: 'midnight', language: 'en' };
+  return { theme: 'midnight', language: 'en', fontScale: 'default' };
 }
 
-function saveUiPreferences(prefs: { theme: UiTheme; language: UiLanguage }): void {
+function saveUiPreferences(prefs: {
+  theme: UiTheme;
+  language: UiLanguage;
+  fontScale: UiFontScale;
+}): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
@@ -241,6 +267,12 @@ function saveUiPreferences(prefs: { theme: UiTheme; language: UiLanguage }): voi
 function applyDocumentTheme(theme: UiTheme): void {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = theme;
+  }
+}
+
+function applyDocumentFontScale(scale: UiFontScale): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.fontScale = scale;
   }
 }
 
@@ -279,15 +311,17 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
   };
 
   const initialPrefs = injectedApi
-    ? { theme: 'midnight' as UiTheme, language: 'en' as UiLanguage }
+    ? { theme: 'midnight' as UiTheme, language: 'en' as UiLanguage, fontScale: 'default' as UiFontScale }
     : readSavedUiPreferences();
   if (!injectedApi) {
     applyDocumentTheme(initialPrefs.theme);
+    applyDocumentFontScale(initialPrefs.fontScale);
   }
 
   return createStore<WorkspaceState>((set, get) => ({
     theme: initialPrefs.theme,
     language: initialPrefs.language,
+    fontScale: initialPrefs.fontScale,
     sidebarCollapsed: false,
     settingsOpen: false,
     initialized: false,
@@ -360,7 +394,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setTheme(theme: UiTheme): void {
       applyDocumentTheme(theme);
-      saveUiPreferences({ theme, language: get().language });
+      saveUiPreferences({ theme, language: get().language, fontScale: get().fontScale });
       set({ theme });
     },
 
@@ -371,8 +405,30 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setLanguage(language: UiLanguage): void {
-      saveUiPreferences({ theme: get().theme, language });
+      saveUiPreferences({ theme: get().theme, language, fontScale: get().fontScale });
       set({ language });
+    },
+
+    setFontScale(fontScale: UiFontScale): void {
+      applyDocumentFontScale(fontScale);
+      saveUiPreferences({ theme: get().theme, language: get().language, fontScale });
+      set({ fontScale });
+    },
+
+    zoomInFont(): void {
+      const idx = FONT_SCALE_ORDER.indexOf(get().fontScale);
+      const next = FONT_SCALE_ORDER[Math.min(FONT_SCALE_ORDER.length - 1, idx + 1)];
+      get().setFontScale(next);
+    },
+
+    zoomOutFont(): void {
+      const idx = FONT_SCALE_ORDER.indexOf(get().fontScale);
+      const next = FONT_SCALE_ORDER[Math.max(0, idx - 1)];
+      get().setFontScale(next);
+    },
+
+    resetFontScale(): void {
+      get().setFontScale('default');
     },
 
     toggleSidebar(): void {

@@ -252,5 +252,17 @@ describe('workspace-store', () => {
 
     store.getState().setSettingsOpen(true);
     expect(store.getState().settingsOpen).toBe(true);
+
+    expect(store.getState().fontScale).toBe('default');
+    store.getState().zoomInFont();
+    expect(store.getState().fontScale).toBe('large');
+    store.getState().zoomInFont();
+    expect(store.getState().fontScale).toBe('xlarge');
+    store.getState().zoomInFont();
+    expect(store.getState().fontScale).toBe('xlarge');
+    store.getState().zoomOutFont();
+    expect(store.getState().fontScale).toBe('large');
+    store.getState().resetFontScale();
+    expect(store.getState().fontScale).toBe('default');
   });
 });

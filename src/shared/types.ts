@@ -4,6 +4,8 @@ export type UiTheme = 'midnight' | 'ocean' | 'daylight';
 
 export type UiLanguage = 'en' | 'id';
 
+export type UiFontScale = 'compact' | 'default' | 'large' | 'xlarge';
+
 export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
 
 export type RowLimitOption = 1000 | 5000 | 50000 | null;
