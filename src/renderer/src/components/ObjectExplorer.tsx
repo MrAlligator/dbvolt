@@ -93,6 +93,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const loadSchemas = useWorkspaceStore((s) => s.loadSchemas);
   const loadObjects = useWorkspaceStore((s) => s.loadObjects);
   const loadColumns = useWorkspaceStore((s) => s.loadColumns);
+  const openObjectTab = useWorkspaceStore((s) => s.openObjectTab);
   const runExplorerObjectScript = useWorkspaceStore((s) => s.runExplorerObjectScript);
 
   const t = getTranslations(language);
@@ -342,26 +343,13 @@ export function ObjectExplorer(): React.JSX.Element {
                                 }
                               }}
                               onDoubleClick={() => {
-                                if (canExpandCols) {
-                                  void runExplorerObjectScript({
-                                    connectionId: conn.id,
-                                    database: dbName,
-                                    schema: schemaName,
-                                    name: obj.name,
-                                    kind: obj.kind,
-                                    scriptKind: 'SELECT_TOP_1000',
-                                    autoExecute: true,
-                                  });
-                                } else {
-                                  void runExplorerObjectScript({
-                                    connectionId: conn.id,
-                                    database: dbName,
-                                    schema: schemaName,
-                                    name: obj.name,
-                                    kind: obj.kind,
-                                    scriptKind: 'CREATE',
-                                  });
-                                }
+                                openObjectTab({
+                                  connectionId: conn.id,
+                                  database: dbName,
+                                  schema: schemaName,
+                                  name: obj.name,
+                                  objectKind: obj.kind,
+                                });
                               }}
                               className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
                             >
@@ -776,12 +764,58 @@ export function ObjectExplorer(): React.JSX.Element {
           className="fixed z-50 min-w-52 rounded-xl p-1.5 shadow-2xl"
           style={{
             left: Math.min(menu.x, window.innerWidth - 220),
-            top: Math.min(menu.y, window.innerHeight - 170),
+            top: Math.min(menu.y, window.innerHeight - 230),
             backgroundColor: 'var(--bg-popover)',
             border: '1px solid var(--border-popover)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu;
+              setMenu(null);
+              openObjectTab({
+                connectionId: target.connectionId,
+                database: target.database,
+                schema: target.schema,
+                name: target.object.name,
+                objectKind: target.object.kind,
+              });
+            }}
+            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          >
+            {t.openObjectDetails}
+          </button>
+
+          {menu.object.kind === 'table' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = menu;
+                setMenu(null);
+                openObjectTab({
+                  connectionId: target.connectionId,
+                  database: target.database,
+                  schema: target.schema,
+                  name: target.object.name,
+                  objectKind: target.object.kind,
+                  activeSection: 'structure',
+                });
+              }}
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              {t.editTableStructureMenu}
+            </button>
+          )}
+
+          <div
+            className="my-1 h-px"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
+
           {(menu.object.kind === 'table' || menu.object.kind === 'view') && (
             <button
               type="button"

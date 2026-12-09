@@ -183,7 +183,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
       const started = performance.now();
       try {
         const out = await session.executeBatch(sql, {
-          rowLimit: req.pageSize,
+          rowLimit: null,
           startLine: 1,
         });
         const errMsg = out.messages.find((m) => m.level === 'error');
@@ -223,7 +223,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
       const session = await driver.createTabSession(req.database);
       try {
-        const out = await session.executeBatch(sql, { rowLimit: 10, startLine: 1 });
+        const out = await session.executeBatch(sql, { rowLimit: null, startLine: 1 });
         const errMsg = out.messages.find((m) => m.level === 'error');
         if (errMsg) {
           throw new Error(errMsg.text);

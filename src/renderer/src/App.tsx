@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DatabaseZap, FilePlus2, FolderOpen } from 'lucide-react';
 import { ConnectionModal } from './components/ConnectionModal';
 import { ForeignKeyPopover } from './components/ForeignKeyPopover';
+import { ObjectDetailPane } from './components/ObjectDetailPane';
 import { ObjectExplorer } from './components/ObjectExplorer';
 import { QueryTabs } from './components/QueryTabs';
 import { RecordInspector } from './components/RecordInspector';
@@ -15,7 +16,10 @@ import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
 export function App(): React.JSX.Element {
   const initialized = useWorkspaceStore((s) => s.initialized);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
-  const hasOpenTabs = useWorkspaceStore((s) => s.tabs.length > 0);
+  const tabs = useWorkspaceStore((s) => s.tabs);
+  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const hasOpenTabs = tabs.length > 0;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const language = useWorkspaceStore((s) => s.language);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -173,27 +177,33 @@ export function App(): React.JSX.Element {
           <QueryTabs />
 
           {hasOpenTabs ? (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div
-                style={{ height: `${Math.round(editorRatio * 100)}%` }}
-                className="min-h-0 shrink-0"
-              >
-                <SqlEditor />
-              </div>
-
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize Editor and Results Split"
-                onMouseDown={startVerticalResize}
-                className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-                style={{ backgroundColor: 'var(--border-hairline)' }}
-              />
-
+            activeTab?.tabType === 'object' ? (
               <div className="min-h-0 flex-1 overflow-hidden">
-                <StackedResultsPane />
+                <ObjectDetailPane tab={activeTab} />
               </div>
-            </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div
+                  style={{ height: `${Math.round(editorRatio * 100)}%` }}
+                  className="min-h-0 shrink-0"
+                >
+                  <SqlEditor />
+                </div>
+
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize Editor and Results Split"
+                  onMouseDown={startVerticalResize}
+                  className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+                  style={{ backgroundColor: 'var(--border-hairline)' }}
+                />
+
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <StackedResultsPane />
+                </div>
+              </div>
+            )
           ) : (
             <div
               className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none"

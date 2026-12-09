@@ -1,0 +1,379 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { autocompletion } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
+import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { Compartment, EditorState, Transaction } from '@codemirror/state';
+import { oneDark } from '@codemirror/theme-one-dark';
+import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { Check, Copy, ExternalLink, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import {
+  buildRoutineSaveStatements,
+  normalizeRoutineDefinitionForEdit,
+} from '../../../shared/sql-mutations';
+import type {
+  ConnectionProfile,
+  DatabaseSchemaBundle,
+  DbDialect,
+  UiLanguage,
+  UiTheme,
+} from '../../../shared/types';
+import { getTranslations } from '../i18n/translations';
+import {
+  createSmartSqlCompletionSource,
+  type SmartSqlCompletionConfig,
+} from '../sql/sql-completion';
+import {
+  getWorkspaceStore,
+  useWorkspaceStore,
+  type ObjectTabTarget,
+} from '../store/workspace-store';
+import { SqlPreviewModal } from './SqlPreviewModal';
+
+function mapCmDialect(dialect: DbDialect) {
+  switch (dialect) {
+    case 'mssql':
+      return MSSQL;
+    case 'postgres':
+      return PostgreSQL;
+    case 'mysql':
+      return MySQL;
+    case 'sqlite':
+      return SQLite;
+  }
+}
+
+export interface ObjectDefinitionEditorProps {
+  connection: ConnectionProfile;
+  target: ObjectTabTarget;
+  language: UiLanguage;
+  theme: UiTheme;
+  readOnly: boolean;
+  onDirtyChange: (dirty: boolean) => void;
+}
+
+export function ObjectDefinitionEditor({
+  connection,
+  target,
+  language,
+  theme,
+  readOnly,
+  onDirtyChange,
+}: ObjectDefinitionEditorProps): React.JSX.Element {
+  const t = getTranslations(language);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
+  const loadObjects = useWorkspaceStore((s) => s.loadObjects);
+  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
+
+  const [originalDdl, setOriginalDdl] = useState('');
+  const [draftDdl, setDraftDdl] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [previewPlan, setPreviewPlan] = useState<{
+    statements: string[];
+    nonTransactionalWarning: boolean;
+  } | null>(null);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const themeCompartment = useRef(new Compartment());
+  const readOnlyCompartment = useRef(new Compartment());
+  const isDarkTheme = theme !== 'daylight';
+
+  const fetchDefinition = async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const raw = await window.dbvolt.explorer.scriptObject({
+        connectionId: connection.id,
+        database: target.database,
+        schema: target.schema,
+        name: target.name,
+        kind: target.objectKind,
+        scriptKind: 'CREATE',
+      });
+      const prepared = readOnly
+        ? raw
+        : normalizeRoutineDefinitionForEdit(connection.dialect, target.objectKind, raw);
+      setOriginalDdl(prepared);
+      setDraftDdl(prepared);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSchemaBundle(connection.id, target.database);
+    void fetchDefinition();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.id, target.database, target.schema, target.name, target.objectKind, readOnly]);
+
+  const isDirty = !readOnly && draftDdl.trim() !== originalDdl.trim();
+
+  useEffect(() => {
+    onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    if (viewRef.current) {
+      viewRef.current.destroy();
+      viewRef.current = null;
+    }
+
+    const startState = EditorState.create({
+      doc: draftDdl,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLine(),
+        history(),
+        bracketMatching(),
+        readOnlyCompartment.current.of(EditorState.readOnly.of(readOnly)),
+        autocompletion({
+          override: [
+            createSmartSqlCompletionSource((): SmartSqlCompletionConfig => {
+              const state = getWorkspaceStore().getState();
+              const currentKey = `${connection.id}::${target.database}`;
+              const connPrefix = `${connection.id}::`;
+              const bundlesByDb: Record<string, DatabaseSchemaBundle> = {};
+              for (const [k, b] of Object.entries(state.schemaBundles)) {
+                if (k.startsWith(connPrefix) && b) {
+                  bundlesByDb[k.slice(connPrefix.length)] = b;
+                }
+              }
+              return {
+                activeBundle: state.schemaBundles[currentKey] ?? null,
+                dialect: connection.dialect,
+                availableDatabases: state.databasesByConn[connection.id] ?? [],
+                bundlesByDb,
+                ensureDatabases:
+                  connection.dialect === 'sqlite'
+                    ? undefined
+                    : () => getWorkspaceStore().getState().loadDatabases(connection.id),
+                ensureDatabaseBundle: (dbName) =>
+                  getWorkspaceStore().getState().loadSchemaBundle(connection.id, dbName),
+              };
+            }),
+          ],
+          activateOnTyping: !readOnly,
+          icons: true,
+          maxRenderedOptions: 45,
+        }),
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        sql({ dialect: mapCmDialect(connection.dialect) }),
+        themeCompartment.current.of(isDarkTheme ? oneDark : []),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        EditorView.updateListener.of((update) => {
+          const isRemote = update.transactions.some((tr) =>
+            Boolean(tr.annotation(Transaction.remote))
+          );
+          if (update.docChanged && !isRemote) {
+            setDraftDdl(update.state.doc.toString());
+          }
+        }),
+      ],
+    });
+
+    viewRef.current = new EditorView({
+      state: startState,
+      parent: containerRef.current,
+    });
+
+    return () => {
+      viewRef.current?.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.id, target.database, target.schema, target.name, target.objectKind]);
+
+  useEffect(() => {
+    if (!viewRef.current) return;
+    viewRef.current.dispatch({
+      effects: themeCompartment.current.reconfigure(isDarkTheme ? oneDark : []),
+    });
+  }, [isDarkTheme]);
+
+  useEffect(() => {
+    if (!viewRef.current) return;
+    viewRef.current.dispatch({
+      effects: readOnlyCompartment.current.reconfigure(EditorState.readOnly.of(readOnly)),
+    });
+  }, [readOnly]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current !== draftDdl) {
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: draftDdl },
+        annotations: Transaction.remote.of(true),
+      });
+    }
+  }, [draftDdl]);
+
+  const handleCopy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(draftDdl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handlePreviewSave = (): void => {
+    const plan = buildRoutineSaveStatements({
+      dialect: connection.dialect,
+      database: target.database,
+      schema: target.schema,
+      name: target.name,
+      kind: target.objectKind,
+      sql: draftDdl,
+    });
+    setPreviewPlan(plan);
+  };
+
+  const handleExecuteSave = async (): Promise<void> => {
+    if (!previewPlan || previewPlan.statements.length === 0) return;
+    if (!window.dbvolt.explorer.applyMutations) {
+      throw new Error('Mutation bridge unavailable.');
+    }
+    await window.dbvolt.explorer.applyMutations({
+      connectionId: connection.id,
+      database: target.database,
+      statements: previewPlan.statements,
+      transactional: !previewPlan.nonTransactionalWarning,
+    });
+    setOriginalDdl(draftDdl);
+    void loadObjects(connection.id, target.database, target.schema, true);
+    void loadSchemaBundle(connection.id, target.database, true);
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+      <div
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-hairline)',
+        }}
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-ok)' }} />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{copied ? t.objCopiedSql : t.objCopySql}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openNewTab({
+                title: `${target.name}.sql`,
+                connectionId: connection.id,
+                database: target.database,
+                sql: draftDdl,
+              })
+            }
+            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>{t.objOpenInSqlTab}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchDefinition()}
+            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{t.objReloadDefinition}</span>
+          </button>
+        </div>
+
+        {!readOnly && (
+          <div className="flex items-center gap-2">
+            {isDirty && (
+              <button
+                type="button"
+                onClick={() => setDraftDdl(originalDdl)}
+                className="flex h-7 items-center gap-1 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t.objDiscardChanges}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={!draftDdl.trim()}
+              onClick={handlePreviewSave}
+              className="flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{t.objPreviewAndApply}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          className="border-b px-3 py-2 text-xs"
+          style={{
+            backgroundColor: 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--status-err)',
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-auto pt-1" />
+
+      <SqlPreviewModal
+        open={previewPlan !== null}
+        statements={previewPlan?.statements ?? []}
+        language={language}
+        nonTransactionalWarning={Boolean(previewPlan?.nonTransactionalWarning)}
+        onClose={() => setPreviewPlan(null)}
+        onOpenInQueryTab={(sqlText) =>
+          openNewTab({
+            title: `${target.name}.sql`,
+            connectionId: connection.id,
+            database: target.database,
+            sql: sqlText,
+          })
+        }
+        onConfirmExecute={handleExecuteSave}
+      />
+    </div>
+  );
+}

@@ -1,5 +1,14 @@
 import React from 'react';
-import { AlertTriangle, ChevronsRight, FileCode2, FilePlus2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Braces,
+  ChevronsRight,
+  Eye,
+  FileCode2,
+  FilePlus2,
+  Table2,
+  X,
+} from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -64,11 +73,16 @@ export function QueryTabs(): React.JSX.Element {
 
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
+          const isObjectTab = tab.tabType === 'object' && Boolean(tab.objectTarget);
           const conn = connections.find((c) => c.id === tab.connectionId);
           const iconColor = conn
             ? conn.color || DIALECT_ICON_COLOR[conn.dialect]
             : '#60a5fa';
-          const displayTitle = tab.title.endsWith('.sql') ? tab.title : `${tab.title}.sql`;
+          const displayTitle = isObjectTab
+            ? tab.title
+            : tab.title.endsWith('.sql')
+              ? tab.title
+              : `${tab.title}.sql`;
 
           return (
             <div
@@ -90,10 +104,22 @@ export function QueryTabs(): React.JSX.Element {
                 />
               )}
 
-              <FileCode2
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: iconColor }}
-              />
+              {isObjectTab && tab.objectTarget ? (
+                tab.objectTarget.objectKind === 'table' ? (
+                  <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />
+                ) : tab.objectTarget.objectKind === 'view' ? (
+                  <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: '#c084fc' }} />
+                ) : tab.objectTarget.objectKind === 'procedure' ? (
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+                ) : (
+                  <Braces className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+                )
+              ) : (
+                <FileCode2
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: iconColor }}
+                />
+              )}
 
               <span
                 className={`max-w-44 truncate ${
