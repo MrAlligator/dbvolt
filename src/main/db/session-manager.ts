@@ -1,0 +1,354 @@
+import type {
+  BatchResultSet,
+  ConnectionInput,
+  ConnectionProfile,
+  DbDialect,
+  QueryExecutionRequest,
+  QueryExecutionResult,
+  QueryMessage,
+} from '../../shared/types';
+import { splitSqlBatches } from '../sql/batch-lexer';
+import { quoteIdentifier } from '../sql/ddl-scripter';
+import type { ConfigStore } from '../store/config-store';
+import type { DatabaseDriver, TabSession } from './driver';
+import { MssqlDriver } from './mssql-driver';
+import { MysqlDriver } from './mysql-driver';
+import { PostgresDriver } from './postgres-driver';
+import { SqliteDriver } from './sqlite-driver';
+
+interface PinnedTabEntry {
+  connectionId: string;
+  dialect: DbDialect;
+  database: string;
+  session: TabSession;
+  cancelRequested: boolean;
+}
+
+function defaultDriverFactory(profile: ConnectionProfile, password?: string): DatabaseDriver {
+  switch (profile.dialect) {
+    case 'mssql':
+      return new MssqlDriver(profile, password);
+    case 'postgres':
+      return new PostgresDriver(profile, password);
+    case 'mysql':
+      return new MysqlDriver(profile, password);
+    case 'sqlite':
+      return new SqliteDriver(profile);
+  }
+}
+
+function extractSimpleFromTable(
+  sql: string,
+  dialect: DbDialect,
+  fallbackSchema: string
+): { schema: string; table: string } | null {
+  // Avoid matching multi-table JOIN queries so FK attribution stays unambiguous
+  if (/\bJOIN\b/i.test(sql)) {
+    return null;
+  }
+  const ident = `(?:\\[[^\\]]+\\]|"[^"]+"|\`[^\`]+\`|[A-Za-z_][A-Za-z0-9_$]*)`;
+  const re = new RegExp(`\\bFROM\\s+(${ident})(?:\\s*\\.\\s*(${ident}))?`, 'i');
+  const match = re.exec(sql);
+  if (!match) return null;
+
+  const stripQuotes = (raw: string): string => {
+    if (
+      (raw.startsWith('[') && raw.endsWith(']')) ||
+      (raw.startsWith('"') && raw.endsWith('"')) ||
+      (raw.startsWith('`') && raw.endsWith('`'))
+    ) {
+      return raw.slice(1, -1);
+    }
+    return raw;
+  };
+
+  if (match[2]) {
+    return {
+      schema: stripQuotes(match[1]),
+      table: stripQuotes(match[2]),
+    };
+  }
+  return {
+    schema: dialect === 'mssql' ? 'dbo' : dialect === 'postgres' ? 'public' : fallbackSchema,
+    table: stripQuotes(match[1]),
+  };
+}
+
+export class SessionManager {
+  private readonly metadataDrivers = new Map<string, DatabaseDriver>();
+  private readonly tabSessions = new Map<string, PinnedTabEntry>();
+  private readonly driverFactory: (profile: ConnectionProfile, password?: string) => DatabaseDriver;
+
+  constructor(
+    private readonly store: ConfigStore,
+    driverFactory?: (profile: ConnectionProfile, password?: string) => DatabaseDriver
+  ) {
+    this.driverFactory = driverFactory ?? defaultDriverFactory;
+  }
+
+  async testConnectionInput(input: ConnectionInput): Promise<{ ok: true; serverVersion: string }> {
+    let password = input.password;
+    if (!password && input.keepExistingPassword && input.id) {
+      password = this.store.getDecryptedPassword(input.id);
+    }
+
+    const tempProfile: ConnectionProfile = {
+      id: input.id ?? 'ephemeral-test',
+      name: input.name,
+      dialect: input.dialect,
+      host: input.host,
+      port: input.port,
+      database: input.database,
+      username: input.username,
+      domain: input.domain,
+      authType: input.authType,
+      ssl: input.ssl,
+      sqlitePath: input.sqlitePath,
+      readOnly: input.readOnly,
+      hasPassword: Boolean(password),
+      color: input.color,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const driver = this.driverFactory(tempProfile, password);
+    try {
+      return await driver.testConnection();
+    } finally {
+      await driver.closePool();
+    }
+  }
+
+  async getMetadataDriver(connectionId: string): Promise<DatabaseDriver> {
+    const existing = this.metadataDrivers.get(connectionId);
+    if (existing) {
+      return existing;
+    }
+    const { profile, password } = this.store.getConnectionWithSecret(connectionId);
+    const driver = this.driverFactory(profile, password);
+    this.metadataDrivers.set(connectionId, driver);
+    return driver;
+  }
+
+  private async ensurePinnedTabSession(
+    tabId: string,
+    connectionId: string,
+    requestedDb?: string
+  ): Promise<{ entry: PinnedTabEntry; profile: ConnectionProfile; metaDriver: DatabaseDriver }> {
+    const { profile } = this.store.getConnectionWithSecret(connectionId);
+    const metaDriver = await this.getMetadataDriver(connectionId);
+    const targetDb = requestedDb || profile.database || 'main';
+
+    const existing = this.tabSessions.get(tabId);
+    if (existing) {
+      const connectionChanged = existing.connectionId !== connectionId;
+      const pgDbChanged =
+        existing.dialect === 'postgres' && Boolean(requestedDb) && existing.database !== targetDb;
+
+      if (!connectionChanged && !pgDbChanged) {
+        if (
+          (existing.dialect === 'mssql' || existing.dialect === 'mysql') &&
+          requestedDb &&
+          existing.database !== requestedDb
+        ) {
+          await existing.session.executeBatch(
+            `USE ${quoteIdentifier(existing.dialect, requestedDb)};`,
+            { rowLimit: 1000, startLine: 1 }
+          );
+          existing.database = requestedDb;
+        }
+        return { entry: existing, profile, metaDriver };
+      }
+
+      await existing.session.rollbackAndClose();
+      this.tabSessions.delete(tabId);
+    }
+
+    const session = await metaDriver.createTabSession(targetDb);
+    const entry: PinnedTabEntry = {
+      connectionId,
+      dialect: profile.dialect,
+      database: targetDb,
+      session,
+      cancelRequested: false,
+    };
+    this.tabSessions.set(tabId, entry);
+    return { entry, profile, metaDriver };
+  }
+
+  async executeTabQuery(req: QueryExecutionRequest): Promise<QueryExecutionResult> {
+    const overallStarted = performance.now();
+    const { entry, profile, metaDriver } = await this.ensurePinnedTabSession(
+      req.tabId,
+      req.connectionId,
+      req.database
+    );
+    entry.cancelRequested = false;
+
+    const batches = splitSqlBatches(req.sql, profile.dialect, req.selectionStartLine ?? 1);
+    const allResultSets: BatchResultSet[] = [];
+    const allMessages: QueryMessage[] = [];
+    let totalAffectedRows = 0;
+
+    for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+      const batch = batches[bIdx];
+      let encounteredError = false;
+
+      for (let rep = 0; rep < batch.repeatCount; rep++) {
+        if (entry.cancelRequested) {
+          break;
+        }
+
+        const out = await entry.session.executeBatch(batch.text, {
+          rowLimit: req.rowLimit,
+          startLine: batch.startLine,
+        });
+
+        if (out.activeDatabase) {
+          entry.database = out.activeDatabase;
+        }
+
+        const sourceRef =
+          profile.dialect !== 'sqlite'
+            ? extractSimpleFromTable(batch.text, profile.dialect, entry.database)
+            : null;
+        let sourceColsMap: Map<string, { isPrimaryKey?: boolean; foreignKey?: BatchResultSet['columns'][number]['foreignKey'] }> | null =
+          null;
+
+        if (sourceRef && out.resultSets.length === 1) {
+          try {
+            const cols = await metaDriver.listColumns(
+              entry.database,
+              sourceRef.schema,
+              sourceRef.table
+            );
+            if (cols.length > 0) {
+              sourceColsMap = new Map(
+                cols.map((c) => [
+                  c.name.toLowerCase(),
+                  { isPrimaryKey: c.isPrimaryKey, foreignKey: c.foreignKey },
+                ])
+              );
+            }
+          } catch {
+            // Non-fatal metadata enrichment skip
+          }
+        }
+
+        for (const rs of out.resultSets) {
+          const enrichedCols = sourceColsMap
+            ? rs.columns.map((c) => {
+                const match = sourceColsMap?.get(c.name.toLowerCase());
+                return match
+                  ? {
+                      ...c,
+                      isPrimaryKey: c.isPrimaryKey ?? match.isPrimaryKey,
+                      foreignKey: c.foreignKey ?? match.foreignKey,
+                    }
+                  : c;
+              })
+            : rs.columns;
+
+          allResultSets.push({
+            ...rs,
+            index: allResultSets.length,
+            columns: enrichedCols,
+            sourceTable: rs.sourceTable ?? sourceRef ?? undefined,
+          });
+        }
+
+        for (const msg of out.messages) {
+          allMessages.push({
+            ...msg,
+            batchIndex: bIdx,
+          });
+          if (msg.level === 'error') {
+            encounteredError = true;
+          }
+        }
+
+        totalAffectedRows += out.affectedRows;
+
+        if (encounteredError) {
+          break;
+        }
+      }
+
+      if (entry.cancelRequested || encounteredError) {
+        break;
+      }
+    }
+
+    if (entry.cancelRequested) {
+      allMessages.push({
+        level: 'warning',
+        text: 'Query execution cancelled by user.',
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return {
+      resultSets: allResultSets,
+      messages: allMessages,
+      totalAffectedRows,
+      totalElapsedMs: Math.round(performance.now() - overallStarted),
+      hasOpenTransaction: entry.session.hasOpenTransaction(),
+      activeDatabase: entry.database,
+      cancelled: entry.cancelRequested,
+    };
+  }
+
+  async cancelTabQuery(tabId: string): Promise<void> {
+    const entry = this.tabSessions.get(tabId);
+    if (!entry) return;
+    entry.cancelRequested = true;
+    await entry.session.cancelCurrent();
+  }
+
+  getTabTransactionState(tabId: string): boolean {
+    return this.tabSessions.get(tabId)?.session.hasOpenTransaction() ?? false;
+  }
+
+  getOpenTransactionTabIds(): string[] {
+    const ids: string[] = [];
+    for (const [tabId, entry] of this.tabSessions) {
+      if (entry.session.hasOpenTransaction()) {
+        ids.push(tabId);
+      }
+    }
+    return ids;
+  }
+
+  async closeTabSession(tabId: string): Promise<void> {
+    const entry = this.tabSessions.get(tabId);
+    if (!entry) return;
+    this.tabSessions.delete(tabId);
+    await entry.session.rollbackAndClose();
+  }
+
+  async invalidateConnection(connectionId: string): Promise<void> {
+    const matchingTabs = [...this.tabSessions.entries()]
+      .filter(([, entry]) => entry.connectionId === connectionId)
+      .map(([tabId]) => tabId);
+
+    for (const tabId of matchingTabs) {
+      await this.closeTabSession(tabId);
+    }
+
+    const meta = this.metadataDrivers.get(connectionId);
+    if (meta) {
+      this.metadataDrivers.delete(connectionId);
+      await meta.closePool();
+    }
+  }
+
+  async disposeAll(): Promise<void> {
+    const allTabs = [...this.tabSessions.keys()];
+    for (const tabId of allTabs) {
+      await this.closeTabSession(tabId);
+    }
+    for (const [, driver] of this.metadataDrivers) {
+      await driver.closePool();
+    }
+    this.metadataDrivers.clear();
+  }
+}
