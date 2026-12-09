@@ -158,20 +158,22 @@ export function App(): React.JSX.Element {
 
       {/* Workspace Body (Row 2 headers align across Explorer, SQL Tab Strip, and Record Inspector) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {!sidebarCollapsed && (
-          <>
-            <div style={{ width: `${sidebarWidth}px` }} className="h-full shrink-0">
-              <ObjectExplorer />
-            </div>
+        {/* Keep ObjectExplorer mounted when collapsed so expanded folders, scroll position, and filters never reset! */}
+        <div
+          style={{ width: `${sidebarWidth}px` }}
+          className={sidebarCollapsed ? 'hidden' : 'h-full shrink-0'}
+        >
+          <ObjectExplorer />
+        </div>
 
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize Explorer Sidebar"
-              onMouseDown={startSidebarResize}
-              className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
-            />
-          </>
+        {!sidebarCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Explorer Sidebar"
+            onMouseDown={startSidebarResize}
+            className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+          />
         )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">

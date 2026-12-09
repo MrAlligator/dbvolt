@@ -99,6 +99,46 @@ export interface TranslationDictionary {
   ctxCopyName: string;
   ctxRefreshNode: string;
   ctxConfirmDeleteConn: string;
+  ctxPin: string;
+  ctxUnpin: string;
+  ctxPinnedSection: string;
+  ctxDefaultBadge: string;
+  ctxSetDefaultDb: string;
+  ctxClearDefaultDb: string;
+  ctxCopyPlainName: string;
+  ctxCopyQuotedName: string;
+  ctxCopyQualifiedName: string;
+  ctxCopyAllColumns: string;
+  ctxCopyConnInfo: string;
+  ctxCopyConnUrl: string;
+  ctxCopyHostDbJson: string;
+  ctxBrowseObjects: string;
+  ctxCreateSchema: string;
+  ctxExecuteSqlFile: string;
+  ctxSearchInTree: string;
+  ctxExportDataDict: string;
+  ctxExportDbStructure: string;
+  ctxViewData: string;
+  ctxViewDdl: string;
+  ctxViewStructure: string;
+  ctxRenameTable: string;
+  ctxGenerateModel: string;
+  ctxGenerateSqlMenu: string;
+  ctxCopyGeneratedSqlMenu: string;
+  ctxExportDataMenu: string;
+  ctxExportSqlInsert: string;
+  ctxExportStructureSql: string;
+  ctxCloneTableEmpty: string;
+  ctxCloneTableWithData: string;
+  ctxMoreDangerMenu: string;
+  ctxTruncateTable: string;
+  ctxDropObject: string;
+  ctxUseFullMenu: string;
+  ctxExpandFolder: string;
+  ctxCollapseFolder: string;
+  ctxOpenDiagInQueryTab: string;
+  ctxCopyDiagSql: string;
+  ctxFilterByColumn: string;
 
   // Object Detail Tabs (DBX-style Data Grid, Structure Designer, Routine Editor & Preview Modal)
   objSectionData: string;
@@ -379,6 +419,46 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxCopyName: 'Copy Name',
     ctxRefreshNode: 'Refresh',
     ctxConfirmDeleteConn: 'Delete this saved connection profile?',
+    ctxPin: 'Pin to Top',
+    ctxUnpin: 'Unpin',
+    ctxPinnedSection: 'Pinned',
+    ctxDefaultBadge: 'Default',
+    ctxSetDefaultDb: 'Set as Default Database',
+    ctxClearDefaultDb: 'Clear Default Database',
+    ctxCopyPlainName: 'Plain Name',
+    ctxCopyQuotedName: 'Quoted Name',
+    ctxCopyQualifiedName: 'Qualified Name',
+    ctxCopyAllColumns: 'Column Names List',
+    ctxCopyConnInfo: 'Copy Connection Info',
+    ctxCopyConnUrl: 'Connection URL',
+    ctxCopyHostDbJson: 'Host & Database (JSON)',
+    ctxBrowseObjects: 'Browse Objects & Size',
+    ctxCreateSchema: 'Create Schema...',
+    ctxExecuteSqlFile: 'Execute SQL File...',
+    ctxSearchInTree: 'Search / Filter Objects',
+    ctxExportDataDict: 'Export Data Dictionary (.md)',
+    ctxExportDbStructure: 'Export DDL Script (.sql)',
+    ctxViewData: 'View Data',
+    ctxViewDdl: 'View DDL',
+    ctxViewStructure: 'View Columns',
+    ctxRenameTable: 'Rename Table...',
+    ctxGenerateModel: 'Generate Model',
+    ctxGenerateSqlMenu: 'Generate SQL',
+    ctxCopyGeneratedSqlMenu: 'Copy Generated SQL',
+    ctxExportDataMenu: 'Export Data',
+    ctxExportSqlInsert: 'SQL INSERT Statements (.sql)',
+    ctxExportStructureSql: 'Export Structure (.sql)',
+    ctxCloneTableEmpty: 'Clone as New Table (Structure)...',
+    ctxCloneTableWithData: 'Copy Table (Structure + Data)...',
+    ctxMoreDangerMenu: 'More',
+    ctxTruncateTable: 'Truncate Table...',
+    ctxDropObject: 'Drop',
+    ctxUseFullMenu: 'Use full menu',
+    ctxExpandFolder: 'Expand Section',
+    ctxCollapseFolder: 'Collapse Section',
+    ctxOpenDiagInQueryTab: 'Open SQL in Query Tab',
+    ctxCopyDiagSql: 'Copy Diagnostic SQL',
+    ctxFilterByColumn: 'Query Filtered by Column',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Structure',
@@ -664,6 +744,46 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxCopyName: 'Salin Nama',
     ctxRefreshNode: 'Segarkan',
     ctxConfirmDeleteConn: 'Hapus profil koneksi tersimpan ini?',
+    ctxPin: 'Sematkan',
+    ctxUnpin: 'Lepas Sematan',
+    ctxPinnedSection: 'Disematkan',
+    ctxDefaultBadge: 'Default',
+    ctxSetDefaultDb: 'Jadikan Database Default',
+    ctxClearDefaultDb: 'Hapus Database Default',
+    ctxCopyPlainName: 'Nama Saja',
+    ctxCopyQuotedName: 'Nama Ber-kutip',
+    ctxCopyQualifiedName: 'Nama Lengkap (Skema.Objek)',
+    ctxCopyAllColumns: 'Daftar Semua Kolom',
+    ctxCopyConnInfo: 'Salin Info Koneksi',
+    ctxCopyConnUrl: 'URL Koneksi',
+    ctxCopyHostDbJson: 'Host & Database (JSON)',
+    ctxBrowseObjects: 'Jelajahi Objek & Ukuran',
+    ctxCreateSchema: 'Buat Skema...',
+    ctxExecuteSqlFile: 'Eksekusi File SQL...',
+    ctxSearchInTree: 'Cari / Filter Objek',
+    ctxExportDataDict: 'Ekspor Kamus Data (.md)',
+    ctxExportDbStructure: 'Ekspor Struktur DDL (.sql)',
+    ctxViewData: 'Lihat Data',
+    ctxViewDdl: 'Lihat DDL',
+    ctxViewStructure: 'Lihat Kolom',
+    ctxRenameTable: 'Ganti Nama...',
+    ctxGenerateModel: 'Generate Model',
+    ctxGenerateSqlMenu: 'Hasilkan SQL',
+    ctxCopyGeneratedSqlMenu: 'Salin SQL',
+    ctxExportDataMenu: 'Ekspor Data',
+    ctxExportSqlInsert: 'Skrip SQL INSERT (.sql)',
+    ctxExportStructureSql: 'Ekspor Struktur (.sql)',
+    ctxCloneTableEmpty: 'Klon sebagai Tabel Baru...',
+    ctxCloneTableWithData: 'Salin Tabel (Beserta Data)...',
+    ctxMoreDangerMenu: 'Lainnya',
+    ctxTruncateTable: 'Kosongkan Tabel (TRUNCATE)...',
+    ctxDropObject: 'Hapus (DROP)',
+    ctxUseFullMenu: 'Gunakan menu lengkap',
+    ctxExpandFolder: 'Buka Folder',
+    ctxCollapseFolder: 'Tutup Folder',
+    ctxOpenDiagInQueryTab: 'Buka SQL di Tab Kueri',
+    ctxCopyDiagSql: 'Salin SQL Diagnostik',
+    ctxFilterByColumn: 'Kueri Filter Kolom Ini',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Struktur',

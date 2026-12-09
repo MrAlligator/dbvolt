@@ -124,6 +124,7 @@ export interface WorkspaceState {
   openConnectionModal(editing?: ConnectionProfile | null): void;
   closeConnectionModal(): void;
   saveConnection(input: ConnectionInput): Promise<ConnectionProfile>;
+  setConnectionDefaultDatabase(id: string, database: string): Promise<void>;
   duplicateConnection(id: string): Promise<ConnectionProfile | null>;
   deleteConnection(id: string): Promise<void>;
 
@@ -527,6 +528,27 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       });
       void get().loadDatabases(saved.id, true);
       return saved;
+    },
+
+    async setConnectionDefaultDatabase(id: string, database: string): Promise<void> {
+      const source = get().connections.find((c) => c.id === id);
+      if (!source) return;
+      await get().saveConnection({
+        id: source.id,
+        name: source.name,
+        dialect: source.dialect,
+        host: source.host,
+        port: source.port,
+        database,
+        username: source.username,
+        domain: source.domain,
+        authType: source.authType,
+        ssl: source.ssl,
+        sqlitePath: source.sqlitePath,
+        readOnly: source.readOnly,
+        color: source.color,
+        keepExistingPassword: source.hasPassword,
+      });
     },
 
     async duplicateConnection(id: string): Promise<ConnectionProfile | null> {
