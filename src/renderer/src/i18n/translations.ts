@@ -139,6 +139,30 @@ export interface TranslationDictionary {
   ctxOpenDiagInQueryTab: string;
   ctxCopyDiagSql: string;
   ctxFilterByColumn: string;
+  ctxDisconnect: string;
+  ctxConfirmDisconnectTx: string;
+  ctxMoveToGroup: string;
+  ctxNewGroup: string;
+  ctxNewGroupPromptTitle: string;
+  ctxGroupPlaceholder: string;
+  ctxRemoveFromGroup: string;
+  ctxEnvironmentTag: string;
+  ctxEnvNone: string;
+  ctxEnvLocal: string;
+  ctxEnvDev: string;
+  ctxEnvStaging: string;
+  ctxEnvProduction: string;
+  locateActiveTab: string;
+  catalogMatchesTitle: string;
+  indexUnloadedDbsBtn: string;
+  indexingCatalogProgress: string;
+  exportingProgress: string;
+  exportCompletedMsg: string;
+  exportCappedWarningMsg: string;
+  disconnectedMsg: string;
+  connGroupLabel: string;
+  connEnvironmentLabel: string;
+  prodSqlPreviewWarning: string;
 
   // Object Detail Tabs (DBX-style Data Grid, Structure Designer, Routine Editor & Preview Modal)
   objSectionData: string;
@@ -459,6 +483,32 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxOpenDiagInQueryTab: 'Open SQL in Query Tab',
     ctxCopyDiagSql: 'Copy Diagnostic SQL',
     ctxFilterByColumn: 'Query Filtered by Column',
+    ctxDisconnect: 'Disconnect',
+    ctxConfirmDisconnectTx:
+      'Open tabs on this connection hold an uncommitted transaction or unsaved edits. Disconnect anyway and roll back active transactions?',
+    ctxMoveToGroup: 'Move to Group',
+    ctxNewGroup: 'New Group...',
+    ctxNewGroupPromptTitle: 'Move Connection to Group',
+    ctxGroupPlaceholder: 'e.g. Production, Staging, Local',
+    ctxRemoveFromGroup: 'Remove from Group',
+    ctxEnvironmentTag: 'Environment Tag',
+    ctxEnvNone: 'None',
+    ctxEnvLocal: 'Local',
+    ctxEnvDev: 'Development',
+    ctxEnvStaging: 'Staging',
+    ctxEnvProduction: 'Production',
+    locateActiveTab: 'Locate Active Tab in Explorer',
+    catalogMatchesTitle: 'Catalog Matches',
+    indexUnloadedDbsBtn: 'Index unloaded databases',
+    indexingCatalogProgress: 'Indexing catalog',
+    exportingProgress: 'Exporting',
+    exportCompletedMsg: 'Export saved',
+    exportCappedWarningMsg: 'Export reached the 50,000-row safety limit; additional rows were omitted.',
+    disconnectedMsg: 'Connection closed',
+    connGroupLabel: 'Folder Group',
+    connEnvironmentLabel: 'Environment',
+    prodSqlPreviewWarning:
+      'PRODUCTION SERVER: Verify every statement carefully before executing on',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Structure',
@@ -784,6 +834,33 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxOpenDiagInQueryTab: 'Buka SQL di Tab Kueri',
     ctxCopyDiagSql: 'Salin SQL Diagnostik',
     ctxFilterByColumn: 'Kueri Filter Kolom Ini',
+    ctxDisconnect: 'Putuskan Koneksi (Disconnect)',
+    ctxConfirmDisconnectTx:
+      'Masih ada tab dengan transaksi terbuka atau perubahan struktur yang belum disimpan pada koneksi ini. Tetap putuskan koneksi dan jalankan ROLLBACK?',
+    ctxMoveToGroup: 'Pindahkan ke Grup',
+    ctxNewGroup: 'Buat Grup Baru...',
+    ctxNewGroupPromptTitle: 'Pindahkan Koneksi ke Grup',
+    ctxGroupPlaceholder: 'mis. Production, Staging, Local',
+    ctxRemoveFromGroup: 'Keluarkan dari Grup',
+    ctxEnvironmentTag: 'Label Lingkungan',
+    ctxEnvNone: 'Tanpa Label',
+    ctxEnvLocal: 'Local',
+    ctxEnvDev: 'Development',
+    ctxEnvStaging: 'Staging',
+    ctxEnvProduction: 'Production',
+    locateActiveTab: 'Sorot Posisi Tab Aktif di Explorer',
+    catalogMatchesTitle: 'Hasil Katalog (Tabel & Kolom)',
+    indexUnloadedDbsBtn: 'Pindai database belum dimuat',
+    indexingCatalogProgress: 'Memindai katalog',
+    exportingProgress: 'Mengekspor',
+    exportCompletedMsg: 'Ekspor selesai',
+    exportCappedWarningMsg:
+      'Ekspor mencapai batas aman 50.000 baris; baris selebihnya tidak disertakan.',
+    disconnectedMsg: 'Koneksi ditutup',
+    connGroupLabel: 'Grup Folder',
+    connEnvironmentLabel: 'Lingkungan',
+    prodSqlPreviewWarning:
+      'SERVER PRODUCTION: Periksa setiap baris perintah SQL dengan teliti sebelum dijalankan pada',
 
     objSectionData: 'Data',
     objEditStructure: 'Edit Struktur',

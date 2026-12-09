@@ -5,6 +5,7 @@ import type {
   BatchResultSet,
   CellValue,
   ColumnMeta,
+  ConnectionEnvironment,
   ConnectionInput,
   ConnectionProfile,
   DatabaseSchemaBundle,
@@ -86,6 +87,7 @@ export interface WorkspaceState {
   connectionModal: {
     open: boolean;
     editing: ConnectionProfile | null;
+    presetGroup?: string;
   };
 
   databasesByConn: Record<string, string[]>;
@@ -96,6 +98,7 @@ export interface WorkspaceState {
   schemaBundleLoading: Record<string, boolean>;
   explorerLoading: Record<string, boolean>;
   explorerErrors: Record<string, string>;
+  disconnectedConnectionIds: Record<string, boolean>;
 
   tabs: WorkspaceTab[];
   activeTabId: string | null;
@@ -121,10 +124,19 @@ export interface WorkspaceState {
   toggleSidebar(): void;
   setSettingsOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
-  openConnectionModal(editing?: ConnectionProfile | null): void;
+  openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
   closeConnectionModal(): void;
   saveConnection(input: ConnectionInput): Promise<ConnectionProfile>;
   setConnectionDefaultDatabase(id: string, database: string): Promise<void>;
+  updateConnectionMeta(
+    id: string,
+    patch: {
+      database?: string;
+      groupName?: string | null;
+      environment?: ConnectionEnvironment | null;
+    }
+  ): Promise<void>;
+  disconnectConnection(id: string): Promise<void>;
   duplicateConnection(id: string): Promise<ConnectionProfile | null>;
   deleteConnection(id: string): Promise<void>;
 
@@ -380,6 +392,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     schemaBundleLoading: {},
     explorerLoading: {},
     explorerErrors: {},
+    disconnectedConnectionIds: {},
 
     tabs: [],
     activeTabId: null,
@@ -490,12 +503,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       set((s) => ({ inspectorOpen: !s.inspectorOpen }));
     },
 
-    openConnectionModal(editing = null): void {
-      set({ connectionModal: { open: true, editing } });
+    openConnectionModal(editing = null, presetGroup): void {
+      set({ connectionModal: { open: true, editing, presetGroup } });
     },
 
     closeConnectionModal(): void {
-      set({ connectionModal: { open: false, editing: null } });
+      set({ connectionModal: { open: false, editing: null, presetGroup: undefined } });
     },
 
     async saveConnection(input: ConnectionInput): Promise<ConnectionProfile> {
@@ -508,9 +521,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         const filterMap = <T>(rec: Record<string, T>): Record<string, T> =>
           Object.fromEntries(Object.entries(rec).filter(([k]) => !k.startsWith(dropPrefix)));
 
+        const nextDisconnected = { ...state.disconnectedConnectionIds };
+        delete nextDisconnected[saved.id];
+
         return {
           connections,
           connectionModal: { open: false, editing: null },
+          disconnectedConnectionIds: nextDisconnected,
           schemasByDb: isEditingExisting ? filterMap(state.schemasByDb) : state.schemasByDb,
           objectsBySchema: isEditingExisting ? filterMap(state.objectsBySchema) : state.objectsBySchema,
           columnsByTable: isEditingExisting ? filterMap(state.columnsByTable) : state.columnsByTable,
@@ -531,15 +548,36 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     async setConnectionDefaultDatabase(id: string, database: string): Promise<void> {
+      await get().updateConnectionMeta(id, { database });
+    },
+
+    async updateConnectionMeta(
+      id: string,
+      patch: {
+        database?: string;
+        groupName?: string | null;
+        environment?: ConnectionEnvironment | null;
+      }
+    ): Promise<void> {
       const source = get().connections.find((c) => c.id === id);
       if (!source) return;
-      await get().saveConnection({
+      const nextGroup =
+        patch.groupName !== undefined
+          ? patch.groupName?.trim() || undefined
+          : source.groupName;
+      const nextEnv =
+        patch.environment !== undefined
+          ? patch.environment || undefined
+          : source.environment;
+      const nextDb = patch.database !== undefined ? patch.database : source.database;
+
+      const saved = await getApi().connections.save({
         id: source.id,
         name: source.name,
         dialect: source.dialect,
         host: source.host,
         port: source.port,
-        database,
+        database: nextDb,
         username: source.username,
         domain: source.domain,
         authType: source.authType,
@@ -547,7 +585,57 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         sqlitePath: source.sqlitePath,
         readOnly: source.readOnly,
         color: source.color,
+        groupName: nextGroup,
+        environment: nextEnv,
         keepExistingPassword: source.hasPassword,
+      });
+      const connections = await getApi().connections.list();
+      set((s) => ({
+        connections: connections.length > 0 ? connections : s.connections.map((c) => (c.id === saved.id ? saved : c)),
+      }));
+    },
+
+    async disconnectConnection(id: string): Promise<void> {
+      const api = getApi();
+      const matchingQueryTabs = get().tabs.filter(
+        (t) => t.connectionId === id && (!t.tabType || t.tabType === 'query')
+      );
+
+      if (api.connections.disconnect) {
+        await api.connections.disconnect(id);
+      } else {
+        for (const tab of matchingQueryTabs) {
+          try {
+            await api.query.closeTabSession(tab.id);
+          } catch {
+            // Ignore dead session teardown error
+          }
+        }
+      }
+
+      set((state) => {
+        const dropPrefix = `${id}::`;
+        const filterPrefix = <T>(rec: Record<string, T>): Record<string, T> =>
+          Object.fromEntries(Object.entries(rec).filter(([k]) => !k.startsWith(dropPrefix)));
+
+        const nextDbs = { ...state.databasesByConn };
+        delete nextDbs[id];
+
+        const nextErrors = { ...state.explorerErrors };
+        delete nextErrors[`db:${id}`];
+
+        return {
+          disconnectedConnectionIds: { ...state.disconnectedConnectionIds, [id]: true },
+          databasesByConn: nextDbs,
+          schemasByDb: filterPrefix(state.schemasByDb),
+          objectsBySchema: filterPrefix(state.objectsBySchema),
+          columnsByTable: filterPrefix(state.columnsByTable),
+          schemaBundles: filterPrefix(state.schemaBundles),
+          explorerErrors: nextErrors,
+          tabs: state.tabs.map((t) =>
+            t.connectionId === id ? { ...t, hasOpenTransaction: false } : t
+          ),
+        };
       });
     },
 
@@ -568,6 +656,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         sqlitePath: source.sqlitePath,
         readOnly: source.readOnly,
         color: source.color,
+        groupName: source.groupName,
+        environment: source.environment,
         copyPasswordFromId: source.hasPassword ? source.id : undefined,
       });
     },
@@ -595,10 +685,15 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (cached && !force) return cached;
 
       const key = `db:${connectionId}`;
-      set((s) => ({
-        explorerLoading: { ...s.explorerLoading, [key]: true },
-        explorerErrors: { ...s.explorerErrors, [key]: '' },
-      }));
+      set((s) => {
+        const nextDisc = { ...s.disconnectedConnectionIds };
+        delete nextDisc[connectionId];
+        return {
+          disconnectedConnectionIds: nextDisc,
+          explorerLoading: { ...s.explorerLoading, [key]: true },
+          explorerErrors: { ...s.explorerErrors, [key]: '' },
+        };
+      });
       try {
         const dbs = await getApi().explorer.listDatabases(connectionId);
         set((s) => ({
@@ -1018,10 +1113,17 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return;
       }
 
-      set((s) => ({
-        fkPeek: null,
-        tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, isRunning: true } : t)),
-      }));
+      set((s) => {
+        const nextDisc = { ...s.disconnectedConnectionIds };
+        if (tab.connectionId) {
+          delete nextDisc[tab.connectionId];
+        }
+        return {
+          disconnectedConnectionIds: nextDisc,
+          fkPeek: null,
+          tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, isRunning: true } : t)),
+        };
+      });
 
       try {
         const res = await getApi().query.execute({

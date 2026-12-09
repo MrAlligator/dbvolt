@@ -340,4 +340,62 @@ describe('workspace-store', () => {
     expect(persistedDrafts).toHaveLength(1);
     expect((persistedDrafts[0] as { id: string }).id).toBe(queryId);
   });
+
+  it('disconnects an active connection (including HMR fallback when api.connections.disconnect is absent), clears its explorer caches, sets disconnectedConnectionIds, and clears offline state on reconnect', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    await store.getState().loadDatabases('conn-1');
+    await store.getState().loadSchemas('conn-1', 'Sales');
+    expect(store.getState().databasesByConn['conn-1']).toEqual(['Sales']);
+    expect(store.getState().schemasByDb['conn-1::Sales']).toEqual(['dbo']);
+
+    const tabId = store.getState().openNewTab();
+    store.getState().updateTabSql(tabId, 'BEGIN TRAN; SELECT 1;');
+    await store.getState().runActiveQuery();
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.hasOpenTransaction).toBe(true);
+
+    // harness.api.connections.disconnect is intentionally undefined to verify HMR preload fallback
+    await store.getState().disconnectConnection('conn-1');
+
+    expect(store.getState().disconnectedConnectionIds['conn-1']).toBe(true);
+    expect(store.getState().databasesByConn['conn-1']).toBeUndefined();
+    expect(store.getState().schemasByDb['conn-1::Sales']).toBeUndefined();
+    expect(harness.closedSessionTabs).toContain(tabId);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.hasOpenTransaction).toBe(false);
+
+    // Explicitly re-expanding / loading databases clears disconnectedConnectionIds
+    await store.getState().loadDatabases('conn-1');
+    expect(store.getState().disconnectedConnectionIds['conn-1']).toBeFalsy();
+    expect(store.getState().databasesByConn['conn-1']).toEqual(['Sales']);
+  });
+
+  it('updates connection groupName and environment via updateConnectionMeta while preserving existing password and database', async () => {
+    (harness.api.connections.save as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      async (input) => ({
+        ...input,
+        id: input.id ?? 'conn-1',
+        hasPassword: Boolean(input.keepExistingPassword),
+        updatedAt: '2026-12-09T02:00:00.000Z',
+      })
+    );
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    await store.getState().updateConnectionMeta('conn-1', {
+      groupName: 'Production',
+      environment: 'production',
+    });
+
+    expect(harness.api.connections.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'conn-1',
+        database: 'Sales',
+        groupName: 'Production',
+        environment: 'production',
+        keepExistingPassword: true,
+      })
+    );
+  });
 });
