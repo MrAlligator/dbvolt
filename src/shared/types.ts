@@ -49,7 +49,49 @@ export interface ColumnMeta {
   dataType: string;
   nullable?: boolean;
   isPrimaryKey?: boolean;
+  defaultValue?: string | null;
+  defaultConstraintName?: string;
+  isAutoIncrement?: boolean;
+  isComputed?: boolean;
   foreignKey?: ForeignKeyRef;
+}
+
+export interface ObjectDataFetchRequest {
+  connectionId: string;
+  database: string;
+  schema: string;
+  table: string;
+  page: number;
+  pageSize: number;
+  whereClause?: string;
+  orderByClause?: string;
+}
+
+export interface ObjectDataFetchResult {
+  sql: string;
+  columns: ColumnMeta[];
+  rows: CellValue[][];
+  elapsedMs: number;
+}
+
+export interface ObjectRowCountRequest {
+  connectionId: string;
+  database: string;
+  schema: string;
+  table: string;
+  whereClause?: string;
+}
+
+export interface ApplyMutationsRequest {
+  connectionId: string;
+  database: string;
+  statements: string[];
+  transactional?: boolean;
+}
+
+export interface ApplyMutationsResult {
+  affectedRows: number;
+  elapsedMs: number;
 }
 
 export type CellValue = string | number | boolean | null;
@@ -150,6 +192,9 @@ export interface DbVoltApi {
       column: string;
       value: CellValue;
     }): Promise<BatchResultSet>;
+    fetchObjectData?(req: ObjectDataFetchRequest): Promise<ObjectDataFetchResult>;
+    countObjectRows?(req: ObjectRowCountRequest): Promise<number>;
+    applyMutations?(req: ApplyMutationsRequest): Promise<ApplyMutationsResult>;
   };
   query: {
     execute(req: QueryExecutionRequest): Promise<QueryExecutionResult>;

@@ -175,4 +175,113 @@ describe('registerIpcHandlers', () => {
     await handlers.get(IPC_CHANNELS.WINDOW_CLOSE)!();
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('fetches paginated/filtered object data, counts rows on demand, and applies mutations transactionally with rollback on error', async () => {
+    const sqliteFile = join(tempDir, 'object-detail.sqlite');
+    const db = new DatabaseSync(sqliteFile);
+    db.exec(`
+      CREATE TABLE products (
+        id INTEGER PRIMARY KEY,
+        code TEXT NOT NULL DEFAULT 'P-000',
+        price NUMERIC NOT NULL DEFAULT 10
+      );
+      INSERT INTO products (code, price) VALUES ('A-100', 25), ('B-200', 50), ('C-300', 75);
+    `);
+    db.close();
+
+    const saveFn = handlers.get(IPC_CHANNELS.CONNECTIONS_SAVE)!;
+    const conn = (await saveFn({
+      name: 'Products SQLite',
+      dialect: 'sqlite',
+      database: 'main',
+      sqlitePath: sqliteFile,
+    })) as { id: string };
+
+    const fetchFn = handlers.get(IPC_CHANNELS.EXPLORER_FETCH_OBJECT_DATA)!;
+    const countFn = handlers.get(IPC_CHANNELS.EXPLORER_COUNT_OBJECT_ROWS)!;
+    const applyFn = handlers.get(IPC_CHANNELS.EXPLORER_APPLY_MUTATIONS)!;
+
+    const fetched = (await fetchFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      table: 'products',
+      page: 1,
+      pageSize: 2,
+      whereClause: 'price >= 25',
+      orderByClause: '"price" DESC',
+    })) as {
+      sql: string;
+      columns: Array<{ name: string; isPrimaryKey?: boolean; defaultValue?: string | null }>;
+      rows: unknown[][];
+    };
+
+    expect(fetched.sql).toBe(
+      'SELECT * FROM "products" WHERE price >= 25 ORDER BY "price" DESC LIMIT 2;'
+    );
+    expect(fetched.columns.find((c) => c.name === 'id')?.isPrimaryKey).toBe(true);
+    expect(fetched.columns.find((c) => c.name === 'code')?.defaultValue).toBe("'P-000'");
+    expect(fetched.rows).toEqual([
+      [3, 'C-300', 75],
+      [2, 'B-200', 50],
+    ]);
+
+    const totalCount = await countFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      table: 'products',
+      whereClause: 'price >= 50',
+    });
+    expect(totalCount).toBe(2);
+
+    // Failed second statement in transactional batch must rollback the first statement!
+    await expect(
+      applyFn({
+        connectionId: conn.id,
+        database: 'main',
+        statements: [
+          "UPDATE \"products\" SET \"price\" = 999 WHERE \"id\" = 1;",
+          'INSERT INTO "non_existent_table" VALUES (1);',
+        ],
+        transactional: true,
+      })
+    ).rejects.toThrow(/non_existent_table/i);
+
+    const afterRollback = (await fetchFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      table: 'products',
+      page: 1,
+      pageSize: 10,
+      whereClause: 'id = 1',
+      orderByClause: '',
+    })) as { rows: unknown[][] };
+    expect(afterRollback.rows[0][2]).toBe(25);
+
+    // Valid transactional mutation commits cleanly
+    await applyFn({
+      connectionId: conn.id,
+      database: 'main',
+      statements: [
+        'UPDATE "products" SET "price" = 120 WHERE "id" = 1;',
+        'ALTER TABLE "products" ADD COLUMN "stock" INTEGER NULL DEFAULT 5;',
+      ],
+      transactional: true,
+    });
+
+    const afterCommit = (await fetchFn({
+      connectionId: conn.id,
+      database: 'main',
+      schema: 'main',
+      table: 'products',
+      page: 1,
+      pageSize: 10,
+      whereClause: 'id = 1',
+      orderByClause: '',
+    })) as { columns: Array<{ name: string }>; rows: unknown[][] };
+    expect(afterCommit.columns.map((c) => c.name)).toContain('stock');
+    expect(afterCommit.rows[0]).toEqual([1, 'A-100', 120, 5]);
+  });
 });

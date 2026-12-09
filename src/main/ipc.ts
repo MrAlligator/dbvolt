@@ -1,8 +1,18 @@
 import { resolve } from 'node:path';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
+import {
+  buildObjectCountQuery,
+  buildObjectDataQuery,
+} from '../shared/sql-mutations';
 import type {
+  ApplyMutationsRequest,
+  ApplyMutationsResult,
   CellValue,
+  ColumnMeta,
   ConnectionInput,
+  ObjectDataFetchRequest,
+  ObjectDataFetchResult,
+  ObjectRowCountRequest,
   OpenTabDraft,
   QueryExecutionRequest,
   SchemaObjectSummary,
@@ -146,6 +156,150 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
     ) => {
       const driver = await deps.sessions.getMetadataDriver(args.connectionId);
       return driver.peekRowByColumn(args.database, args.schema, args.table, args.column, args.value);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_FETCH_OBJECT_DATA,
+    async (_evt, req: ObjectDataFetchRequest): Promise<ObjectDataFetchResult> => {
+      const driver = await deps.sessions.getMetadataDriver(req.connectionId);
+      const metaCols = await driver.listColumns(req.database, req.schema, req.table);
+      const metaByLower = new Map<string, ColumnMeta>();
+      for (const mc of metaCols) {
+        metaByLower.set(mc.name.toLowerCase(), mc);
+      }
+
+      const sql = buildObjectDataQuery({
+        dialect: driver.dialect,
+        schema: req.schema,
+        table: req.table,
+        page: req.page,
+        pageSize: req.pageSize,
+        whereClause: req.whereClause,
+        orderByClause: req.orderByClause,
+      });
+
+      const session = await driver.createTabSession(req.database);
+      const started = performance.now();
+      try {
+        const out = await session.executeBatch(sql, {
+          rowLimit: req.pageSize,
+          startLine: 1,
+        });
+        const errMsg = out.messages.find((m) => m.level === 'error');
+        if (errMsg) {
+          throw new Error(errMsg.text);
+        }
+
+        const firstSet = out.resultSets[0];
+        const rawCols = firstSet && firstSet.columns.length > 0 ? firstSet.columns : metaCols;
+        const mergedCols: ColumnMeta[] = rawCols.map((c) => {
+          const enriched = metaByLower.get(c.name.toLowerCase());
+          return enriched ? { ...c, ...enriched, name: c.name } : c;
+        });
+
+        return {
+          sql,
+          columns: mergedCols,
+          rows: firstSet?.rows ?? [],
+          elapsedMs: Math.round((performance.now() - started) * 10) / 10,
+        };
+      } finally {
+        await session.rollbackAndClose();
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_COUNT_OBJECT_ROWS,
+    async (_evt, req: ObjectRowCountRequest): Promise<number> => {
+      const driver = await deps.sessions.getMetadataDriver(req.connectionId);
+      const sql = buildObjectCountQuery({
+        dialect: driver.dialect,
+        schema: req.schema,
+        table: req.table,
+        whereClause: req.whereClause,
+      });
+
+      const session = await driver.createTabSession(req.database);
+      try {
+        const out = await session.executeBatch(sql, { rowLimit: 10, startLine: 1 });
+        const errMsg = out.messages.find((m) => m.level === 'error');
+        if (errMsg) {
+          throw new Error(errMsg.text);
+        }
+        const rawVal = out.resultSets[0]?.rows?.[0]?.[0];
+        const parsed = Number(rawVal ?? 0);
+        return Number.isFinite(parsed) ? parsed : 0;
+      } finally {
+        await session.rollbackAndClose();
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_APPLY_MUTATIONS,
+    async (_evt, req: ApplyMutationsRequest): Promise<ApplyMutationsResult> => {
+      if (!req.statements || req.statements.length === 0) {
+        return { affectedRows: 0, elapsedMs: 0 };
+      }
+
+      const driver = await deps.sessions.getMetadataDriver(req.connectionId);
+      const session = await driver.createTabSession(req.database);
+      const useTx = req.transactional !== false;
+      const beginSql =
+        driver.dialect === 'mssql'
+          ? 'BEGIN TRANSACTION;'
+          : driver.dialect === 'mysql'
+            ? 'START TRANSACTION;'
+            : 'BEGIN;';
+      const started = performance.now();
+
+      try {
+        if (useTx) {
+          const beginOut = await session.executeBatch(beginSql, {
+            rowLimit: null,
+            startLine: 1,
+          });
+          const beginErr = beginOut.messages.find((m) => m.level === 'error');
+          if (beginErr) {
+            throw new Error(beginErr.text);
+          }
+        }
+
+        let affectedRows = 0;
+        for (const stmt of req.statements) {
+          const out = await session.executeBatch(stmt, {
+            rowLimit: null,
+            startLine: 1,
+          });
+          const stmtErr = out.messages.find((m) => m.level === 'error');
+          if (stmtErr) {
+            await session.rollbackAndClose();
+            throw new Error(stmtErr.text);
+          }
+          affectedRows += out.affectedRows;
+        }
+
+        if (useTx) {
+          const commitOut = await session.executeBatch('COMMIT;', {
+            rowLimit: null,
+            startLine: 1,
+          });
+          const commitErr = commitOut.messages.find((m) => m.level === 'error');
+          if (commitErr) {
+            await session.rollbackAndClose();
+            throw new Error(commitErr.text);
+          }
+        }
+
+        return {
+          affectedRows,
+          elapsedMs: Math.round((performance.now() - started) * 10) / 10,
+        };
+      } finally {
+        await session.rollbackAndClose();
+      }
     }
   );
 

@@ -23,6 +23,9 @@ const api: DbVoltApi = {
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_GET_SCHEMA_BUNDLE, connectionId, database),
     scriptObject: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_SCRIPT_OBJECT, args),
     peekForeignKeyRow: (args) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_PEEK_FK_ROW, args),
+    fetchObjectData: (req) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_FETCH_OBJECT_DATA, req),
+    countObjectRows: (req) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_COUNT_OBJECT_ROWS, req),
+    applyMutations: (req) => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_APPLY_MUTATIONS, req),
   },
   query: {
     execute: (req) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXECUTE, req),

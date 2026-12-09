@@ -201,6 +201,9 @@ export class PostgresDriver implements DatabaseDriver {
            SELECT 1 FROM pg_catalog.pg_index i
            WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY(i.indkey)
          ) AS is_pk,
+         pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS col_default,
+         a.attidentity AS att_identity,
+         a.attgenerated AS att_generated,
          fk.conname AS fk_name,
          fk.ref_schema,
          fk.ref_table,
@@ -208,6 +211,7 @@ export class PostgresDriver implements DatabaseDriver {
        FROM pg_catalog.pg_attribute a
        INNER JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
        INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = c.oid AND ad.adnum = a.attnum
        LEFT JOIN LATERAL (
          SELECT
            con.conname,
@@ -240,11 +244,21 @@ export class PostgresDriver implements DatabaseDriver {
           }
         : undefined;
       if (fk) fkMap.set(colName, fk);
+      const rawDefault =
+        row.col_default !== null && row.col_default !== undefined
+          ? String(row.col_default)
+          : null;
+      const attIdentity = row.att_identity ? String(row.att_identity).trim() : '';
+      const attGenerated = row.att_generated ? String(row.att_generated).trim() : '';
+      const isSerialDefault = Boolean(rawDefault && /^nextval\(/i.test(rawDefault));
       return {
         name: colName,
         dataType: String(row.data_type),
         nullable: Boolean(row.is_nullable),
         isPrimaryKey: Boolean(row.is_pk),
+        defaultValue: isSerialDefault ? null : rawDefault,
+        isAutoIncrement: Boolean(attIdentity) || isSerialDefault,
+        isComputed: Boolean(attGenerated),
         foreignKey: fk,
       };
     });

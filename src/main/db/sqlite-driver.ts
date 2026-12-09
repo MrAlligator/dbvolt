@@ -283,15 +283,24 @@ export class SqliteDriver implements DatabaseDriver {
     const nameIdx = infoRes.columns.findIndex((c) => c.name === 'name');
     const typeIdx = infoRes.columns.findIndex((c) => c.name === 'type');
     const notNullIdx = infoRes.columns.findIndex((c) => c.name === 'notnull');
+    const dfltIdx = infoRes.columns.findIndex((c) => c.name === 'dflt_value');
     const pkIdx = infoRes.columns.findIndex((c) => c.name === 'pk');
 
     return infoRes.rows.map((row) => {
       const colName = String(row[nameIdx]);
+      const colType = String(row[typeIdx] || 'ANY');
+      const isPk = Number(row[pkIdx]) > 0;
+      const rawDefault =
+        dfltIdx >= 0 && row[dfltIdx] !== null && row[dfltIdx] !== undefined
+          ? String(row[dfltIdx])
+          : null;
       return {
         name: colName,
-        dataType: String(row[typeIdx] || 'ANY'),
-        nullable: Number(row[notNullIdx]) === 0,
-        isPrimaryKey: Number(row[pkIdx]) > 0,
+        dataType: colType,
+        nullable: Number(row[notNullIdx]) === 0 && !isPk,
+        isPrimaryKey: isPk,
+        defaultValue: rawDefault,
+        isAutoIncrement: isPk && /^INTEGER$/i.test(colType.trim()),
         foreignKey: fkMap.get(colName),
       };
     });

@@ -179,6 +179,8 @@ export class MysqlDriver implements DatabaseDriver {
          c.COLUMN_TYPE AS col_type,
          c.IS_NULLABLE AS is_nullable,
          c.COLUMN_KEY AS col_key,
+         c.COLUMN_DEFAULT AS col_default,
+         c.EXTRA AS col_extra,
          kcu.CONSTRAINT_NAME AS fk_name,
          kcu.REFERENCED_TABLE_SCHEMA AS ref_schema,
          kcu.REFERENCED_TABLE_NAME AS ref_table,
@@ -206,11 +208,19 @@ export class MysqlDriver implements DatabaseDriver {
           }
         : undefined;
       if (fk) fkMap.set(colName, fk);
+      const extra = row.col_extra ? String(row.col_extra) : '';
+      const rawDefault =
+        row.col_default !== null && row.col_default !== undefined
+          ? String(row.col_default)
+          : null;
       return {
         name: colName,
         dataType: String(row.col_type),
         nullable: String(row.is_nullable) === 'YES',
         isPrimaryKey: String(row.col_key) === 'PRI',
+        defaultValue: rawDefault,
+        isAutoIncrement: /auto_increment/i.test(extra),
+        isComputed: /generated/i.test(extra),
         foreignKey: fk,
       };
     });

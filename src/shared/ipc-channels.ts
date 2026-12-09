@@ -12,6 +12,9 @@ export const IPC_CHANNELS = {
   EXPLORER_GET_SCHEMA_BUNDLE: 'explorer:getSchemaBundle',
   EXPLORER_SCRIPT_OBJECT: 'explorer:scriptObject',
   EXPLORER_PEEK_FK_ROW: 'explorer:peekForeignKeyRow',
+  EXPLORER_FETCH_OBJECT_DATA: 'explorer:fetchObjectData',
+  EXPLORER_COUNT_OBJECT_ROWS: 'explorer:countObjectRows',
+  EXPLORER_APPLY_MUTATIONS: 'explorer:applyMutations',
 
   QUERY_EXECUTE: 'query:execute',
   QUERY_CANCEL: 'query:cancel',

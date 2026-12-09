@@ -80,6 +80,30 @@ function extractMssqlTypeName(col: MssqlColumnInfo): string {
   return col.type.name ?? 'sql_variant';
 }
 
+function formatMssqlColumnType(
+  rawType: string,
+  maxLength: number,
+  precision: number,
+  scale: number
+): string {
+  const lower = rawType.trim().toLowerCase();
+  if (lower === 'nvarchar' || lower === 'nchar') {
+    if (maxLength === -1) return `${rawType}(max)`;
+    return `${rawType}(${Math.max(1, Math.floor(maxLength / 2))})`;
+  }
+  if (lower === 'varchar' || lower === 'char' || lower === 'varbinary' || lower === 'binary') {
+    if (maxLength === -1) return `${rawType}(max)`;
+    return `${rawType}(${Math.max(1, maxLength)})`;
+  }
+  if (lower === 'decimal' || lower === 'numeric') {
+    return `${rawType}(${precision}, ${scale})`;
+  }
+  if (lower === 'datetime2' || lower === 'datetimeoffset' || lower === 'time') {
+    return `${rawType}(${scale})`;
+  }
+  return rawType;
+}
+
 export class MssqlDriver implements DatabaseDriver {
   public readonly dialect = 'mssql' as const;
   private metadataPool: MssqlPoolLike | null = null;
@@ -287,8 +311,15 @@ export class MssqlDriver implements DatabaseDriver {
       `SELECT
          c.name AS col_name,
          t.name AS type_name,
+         c.max_length,
+         c.precision,
+         c.scale,
          c.is_nullable,
          CAST(CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS BIT) AS is_pk,
+         c.is_identity,
+         c.is_computed,
+         dc.name AS dc_name,
+         dc.definition AS dc_def,
          fk.fk_name,
          fk.ref_schema,
          fk.ref_table,
@@ -297,6 +328,8 @@ export class MssqlDriver implements DatabaseDriver {
        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = c.object_id
        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
        INNER JOIN ${dbQ}.sys.types t ON t.user_type_id = c.user_type_id
+       LEFT JOIN ${dbQ}.sys.default_constraints dc
+         ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
        OUTER APPLY (
          SELECT TOP 1 ic.column_id
          FROM ${dbQ}.sys.indexes i
@@ -323,12 +356,18 @@ export class MssqlDriver implements DatabaseDriver {
     const fkMap = new Map<string, ForeignKeyRef>();
     const cols = (res.recordsets?.[0] ?? []).map((row) => {
       const colName = String(row[0]);
-      const fk: ForeignKeyRef | undefined = row[4]
+      const formattedType = formatMssqlColumnType(
+        String(row[1]),
+        Number(row[2] ?? 0),
+        Number(row[3] ?? 0),
+        Number(row[4] ?? 0)
+      );
+      const fk: ForeignKeyRef | undefined = row[11]
         ? {
-            constraintName: String(row[4]),
-            referencedSchema: String(row[5]),
-            referencedTable: String(row[6]),
-            referencedColumn: String(row[7]),
+            constraintName: String(row[11]),
+            referencedSchema: String(row[12]),
+            referencedTable: String(row[13]),
+            referencedColumn: String(row[14]),
           }
         : undefined;
       if (fk) {
@@ -336,9 +375,13 @@ export class MssqlDriver implements DatabaseDriver {
       }
       return {
         name: colName,
-        dataType: String(row[1]),
-        nullable: Boolean(row[2]),
-        isPrimaryKey: Boolean(row[3]),
+        dataType: formattedType,
+        nullable: Boolean(row[5]),
+        isPrimaryKey: Boolean(row[6]),
+        isAutoIncrement: Boolean(row[7]),
+        isComputed: Boolean(row[8]),
+        defaultConstraintName: row[9] ? String(row[9]) : undefined,
+        defaultValue: row[10] !== null && row[10] !== undefined ? String(row[10]) : null,
         foreignKey: fk,
       };
     });

@@ -166,6 +166,92 @@ describe('MssqlDriver', () => {
     expect(normalizedServer).toBe('localhost');
     await expect(session.rollbackAndClose()).resolves.toBeUndefined();
   });
+
+  it('formats full SQL Server column types (nvarchar length/max, decimal precision/scale, datetime2 scale) and extracts default constraint metadata', async () => {
+    const driver = new MssqlDriver(baseMssqlProfile, 'Secret123!', {
+      createSqlPool: async () => ({
+        close: vi.fn(async () => undefined),
+        request() {
+          const req = new EventEmitter() as MssqlRequestLike;
+          req.arrayRowMode = true;
+          req.input = vi.fn().mockReturnThis();
+          req.cancel = vi.fn();
+          req.query = async () => ({
+            recordsets: [
+              [
+                // col_name, type_name, max_length, precision, scale, is_nullable, is_pk, is_identity, is_computed, dc_name, dc_def, fk_name, ref_schema, ref_table, ref_col
+                ['id', 'int', 4, 10, 0, false, true, true, false, null, null, null, null, null, null],
+                ['code', 'nvarchar', 40, 0, 0, false, false, false, false, 'DF_sales_code', "('N/A')", null, null, null, null],
+                ['notes', 'nvarchar', -1, 0, 0, true, false, false, false, null, null, null, null, null, null],
+                ['amount', 'decimal', 9, 18, 2, false, false, false, false, 'DF_sales_amt', '((0.00))', null, null, null, null],
+                ['created_at', 'datetime2', 8, 27, 3, false, false, false, false, null, null, null, null, null, null],
+              ],
+            ],
+          });
+          return req;
+        },
+      }),
+    });
+
+    const cols = await driver.listColumns('AdventureWorks', 'dbo', 'Sales');
+    expect(cols).toEqual([
+      {
+        name: 'id',
+        dataType: 'int',
+        nullable: false,
+        isPrimaryKey: true,
+        isAutoIncrement: true,
+        isComputed: false,
+        defaultValue: null,
+        defaultConstraintName: undefined,
+        foreignKey: undefined,
+      },
+      {
+        name: 'code',
+        dataType: 'nvarchar(20)',
+        nullable: false,
+        isPrimaryKey: false,
+        isAutoIncrement: false,
+        isComputed: false,
+        defaultValue: "('N/A')",
+        defaultConstraintName: 'DF_sales_code',
+        foreignKey: undefined,
+      },
+      {
+        name: 'notes',
+        dataType: 'nvarchar(max)',
+        nullable: true,
+        isPrimaryKey: false,
+        isAutoIncrement: false,
+        isComputed: false,
+        defaultValue: null,
+        defaultConstraintName: undefined,
+        foreignKey: undefined,
+      },
+      {
+        name: 'amount',
+        dataType: 'decimal(18, 2)',
+        nullable: false,
+        isPrimaryKey: false,
+        isAutoIncrement: false,
+        isComputed: false,
+        defaultValue: '((0.00))',
+        defaultConstraintName: 'DF_sales_amt',
+        foreignKey: undefined,
+      },
+      {
+        name: 'created_at',
+        dataType: 'datetime2(3)',
+        nullable: false,
+        isPrimaryKey: false,
+        isAutoIncrement: false,
+        isComputed: false,
+        defaultValue: null,
+        defaultConstraintName: undefined,
+        foreignKey: undefined,
+      },
+    ]);
+  });
 });
 
 describe('PostgresDriver', () => {
