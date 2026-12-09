@@ -398,4 +398,22 @@ describe('workspace-store', () => {
       })
     );
   });
+
+  it('rethrows loadSchemaBundle errors when throwOnError is requested so exports and catalog indexing never report false success', async () => {
+    harness.api.explorer.getSchemaBundle = vi.fn(async () => {
+      throw new Error('SELECT permission denied on sys.objects');
+    });
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    // Default background autocomplete call remains non-throwing
+    const silent = await store.getState().loadSchemaBundle('conn-1', 'Sales');
+    expect(silent).toBeNull();
+
+    // Explicit export/index call with throwOnError surfaces the real failure
+    await expect(
+      store.getState().loadSchemaBundle('conn-1', 'Sales', true, { throwOnError: true })
+    ).rejects.toThrow(/permission denied/i);
+  });
 });

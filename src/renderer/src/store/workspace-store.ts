@@ -158,7 +158,8 @@ export interface WorkspaceState {
   loadSchemaBundle(
     connectionId: string,
     database: string,
-    force?: boolean
+    force?: boolean,
+    opts?: { throwOnError?: boolean }
   ): Promise<DatabaseSchemaBundle | null>;
 
   openNewTab(init?: Partial<Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath'>>): string;
@@ -589,9 +590,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         environment: nextEnv,
         keepExistingPassword: source.hasPassword,
       });
+      const dbChanged = patch.database !== undefined && patch.database !== source.database;
       const connections = await getApi().connections.list();
       set((s) => ({
-        connections: connections.length > 0 ? connections : s.connections.map((c) => (c.id === saved.id ? saved : c)),
+        connections:
+          connections.length > 0
+            ? connections
+            : s.connections.map((c) => (c.id === saved.id ? saved : c)),
+        tabs: dbChanged
+          ? s.tabs.map((t) =>
+              t.connectionId === saved.id ? { ...t, hasOpenTransaction: false } : t
+            )
+          : s.tabs,
       }));
     },
 
@@ -799,7 +809,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     async loadSchemaBundle(
       connectionId: string,
       database: string,
-      force = false
+      force = false,
+      opts?: { throwOnError?: boolean }
     ): Promise<DatabaseSchemaBundle | null> {
       const api = getApi();
       const fetchBundle = api.explorer.getSchemaBundle;
@@ -828,10 +839,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
           }));
           return bundle;
-        } catch {
+        } catch (err) {
           set((s) => ({
             schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
           }));
+          if (opts?.throwOnError) {
+            throw err;
+          }
           return null;
         } finally {
           inFlightSchemaBundles.delete(cacheKey);

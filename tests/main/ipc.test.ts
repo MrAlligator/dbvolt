@@ -296,4 +296,51 @@ describe('registerIpcHandlers', () => {
     await disconnectFn!('conn-abc');
     expect(spy).toHaveBeenCalledWith('conn-abc');
   });
+
+  it('skips SessionManager.invalidateConnection when CONNECTIONS_SAVE only updates UI metadata (groupName, environment, color, name) and invalidates when transport fields change', async () => {
+    const saveFn = handlers.get(IPC_CHANNELS.CONNECTIONS_SAVE)!;
+    const created = (await saveFn({
+      name: 'App PG',
+      dialect: 'postgres',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'appdb',
+      username: 'postgres',
+      password: 'Secret!',
+    })) as { id: string };
+
+    const spy = vi.spyOn(sessions, 'invalidateConnection');
+
+    // UI-only metadata update (Move to Group / Environment Tag) must NOT kill open transactions!
+    await saveFn({
+      id: created.id,
+      name: 'App PG Renamed',
+      dialect: 'postgres',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'appdb',
+      username: 'postgres',
+      groupName: 'Production',
+      environment: 'production',
+      color: '#ef4444',
+      keepExistingPassword: true,
+    });
+    expect(spy).not.toHaveBeenCalled();
+
+    // Changing database or host MUST invalidate active sessions
+    await saveFn({
+      id: created.id,
+      name: 'App PG Renamed',
+      dialect: 'postgres',
+      host: '10.0.0.9',
+      port: 5432,
+      database: 'appdb',
+      username: 'postgres',
+      groupName: 'Production',
+      environment: 'production',
+      color: '#ef4444',
+      keepExistingPassword: true,
+    });
+    expect(spy).toHaveBeenCalledWith(created.id);
+  });
 });

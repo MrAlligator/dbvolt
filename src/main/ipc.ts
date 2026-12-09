@@ -59,7 +59,28 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.CONNECTIONS_SAVE, async (_evt, input: ConnectionInput) => {
     if (input.id) {
-      await deps.sessions.invalidateConnection(input.id);
+      const existing = deps.store.listConnections().find((c) => c.id === input.id);
+      const passwordChanged =
+        Boolean(input.password && input.password.length > 0) ||
+        Boolean(input.copyPasswordFromId) ||
+        Boolean(existing?.hasPassword && !input.keepExistingPassword);
+      const transportChanged =
+        !existing ||
+        passwordChanged ||
+        existing.dialect !== input.dialect ||
+        (existing.host ?? '') !== (input.host ?? '') ||
+        (existing.port ?? undefined) !== (input.port ?? undefined) ||
+        existing.database !== input.database ||
+        (existing.username ?? '') !== (input.username ?? '') ||
+        (existing.domain ?? '') !== (input.domain ?? '') ||
+        (existing.authType ?? undefined) !== (input.authType ?? undefined) ||
+        Boolean(existing.ssl) !== Boolean(input.ssl) ||
+        (existing.sqlitePath ?? '') !== (input.sqlitePath ?? '') ||
+        Boolean(existing.readOnly) !== Boolean(input.readOnly);
+
+      if (transportChanged) {
+        await deps.sessions.invalidateConnection(input.id);
+      }
     }
     return deps.store.saveConnection(input);
   });

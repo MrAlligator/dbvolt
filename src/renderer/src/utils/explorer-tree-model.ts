@@ -118,6 +118,62 @@ export function planHydrationTargets(args: {
   };
 }
 
+export async function executeHydrationPlan(
+  plan: HydrationPlan,
+  connections: ConnectionProfile[],
+  callbacks: {
+    loadDatabases: (connId: string) => Promise<unknown>;
+    loadSchemaBundle: (connId: string, database: string) => Promise<unknown>;
+    loadSchemas: (connId: string, database: string) => Promise<unknown>;
+    loadObjects: (connId: string, database: string, schema: string) => Promise<unknown>;
+    loadTriggers: (
+      conn: ConnectionProfile,
+      database: string,
+      schema: string
+    ) => Promise<unknown>;
+    loadTableMeta: (
+      conn: ConnectionProfile,
+      database: string,
+      schema: string,
+      table: string
+    ) => Promise<unknown>;
+  }
+): Promise<void> {
+  const connById = new Map(connections.map((c) => [c.id, c]));
+
+  await Promise.all(plan.connectionIds.map((connId) => callbacks.loadDatabases(connId)));
+
+  await Promise.all(
+    plan.databases.map(async ({ connId, database }) => {
+      const conn = connById.get(connId);
+      if (!conn) return;
+      void callbacks.loadSchemaBundle(connId, database);
+      if (dialectUsesSchemas(conn.dialect)) {
+        await callbacks.loadSchemas(connId, database);
+      }
+    })
+  );
+
+  await Promise.all(
+    plan.schemas.map(async ({ connId, database, schema, includeTriggers }) => {
+      const conn = connById.get(connId);
+      if (!conn) return;
+      await callbacks.loadObjects(connId, database, schema);
+      if (includeTriggers) {
+        await callbacks.loadTriggers(conn, database, schema);
+      }
+    })
+  );
+
+  await Promise.all(
+    plan.tables.map(async ({ connId, database, schema, table }) => {
+      const conn = connById.get(connId);
+      if (!conn) return;
+      await callbacks.loadTableMeta(conn, database, schema, table);
+    })
+  );
+}
+
 export function groupConnectionsByFolder(connections: ConnectionProfile[]): {
   groups: Array<{ name: string; connections: ConnectionProfile[] }>;
   ungrouped: ConnectionProfile[];

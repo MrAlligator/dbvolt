@@ -2010,25 +2010,38 @@ export function buildExplorerMenuEntries(
             icon: <Trash2 className="h-3.5 w-3.5" />,
             danger: true,
             onSelect: () => {
-              const stmts: string[] = [];
-              if (c.dialect === 'mssql' && column.defaultConstraintName) {
-                stmts.push(
-                  `ALTER TABLE ${tblQual} DROP CONSTRAINT ${quoteIdent(
-                    'mssql',
-                    column.defaultConstraintName
-                  )};`
-                );
+              const openDropColPreview = (defaultConstraintName?: string): void => {
+                const stmts: string[] = [];
+                if (c.dialect === 'mssql' && defaultConstraintName) {
+                  stmts.push(
+                    `ALTER TABLE ${tblQual} DROP CONSTRAINT ${quoteIdent(
+                      'mssql',
+                      defaultConstraintName
+                    )};`
+                  );
+                }
+                stmts.push(`ALTER TABLE ${tblQual} DROP COLUMN ${colQual};`);
+                deps.setPendingPreview({
+                  connection: c,
+                  database: db,
+                  statements: stmts,
+                  transactional: c.dialect !== 'mysql',
+                  onSuccess: async () => {
+                    await deps.loadTableMetadataForTree(c, db, sch, table, true);
+                  },
+                });
+              };
+
+              if (c.dialect === 'mssql' && column.defaultConstraintName === undefined) {
+                void deps.ensureTableColumns(c.id, db, sch, table).then((cols) => {
+                  const full = cols.find(
+                    (item) => item.name.toLowerCase() === column.name.toLowerCase()
+                  );
+                  openDropColPreview(full?.defaultConstraintName);
+                });
+                return;
               }
-              stmts.push(`ALTER TABLE ${tblQual} DROP COLUMN ${colQual};`);
-              deps.setPendingPreview({
-                connection: c,
-                database: db,
-                statements: stmts,
-                transactional: c.dialect !== 'mysql',
-                onSuccess: async () => {
-                  await deps.loadTableMetadataForTree(c, db, sch, table, true);
-                },
-              });
+              openDropColPreview(column.defaultConstraintName);
             },
           },
         ],

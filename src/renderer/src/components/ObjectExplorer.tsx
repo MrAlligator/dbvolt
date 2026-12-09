@@ -77,6 +77,7 @@ import {
 import {
   computeKeyboardTreeAction,
   computeLocateTabExpansion,
+  executeHydrationPlan,
   groupConnectionsByFolder,
   planHydrationTargets,
   type KeyboardTreeNodeDescriptor,
@@ -373,51 +374,31 @@ export function ObjectExplorer(): React.JSX.Element {
     }
   };
 
+  const hydrateConnectionsSubtree = async (
+    targetConns: ConnectionProfile[],
+    expandedState: Record<string, boolean>,
+    disconnectedState: Record<string, boolean>
+  ): Promise<void> => {
+    const plan = planHydrationTargets({
+      connections: targetConns,
+      expanded: expandedState,
+      disconnectedIds: disconnectedState,
+    });
+    await executeHydrationPlan(plan, targetConns, {
+      loadDatabases: (connId) => loadDatabases(connId),
+      loadSchemaBundle: (connId, db) => loadSchemaBundle(connId, db),
+      loadSchemas: (connId, db) => loadSchemas(connId, db),
+      loadObjects: (connId, db, sch) => loadObjects(connId, db, sch),
+      loadTriggers: (conn, db, sch) => loadSchemaTriggersForTree(conn, db, sch),
+      loadTableMeta: (conn, db, sch, tbl) => loadTableMetadataForTree(conn, db, sch, tbl),
+    });
+  };
+
   // Audit Fix #1: Deep startup re-hydration of persisted expanded Connections -> DBs -> Schemas -> Objects -> Table Columns/Indexes
   useEffect(() => {
     if (hydratedStoredTreeRef.current || connections.length === 0) return;
     hydratedStoredTreeRef.current = true;
-
-    const connById = new Map(connections.map((c) => [c.id, c]));
-    const plan = planHydrationTargets({
-      connections,
-      expanded,
-      disconnectedIds: disconnectedConnectionIds,
-    });
-
-    void (async () => {
-      await Promise.all(plan.connectionIds.map((connId) => loadDatabases(connId)));
-
-      await Promise.all(
-        plan.databases.map(async ({ connId, database }) => {
-          const conn = connById.get(connId);
-          if (!conn) return;
-          void loadSchemaBundle(connId, database);
-          if (dialectUsesSchemas(conn.dialect)) {
-            await loadSchemas(connId, database);
-          }
-        })
-      );
-
-      await Promise.all(
-        plan.schemas.map(async ({ connId, database, schema, includeTriggers }) => {
-          const conn = connById.get(connId);
-          if (!conn) return;
-          await loadObjects(connId, database, schema);
-          if (includeTriggers) {
-            await loadSchemaTriggersForTree(conn, database, schema);
-          }
-        })
-      );
-
-      await Promise.all(
-        plan.tables.map(async ({ connId, database, schema, table }) => {
-          const conn = connById.get(connId);
-          if (!conn) return;
-          await loadTableMetadataForTree(conn, database, schema, table);
-        })
-      );
-    })();
+    void hydrateConnectionsSubtree(connections, expanded, disconnectedConnectionIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connections]);
 
@@ -566,11 +547,15 @@ export function ObjectExplorer(): React.JSX.Element {
   };
 
   const handleExpandConnection = (conn: ConnectionProfile): void => {
-    setExpanded((prev) => ({
-      ...prev,
-      [`dbsgroup:${conn.id}`]: prev[`dbsgroup:${conn.id}`] ?? true,
-    }));
-    void loadDatabases(conn.id);
+    const nextExpanded = {
+      ...expanded,
+      [`conn:${conn.id}`]: true,
+      [`dbsgroup:${conn.id}`]: expanded[`dbsgroup:${conn.id}`] ?? true,
+    };
+    setExpanded(nextExpanded);
+    const nextDisc = { ...disconnectedConnectionIds };
+    delete nextDisc[conn.id];
+    void hydrateConnectionsSubtree([conn], nextExpanded, nextDisc);
   };
 
   const handleExpandDatabase = async (
@@ -645,6 +630,7 @@ export function ObjectExplorer(): React.JSX.Element {
     }
 
     setSelectedNodeKey(plan.targetNodeKey);
+    treeScrollRef.current?.focus({ preventScroll: true });
     scrollTreeKeyIntoView(plan.targetNodeKey);
   };
 
@@ -846,6 +832,26 @@ export function ObjectExplorer(): React.JSX.Element {
     });
   };
 
+  const listDatabaseObjectsForExport = async (
+    conn: ConnectionProfile,
+    database: string
+  ): Promise<SchemaObjectSummary[]> => {
+    const bundle = await loadSchemaBundle(conn.id, database, true, { throwOnError: true });
+    if (bundle) {
+      return bundle.objects;
+    }
+    // HMR fallback when getSchemaBundle is absent on preload
+    if (dialectUsesSchemas(conn.dialect)) {
+      const schemas = await loadSchemas(conn.id, database, true);
+      const lists = await Promise.all(
+        schemas.map((sch) => loadObjects(conn.id, database, sch, true))
+      );
+      return lists.flat();
+    }
+    const implicitSch = conn.dialect === 'sqlite' ? 'main' : database;
+    return loadObjects(conn.id, database, implicitSch, true);
+  };
+
   // Audit Fix #6: Bounded-concurrency batching (5 tables in parallel) with live done/total progress
   const handleExportDatabaseDictionary = async (
     conn: ConnectionProfile,
@@ -854,8 +860,8 @@ export function ObjectExplorer(): React.JSX.Element {
   ): Promise<void> => {
     const label = onlySchema ? `${database}.${onlySchema}` : database;
     await runExplorerTask(`${t.exportingProgress} ${label}...`, async () => {
-      const bundle = await loadSchemaBundle(conn.id, database, true);
-      const tableSummaries = (bundle?.objects ?? []).filter(
+      const allObjects = await listDatabaseObjectsForExport(conn, database);
+      const tableSummaries = allObjects.filter(
         (o) =>
           o.kind === 'table' &&
           (!onlySchema || o.schema.toLowerCase() === onlySchema.toLowerCase())
@@ -886,8 +892,7 @@ export function ObjectExplorer(): React.JSX.Element {
     database: string
   ): Promise<void> => {
     await runExplorerTask(`${t.exportingProgress} ${database} DDL...`, async () => {
-      const bundle = await loadSchemaBundle(conn.id, database, true);
-      const objects = bundle?.objects ?? [];
+      const objects = await listDatabaseObjectsForExport(conn, database);
       const ddls = await runBatchedWithProgress(
         objects,
         5,
@@ -1053,7 +1058,9 @@ export function ObjectExplorer(): React.JSX.Element {
           unindexedDatabases,
           3,
           async (item) => {
-            await loadSchemaBundle(item.connectionId, item.database);
+            await loadSchemaBundle(item.connectionId, item.database, false, {
+              throwOnError: true,
+            });
           },
           (done, total) =>
             showStatus({
@@ -1154,6 +1161,7 @@ export function ObjectExplorer(): React.JSX.Element {
     if (action.type === 'none') return;
     e.preventDefault();
     e.stopPropagation();
+    treeScrollRef.current?.focus({ preventScroll: true });
 
     const targetMeta = visibleNodes.find((n) => n.key === action.targetKey);
     if (!targetMeta) return;

@@ -149,4 +149,62 @@ describe('explorer-menu-builder: pure multi-level context menus across all 15 tr
     expect(ids).toContain('toggle-conngroup');
     expect(ids).toContain('new-conn-in-group');
   });
+
+  it('resolves full table ColumnMeta on MSSQL columnItem Drop Column so defaultConstraintName is dropped even from lightweight search hits', async () => {
+    const mssqlConn: ConnectionProfile = {
+      id: 'ms-1',
+      name: 'Prod MSSQL',
+      dialect: 'mssql',
+      host: 'localhost',
+      port: 1433,
+      database: 'asset_db',
+      hasPassword: false,
+      updatedAt: '2026-12-09T00:00:00.000Z',
+    };
+    const deps = createMenuDeps({
+      ensureTableColumns: vi.fn(async () => [
+        {
+          name: 'status',
+          dataType: 'varchar(20)',
+          defaultConstraintName: 'DF_assets_status',
+        },
+      ]),
+    });
+
+    const entries = buildExplorerMenuEntries(
+      {
+        nodeType: 'columnItem',
+        x: 0,
+        y: 0,
+        connection: mssqlConn,
+        database: 'asset_db',
+        schema: 'dbo',
+        table: 'assets',
+        // Lightweight search-hit ColumnMeta without defaultConstraintName
+        column: { name: 'status', dataType: 'varchar(20)' },
+      },
+      deps
+    );
+
+    const moreCol = entries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'more-col'
+    )!;
+    const dropCol = moreCol.children?.find(
+      (c): c is Extract<typeof c, { kind: 'item' }> =>
+        c.kind === 'item' && c.id === 'drop-col'
+    )!;
+    dropCol.onSelect?.();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(deps.ensureTableColumns).toHaveBeenCalledWith('ms-1', 'asset_db', 'dbo', 'assets');
+    expect(deps.setPendingPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statements: [
+          'ALTER TABLE [dbo].[assets] DROP CONSTRAINT [DF_assets_status];',
+          'ALTER TABLE [dbo].[assets] DROP COLUMN [status];',
+        ],
+      })
+    );
+  });
 });
