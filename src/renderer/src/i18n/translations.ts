@@ -440,6 +440,19 @@ export interface TranslationDictionary {
   saveConnectionBtn: string;
   savingConnection: string;
   sqlitePathRequired: string;
+  unsavedBadge: string;
+  unsavedTabCloseTitle: string;
+  unsavedQueryCloseBody: string;
+  unsavedObjectCloseBody: string;
+  unsavedSectionSwitchTitle: string;
+  unsavedSectionSwitchBody: string;
+  unsavedAppExitTitle: string;
+  unsavedAppExitBody: string;
+  saveAndCloseBtn: string;
+  discardAndCloseBtn: string;
+  discardAndSwitchBtn: string;
+  discardAndExitBtn: string;
+  reviewChangesBtn: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -888,6 +901,23 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     saveConnectionBtn: 'Save Connection',
     savingConnection: 'Saving...',
     sqlitePathRequired: 'Please select or enter a SQLite database file path.',
+    unsavedBadge: 'Unsaved',
+    unsavedTabCloseTitle: 'Unsaved Changes',
+    unsavedQueryCloseBody:
+      'This SQL query has unsaved edits. Would you like to save your changes before closing or discard them?',
+    unsavedObjectCloseBody:
+      'This object has unapplied data, structure, or DDL changes. Review and apply them first, or discard and close?',
+    unsavedSectionSwitchTitle: 'Unapplied Changes in Current View',
+    unsavedSectionSwitchBody:
+      'Switching views will discard your unapplied edits in this section. Continue and discard?',
+    unsavedAppExitTitle: 'Unsaved Changes Before Exiting',
+    unsavedAppExitBody:
+      'The following tabs still have unsaved edits or active uncommitted transactions:',
+    saveAndCloseBtn: 'Save & Close',
+    discardAndCloseBtn: 'Discard & Close',
+    discardAndSwitchBtn: 'Discard & Switch',
+    discardAndExitBtn: 'Discard & Exit',
+    reviewChangesBtn: 'Review Changes',
   },
 
   id: {
@@ -1337,6 +1367,23 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     saveConnectionBtn: 'Simpan Koneksi',
     savingConnection: 'Menyimpan...',
     sqlitePathRequired: 'Silakan pilih atau isi lokasi file database SQLite.',
+    unsavedBadge: 'Belum Tersimpan',
+    unsavedTabCloseTitle: 'Perubahan Belum Tersimpan',
+    unsavedQueryCloseBody:
+      'Kueri SQL ini memiliki perubahan yang belum disimpan. Simpan terlebih dahulu atau buang perubahan?',
+    unsavedObjectCloseBody:
+      'Objek ini memiliki perubahan data, struktur, atau DDL yang belum diterapkan ke database. Tinjau perubahan terlebih dahulu atau buang dan tutup?',
+    unsavedSectionSwitchTitle: 'Ada Perubahan yang Belum Diterapkan',
+    unsavedSectionSwitchBody:
+      'Berpindah tampilan akan membuang perubahan yang belum diterapkan pada bagian ini. Lanjutkan dan buang perubahan?',
+    unsavedAppExitTitle: 'Ada Perubahan Belum Tersimpan',
+    unsavedAppExitBody:
+      'Tab berikut masih memiliki perubahan yang belum disimpan atau transaksi aktif:',
+    saveAndCloseBtn: 'Simpan & Tutup',
+    discardAndCloseBtn: 'Buang & Tutup',
+    discardAndSwitchBtn: 'Buang & Pindah',
+    discardAndExitBtn: 'Buang & Keluar',
+    reviewChangesBtn: 'Tinjau Perubahan',
   },
 };
 

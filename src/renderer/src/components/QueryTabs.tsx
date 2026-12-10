@@ -8,12 +8,17 @@ import {
   Eye,
   FileCode2,
   FilePlus2,
+  Save,
   Table2,
   X,
 } from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { useWorkspaceStore } from '../store/workspace-store';
+import {
+  hasUnsavedTabChanges,
+  markAppExitConfirmed,
+  useWorkspaceStore,
+} from '../store/workspace-store';
 
 const DIALECT_ICON_COLOR: Record<DbDialect, string> = {
   mssql: '#60a5fa',
@@ -29,22 +34,32 @@ export function QueryTabs(): React.JSX.Element {
   const language = useWorkspaceStore((s) => s.language);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const pendingTxCloseTabId = useWorkspaceStore((s) => s.pendingTxCloseTabId);
+  const pendingUnsavedCloseTabId = useWorkspaceStore((s) => s.pendingUnsavedCloseTabId);
+  const pendingAppCloseConfirm = useWorkspaceStore((s) => s.pendingAppCloseConfirm);
   const pendingTxTargetChange = useWorkspaceStore((s) => s.pendingTxTargetChange);
 
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
+  const saveAndCloseTab = useWorkspaceStore((s) => s.saveAndCloseTab);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const confirmPendingTxTargetChange = useWorkspaceStore((s) => s.confirmPendingTxTargetChange);
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
+  const dismissUnsavedClose = useWorkspaceStore((s) => s.dismissUnsavedClose);
+  const dismissAppCloseConfirm = useWorkspaceStore((s) => s.dismissAppCloseConfirm);
 
   const t = getTranslations(language);
 
   const pendingCloseTab = tabs.find((tab) => tab.id === pendingTxCloseTabId) ?? null;
+  const pendingUnsavedTab =
+    tabs.find((tab) => tab.id === pendingUnsavedCloseTabId) ?? null;
   const pendingRetargetTab =
     tabs.find((tab) => tab.id === pendingTxTargetChange?.tabId) ?? null;
   const activeDialogTab = pendingCloseTab ?? pendingRetargetTab;
   const isRetarget = Boolean(!pendingCloseTab && pendingRetargetTab);
+  const dirtyOrTxTabs = tabs.filter(
+    (tab) => hasUnsavedTabChanges(tab) || Boolean(tab.hasOpenTransaction)
+  );
 
   return (
     <>
@@ -135,11 +150,23 @@ export function QueryTabs(): React.JSX.Element {
 
               <span
                 className={`max-w-44 truncate ${
-                  tab.isDirty ? 'italic font-semibold' : isActive ? 'font-medium' : ''
+                  hasUnsavedTabChanges(tab) ? 'italic font-semibold' : isActive ? 'font-medium' : ''
                 }`}
               >
-                {tab.isDirty ? `• ${displayTitle}` : displayTitle}
+                {displayTitle}
               </span>
+
+              {hasUnsavedTabChanges(tab) && (
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: '#fbbf24',
+                    boxShadow: '0 0 6px rgba(251, 191, 36, 0.75)',
+                  }}
+                  title={t.unsavedBadge}
+                  aria-label={t.unsavedBadge}
+                />
+              )}
 
               {tab.hasOpenTransaction && (
                 <span
@@ -239,6 +266,190 @@ export function QueryTabs(): React.JSX.Element {
                 style={{ backgroundColor: '#e11d48' }}
               >
                 {isRetarget ? t.rollbackAndSwitch : t.rollbackAndClose}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Tab Changes Confirmation Modal */}
+      {pendingUnsavedTab && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-close-title"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
+              >
+                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="unsaved-close-title" className="truncate text-sm font-semibold">
+                  {t.unsavedTabCloseTitle} ({pendingUnsavedTab.title})
+                </h3>
+                <p
+                  className="mt-1 text-xs leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {pendingUnsavedTab.tabType === 'object'
+                    ? t.unsavedObjectCloseBody
+                    : t.unsavedQueryCloseBody}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (pendingUnsavedTab.tabType === 'object') {
+                    setActiveTab(pendingUnsavedTab.id);
+                  }
+                  dismissUnsavedClose();
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {pendingUnsavedTab.tabType === 'object' ? t.reviewChangesBtn : t.cancel}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void closeTab(pendingUnsavedTab.id, {
+                    forceDiscard: true,
+                    forceRollback: true,
+                  })
+                }
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                style={{ backgroundColor: '#e11d48' }}
+              >
+                {t.discardAndCloseBtn}
+              </button>
+
+              {(!pendingUnsavedTab.tabType || pendingUnsavedTab.tabType === 'query') && (
+                <button
+                  type="button"
+                  onClick={() => void saveAndCloseTab(pendingUnsavedTab.id)}
+                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-95"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{t.saveAndCloseBtn}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Work Before App Exit Confirmation Modal */}
+      {pendingAppCloseConfirm && dirtyOrTxTabs.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-exit-title"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
+              >
+                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="unsaved-exit-title" className="text-sm font-semibold">
+                  {t.unsavedAppExitTitle}
+                </h3>
+                <p
+                  className="mt-1 text-xs leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t.unsavedAppExitBody}
+                </p>
+
+                <ul
+                  className="mt-2.5 max-h-32 space-y-1 overflow-y-auto rounded-lg p-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  {dirtyOrTxTabs.map((dt) => (
+                    <li
+                      key={dt.id}
+                      className="flex items-center justify-between gap-2 font-mono-tabular"
+                    >
+                      <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                        • {dt.title}
+                      </span>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                          color: 'var(--status-warn)',
+                        }}
+                      >
+                        {dt.hasOpenTransaction ? t.txOpenBadge : t.unsavedBadge}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab(dirtyOrTxTabs[0].id);
+                  dismissAppCloseConfirm();
+                }}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.reviewChangesBtn}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  markAppExitConfirmed();
+                  dismissAppCloseConfirm();
+                  void window.dbvolt?.windowControls?.close();
+                }}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                style={{ backgroundColor: '#e11d48' }}
+              >
+                {t.discardAndExitBtn}
               </button>
             </div>
           </div>

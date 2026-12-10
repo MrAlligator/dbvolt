@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Braces,
   ChevronRight,
   Columns3,
@@ -77,6 +78,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colSearch, setColSearch] = useState('');
+  const [pendingSection, setPendingSection] = useState<ObjectDetailSection | null>(null);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
 
   const handleDirtyChange = useCallback(
@@ -119,6 +121,11 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
     target.objectKind === 'procedure' || target.objectKind === 'function';
 
   const switchSection = (sec: ObjectDetailSection): void => {
+    if (sec === activeSection) return;
+    if (tab.isDirty) {
+      setPendingSection(sec);
+      return;
+    }
     setObjectTabSection(tab.id, sec);
   };
 
@@ -180,6 +187,19 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
               style={{ color: 'var(--text-muted)' }}
             >
               {columns.length} {t.objColumnsCountUnit}
+            </span>
+          )}
+          {tab.isDirty && (
+            <span
+              className="ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+              style={{
+                backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                border: '1px solid rgba(251, 191, 36, 0.35)',
+                color: 'var(--status-warn)',
+              }}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              <span>{t.unsavedBadge}</span>
             </span>
           )}
         </div>
@@ -464,6 +484,70 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
           />
         )}
       </div>
+
+      {pendingSection && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-sec-title"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
+              >
+                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
+              </div>
+              <div>
+                <h3 id="unsaved-sec-title" className="text-sm font-semibold">
+                  {t.unsavedSectionSwitchTitle} ({target.name})
+                </h3>
+                <p
+                  className="mt-1 text-xs leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t.unsavedSectionSwitchBody}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingSection(null)}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.reviewChangesBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dest = pendingSection;
+                  setPendingSection(null);
+                  setObjectTabDirty(tab.id, false);
+                  setObjectTabSection(tab.id, dest);
+                }}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                style={{ backgroundColor: '#e11d48' }}
+              >
+                {t.discardAndSwitchBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -129,6 +129,27 @@ export interface WorkspaceTab {
   jumpToLine: { line: number; nonce: number } | null;
 }
 
+let appExitConfirmed = false;
+export function markAppExitConfirmed(): void {
+  appExitConfirmed = true;
+}
+export function isAppExitConfirmed(): boolean {
+  return appExitConfirmed;
+}
+
+export function hasUnsavedTabChanges(tab: WorkspaceTab): boolean {
+  if (tab.tabType === 'object') {
+    return Boolean(tab.isDirty);
+  }
+  if (!tab.tabType || tab.tabType === 'query') {
+    return Boolean(
+      tab.isDirty &&
+        (tab.sql.trim().length > 0 || Boolean(tab.filePath) || Boolean(tab.savedQueryId))
+    );
+  }
+  return false;
+}
+
 export interface InspectedRowState {
   columns: ColumnMeta[];
   row: CellValue[];
@@ -187,6 +208,9 @@ export interface WorkspaceState {
   tabs: WorkspaceTab[];
   activeTabId: string | null;
   pendingTxCloseTabId: string | null;
+  pendingUnsavedCloseTabId: string | null;
+  pendingCloseAfterVaultSaveTabId: string | null;
+  pendingAppCloseConfirm: boolean;
   pendingTxTargetChange: {
     tabId: string;
     connectionId: string | null;
@@ -299,9 +323,17 @@ export interface WorkspaceState {
   cancelActiveQuery(): Promise<void>;
   closeTab(
     tabId: string,
-    opts?: { forceRollback?: boolean }
-  ): Promise<{ closed: boolean; requiresTransactionConfirm?: boolean }>;
+    opts?: { forceRollback?: boolean; forceDiscard?: boolean }
+  ): Promise<{
+    closed: boolean;
+    requiresTransactionConfirm?: boolean;
+    requiresUnsavedConfirm?: boolean;
+  }>;
+  saveAndCloseTab(tabId: string): Promise<void>;
   dismissPendingTxClose(): void;
+  dismissUnsavedClose(): void;
+  requestAppClose(): boolean;
+  dismissAppCloseConfirm(): void;
 
   openSqlFromDisk(): Promise<void>;
   saveActiveSqlToDisk(saveAs?: boolean): Promise<void>;
@@ -610,6 +642,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     tabs: [],
     activeTabId: null,
     pendingTxCloseTabId: null,
+    pendingUnsavedCloseTabId: null,
+    pendingCloseAfterVaultSaveTabId: null,
+    pendingAppCloseConfirm: false,
     pendingTxTargetChange: null,
 
     inspectedRow: null,
@@ -1764,14 +1799,23 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     async closeTab(
       tabId: string,
-      opts?: { forceRollback?: boolean }
-    ): Promise<{ closed: boolean; requiresTransactionConfirm?: boolean }> {
+      opts?: { forceRollback?: boolean; forceDiscard?: boolean }
+    ): Promise<{
+      closed: boolean;
+      requiresTransactionConfirm?: boolean;
+      requiresUnsavedConfirm?: boolean;
+    }> {
       const tab = get().tabs.find((t) => t.id === tabId);
       if (!tab) return { closed: true };
 
       if (tab.hasOpenTransaction && !opts?.forceRollback) {
         set({ pendingTxCloseTabId: tabId });
         return { closed: false, requiresTransactionConfirm: true };
+      }
+
+      if (hasUnsavedTabChanges(tab) && !opts?.forceDiscard && !opts?.forceRollback) {
+        set({ pendingUnsavedCloseTabId: tabId });
+        return { closed: false, requiresUnsavedConfirm: true };
       }
 
       if (!tab.tabType || tab.tabType === 'query') {
@@ -1788,17 +1832,70 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       const nextActive =
         currentActive === tabId ? nextTabs[nextTabs.length - 1]?.id ?? null : currentActive;
 
-      set({
+      set((s) => ({
         tabs: nextTabs,
         activeTabId: nextActive,
-        pendingTxCloseTabId: null,
-      });
+        pendingTxCloseTabId: s.pendingTxCloseTabId === tabId ? null : s.pendingTxCloseTabId,
+        pendingUnsavedCloseTabId:
+          s.pendingUnsavedCloseTabId === tabId ? null : s.pendingUnsavedCloseTabId,
+        pendingCloseAfterVaultSaveTabId:
+          s.pendingCloseAfterVaultSaveTabId === tabId
+            ? null
+            : s.pendingCloseAfterVaultSaveTabId,
+      }));
       persistDrafts(nextTabs, true);
       return { closed: true };
     },
 
+    async saveAndCloseTab(tabId: string): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+
+      set({ activeTabId: tabId, pendingUnsavedCloseTabId: null });
+
+      if (!tab.tabType || tab.tabType === 'query') {
+        if (tab.savedQueryId || tab.filePath) {
+          await get().triggerPrimarySave();
+          const refreshedTab = get().tabs.find((t) => t.id === tabId);
+          if (refreshedTab && !refreshedTab.isDirty) {
+            await get().closeTab(tabId, { forceDiscard: true });
+          }
+          return;
+        }
+        set({ pendingCloseAfterVaultSaveTabId: tabId });
+        get().openSaveToVaultModal(tabId);
+      }
+    },
+
     dismissPendingTxClose(): void {
-      set({ pendingTxCloseTabId: null, pendingTxTargetChange: null });
+      set({
+        pendingTxCloseTabId: null,
+        pendingTxTargetChange: null,
+        pendingUnsavedCloseTabId: null,
+      });
+    },
+
+    dismissUnsavedClose(): void {
+      set({
+        pendingUnsavedCloseTabId: null,
+        pendingCloseAfterVaultSaveTabId: null,
+      });
+    },
+
+    requestAppClose(): boolean {
+      const hasBlockingWork = get().tabs.some(
+        (t) => hasUnsavedTabChanges(t) || Boolean(t.hasOpenTransaction)
+      );
+      if (hasBlockingWork) {
+        set({ pendingAppCloseConfirm: true });
+        return false;
+      }
+      return true;
+    },
+
+    dismissAppCloseConfirm(): void {
+      set({ pendingAppCloseConfirm: false });
     },
 
     async openSqlFromDisk(): Promise<void> {
@@ -1911,6 +2008,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     closeVaultSaveModal(): void {
       set({
+        pendingCloseAfterVaultSaveTabId: null,
         vaultSaveModal: {
           open: false,
           tabId: null,
@@ -1953,10 +2051,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               }
             : t
         );
+        const shouldAutoClose = get().pendingCloseAfterVaultSaveTabId === tab.id;
         set({
           savedQueries: refreshed,
           tabs: nextTabs,
           lastVaultSaveFlash: Date.now(),
+          pendingCloseAfterVaultSaveTabId: null,
           vaultSaveModal: {
             open: false,
             tabId: null,
@@ -1966,6 +2066,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           },
         });
         persistDrafts(nextTabs, true);
+        if (shouldAutoClose) {
+          await get().closeTab(tab.id, { forceDiscard: true });
+        }
         return saved;
       }
 

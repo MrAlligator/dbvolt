@@ -56,6 +56,7 @@ import {
 } from '../sql/sql-completion';
 import {
   getWorkspaceStore,
+  hasUnsavedTabChanges,
   pickPreferredDatabaseForConnection,
   useWorkspaceStore,
 } from '../store/workspace-store';
@@ -278,6 +279,7 @@ export function SqlEditor(): React.JSX.Element {
   const setAutoAliasTables = useWorkspaceStore((s) => s.setAutoAliasTables);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
+  const triggerPrimarySave = useWorkspaceStore((s) => s.triggerPrimarySave);
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
@@ -1140,6 +1142,27 @@ export function SqlEditor(): React.JSX.Element {
             >
               <AlertCircle className="h-3 w-3 shrink-0" />
               <span className="truncate">{targetConnError}</span>
+            </button>
+          )}
+
+          {hasUnsavedTabChanges(activeTab) && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void triggerPrimarySave()}
+              title={`${t.unsavedBadge} (Ctrl+S)`}
+              className="ml-1 flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'rgba(251, 191, 36, 0.14)',
+                border: '1px solid rgba(251, 191, 36, 0.35)',
+                color: 'var(--status-warn)',
+              }}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+              <span>{t.unsavedBadge}</span>
+              <kbd className="hidden xl:inline font-mono-tabular text-[10px] opacity-80">
+                Ctrl+S
+              </kbd>
             </button>
           )}
 

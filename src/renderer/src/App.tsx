@@ -6,7 +6,12 @@ import { QueryTabs } from './components/QueryTabs';
 import { FullGridSkeleton } from './components/TableSkeleton';
 import { TopBar } from './components/TopBar';
 import { getTranslations } from './i18n/translations';
-import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
+import {
+  getWorkspaceStore,
+  hasUnsavedTabChanges,
+  isAppExitConfirmed,
+  useWorkspaceStore,
+} from './store/workspace-store';
 import {
   DBVOLT_DRAG_META_MIME,
   type DragMetaPayload,
@@ -190,6 +195,26 @@ export function App(): React.JSX.Element {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+      if (isAppExitConfirmed()) {
+        return;
+      }
+      const store = getWorkspaceStore().getState();
+      const hasBlockingWork = store.tabs.some(
+        (tab) => hasUnsavedTabChanges(tab) || Boolean(tab.hasOpenTransaction)
+      );
+      if (hasBlockingWork) {
+        e.preventDefault();
+        e.returnValue = '';
+        store.requestAppClose();
+      }
+    };
+
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
   const startSidebarResize = (e: React.MouseEvent): void => {

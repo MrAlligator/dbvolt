@@ -759,4 +759,52 @@ describe('workspace-store', () => {
     store.getState().closeResultTab(tabId, res2Id);
     expect(store.getState().tabs.find((t) => t.id === tabId)?.resultTabs).toHaveLength(2);
   });
+
+  it('alerts before closing dirty query/object tabs or exiting the app with unsaved changes, and supports Save & Close or Discard & Close', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    // 1. Dirty SQL query tab blocks immediate close until Save & Close or Discard & Close
+    const queryTabId = store.getState().openNewTab({ title: 'report.sql' });
+    store.getState().updateTabSql(queryTabId, 'SELECT * FROM dbo.users;');
+
+    const blockedQueryClose = await store.getState().closeTab(queryTabId);
+    expect(blockedQueryClose.closed).toBe(false);
+    expect(blockedQueryClose.requiresUnsavedConfirm).toBe(true);
+    expect(store.getState().pendingUnsavedCloseTabId).toBe(queryTabId);
+
+    // App exit check also blocks and opens pendingAppCloseConfirm when dirty tabs exist
+    expect(store.getState().requestAppClose()).toBe(false);
+    expect(store.getState().pendingAppCloseConfirm).toBe(true);
+    store.getState().dismissAppCloseConfirm();
+    expect(store.getState().pendingAppCloseConfirm).toBe(false);
+
+    // Save & Close on an untitled query opens Vault Save Modal, and confirming Vault save closes the tab!
+    await store.getState().saveAndCloseTab(queryTabId);
+    expect(store.getState().vaultSaveModal.open).toBe(true);
+    await store.getState().confirmSaveToVault({ title: 'Users Report' });
+    expect(store.getState().tabs.find((t) => t.id === queryTabId)).toBeUndefined();
+
+    // 2. Dirty Object Detail Tab (e.g. unsaved cell/structure edits) blocks immediate close, then closes on forceDiscard
+    const objTabId = store.getState().openObjectTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      name: 'Orders',
+      objectKind: 'table',
+    });
+    store.getState().setObjectTabDirty(objTabId, true);
+
+    const blockedObjClose = await store.getState().closeTab(objTabId);
+    expect(blockedObjClose.closed).toBe(false);
+    expect(blockedObjClose.requiresUnsavedConfirm).toBe(true);
+    expect(store.getState().pendingUnsavedCloseTabId).toBe(objTabId);
+
+    const forcedDiscard = await store.getState().closeTab(objTabId, { forceDiscard: true });
+    expect(forcedDiscard.closed).toBe(true);
+    expect(store.getState().tabs).toHaveLength(0);
+
+    // With 0 dirty tabs remaining, requestAppClose returns true immediately
+    expect(store.getState().requestAppClose()).toBe(true);
+  });
 });

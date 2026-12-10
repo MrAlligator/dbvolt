@@ -59,6 +59,7 @@ export function TopBar(): React.JSX.Element {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
@@ -430,7 +431,11 @@ export function TopBar(): React.JSX.Element {
 
           <button
             type="button"
-            onClick={() => void window.dbvolt?.windowControls?.close()}
+            onClick={() => {
+              if (requestAppClose()) {
+                void window.dbvolt?.windowControls?.close();
+              }
+            }}
             aria-label={t.closeWindow}
             title={t.closeWindow}
             className="flex h-full w-11 items-center justify-center transition-colors hover:bg-rose-600 hover:text-white"
