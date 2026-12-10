@@ -70,6 +70,7 @@ export function App(): React.JSX.Element {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const language = useWorkspaceStore((s) => s.language);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
+  const resultsMaximized = useWorkspaceStore((s) => s.resultsMaximized);
   const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
   const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
@@ -314,8 +315,12 @@ export function App(): React.JSX.Element {
               ) : (
                 (() => {
                   const showResultsPane = Boolean(
-                    (activeTab?.isRunning || activeTab?.result) && !activeTab?.resultsHidden
+                    (activeTab?.isRunning ||
+                      activeTab?.result ||
+                      (activeTab?.resultTabs && activeTab.resultTabs.length > 0)) &&
+                      !activeTab?.resultsHidden
                   );
+                  const isMaxResults = showResultsPane && resultsMaximized;
                   return (
                     <div
                       key={activeTab?.id ?? 'sql-pane'}
@@ -323,9 +328,11 @@ export function App(): React.JSX.Element {
                     >
                       <div
                         style={
-                          showResultsPane
-                            ? { height: `${Math.round(editorRatio * 100)}%` }
-                            : undefined
+                          isMaxResults
+                            ? { display: 'none' }
+                            : showResultsPane
+                              ? { height: `${Math.round(editorRatio * 100)}%` }
+                              : undefined
                         }
                         className={showResultsPane ? 'min-h-0 shrink-0' : 'min-h-0 flex-1'}
                       >
@@ -334,14 +341,16 @@ export function App(): React.JSX.Element {
 
                       {showResultsPane && (
                         <>
-                          <div
-                            role="separator"
-                            aria-orientation="horizontal"
-                            aria-label="Resize Editor and Results Split"
-                            onMouseDown={startVerticalResize}
-                            className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-                            style={{ backgroundColor: 'var(--border-hairline)' }}
-                          />
+                          {!isMaxResults && (
+                            <div
+                              role="separator"
+                              aria-orientation="horizontal"
+                              aria-label="Resize Editor and Results Split"
+                              onMouseDown={startVerticalResize}
+                              className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+                              style={{ backgroundColor: 'var(--border-hairline)' }}
+                            />
+                          )}
 
                           <div className="min-h-0 flex-1 overflow-hidden">
                             <StackedResultsPane />
@@ -394,11 +403,7 @@ export function App(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => openNewTab()}
-                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="dbvolt-btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />
                   <span>{t.newQuery}</span>

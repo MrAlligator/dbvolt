@@ -204,28 +204,67 @@ export function filterAndSortResultRows(
   filterText: string,
   sort: ResultSortState
 ): number[] {
-  const query = filterText.trim().toLowerCase();
+  const rawTrimmed = filterText.trim();
   const indices: number[] = [];
 
-  if (!query) {
+  if (!rawTrimmed) {
     for (let i = 0; i < rows.length; i++) indices.push(i);
   } else {
     const checkCols =
       visibleColIndices.length > 0
         ? visibleColIndices
         : columns.map((_, idx) => idx);
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      let matched = false;
-      for (let c = 0; c < checkCols.length; c++) {
-        const val = row[checkCols[c]];
-        const text = val === null || val === undefined ? 'null' : String(val);
-        if (text.toLowerCase().includes(query)) {
-          matched = true;
-          break;
+
+    // Check column-scoped filter: `col=value` or `col!=value`
+    const colOpMatch = rawTrimmed.match(/^([^=!]+?)\s*(!?=)\s*([\s\S]*)$/);
+    const matchedColIdx = colOpMatch
+      ? checkCols.find(
+          (cIdx) =>
+            columns[cIdx]?.name.toLowerCase() === colOpMatch[1].trim().toLowerCase()
+        )
+      : undefined;
+
+    if (colOpMatch && matchedColIdx !== undefined) {
+      const isNot = colOpMatch[2] === '!=';
+      const needle = colOpMatch[3].trim().toLowerCase();
+      for (let i = 0; i < rows.length; i++) {
+        const val = rows[i][matchedColIdx];
+        const text = val === null || val === undefined ? 'null' : String(val).toLowerCase();
+        const eqHit = needle === '' ? text === '' : text === needle || text.includes(needle);
+        if (isNot ? !eqHit : eqHit) {
+          indices.push(i);
         }
       }
-      if (matched) indices.push(i);
+    } else if (rawTrimmed.startsWith('!') && rawTrimmed.length > 1) {
+      const needle = rawTrimmed.slice(1).trim().toLowerCase();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        let anyHit = false;
+        for (let c = 0; c < checkCols.length; c++) {
+          const val = row[checkCols[c]];
+          const text = val === null || val === undefined ? 'null' : String(val);
+          if (text.toLowerCase().includes(needle)) {
+            anyHit = true;
+            break;
+          }
+        }
+        if (!anyHit) indices.push(i);
+      }
+    } else {
+      const query = rawTrimmed.toLowerCase();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        let matched = false;
+        for (let c = 0; c < checkCols.length; c++) {
+          const val = row[checkCols[c]];
+          const text = val === null || val === undefined ? 'null' : String(val);
+          if (text.toLowerCase().includes(query)) {
+            matched = true;
+            break;
+          }
+        }
+        if (matched) indices.push(i);
+      }
     }
   }
 

@@ -1,0 +1,2561 @@
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  ArrowDown,
+  ArrowUp,
+  Braces,
+  ChevronDown,
+  ChevronRight,
+  Columns3,
+  ExternalLink,
+  FileCode2,
+  KeyRound,
+  Link2,
+  Lock,
+  Pin,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  formatResultSetCsv,
+  formatResultSetJson,
+  formatResultSetMarkdown,
+  formatResultSetSqlInsert,
+} from '../../../shared/export-formatters';
+import {
+  analyzeEditableQueryTargets,
+  compileResultGridMutations,
+  computeRowPkSignature,
+} from '../../../shared/result-edit-mapper';
+import {
+  classifyResultCellValue,
+  computeAutoColumnWidths,
+  computeFullFitColumnWidth,
+  computeSelectionAggregates,
+  filterAndSortResultRows,
+  formatCompactDataType,
+  type ResultSortState,
+  type ResultValueCategory,
+} from '../../../shared/result-grid-utils';
+import type {
+  BatchResultSet,
+  CellValue,
+  ColumnMeta,
+  ConnectionEnvironment,
+  DbDialect,
+} from '../../../shared/types';
+import type { TranslationDictionary } from '../i18n/translations';
+import { useWorkspaceStore } from '../store/workspace-store';
+import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
+import {
+  buildResultGridCacheKey,
+  getResultGridState,
+  setResultGridState,
+  type StagedResultInsertRow,
+  type StagedTargetUpdateEntry,
+} from '../utils/result-grid-state-cache';
+import { CellValueViewerModal } from './CellValueViewerModal';
+import { FkLookupPopover } from './FkLookupPopover';
+import { ResultCellContextMenu, type RowCopyFormat } from './ResultCellContextMenu';
+import { ResultExportMenu } from './ResultExportMenu';
+import { SqlPreviewModal } from './SqlPreviewModal';
+
+const GUTTER_WIDTH = 52;
+
+function parseInputToCellValue(rawText: string, dataType: string): CellValue {
+  const dt = (dataType || '').toLowerCase();
+  const trimmed = rawText.trim();
+  if (/^(?:bit|bool|boolean)\b/.test(dt)) {
+    if (/^(1|true|yes|y)$/i.test(trimmed)) return true;
+    if (/^(0|false|no|n)$/i.test(trimmed)) return false;
+  }
+  if (
+    /^(?:int|int2|int4|smallint|tinyint|mediumint|integer|float|float4|float8|double|real)\b/.test(
+      dt
+    ) &&
+    /^-?\d+(?:\.\d+)?$/.test(trimmed) &&
+    trimmed.length <= 15
+  ) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n;
+  }
+  return rawText;
+}
+
+function getValueColor(cat: ResultValueCategory, isDark: boolean): string {
+  switch (cat) {
+    case 'null':
+      return 'var(--text-muted)';
+    case 'number':
+      return isDark ? '#7dd3c0' : '#0f6b50';
+    case 'boolean':
+      return isDark ? '#a8b5f8' : '#3f48ad';
+    case 'date':
+      return isDark ? '#e6c47a' : '#92570e';
+    case 'json':
+      return isDark ? '#86c7ed' : '#0369a1';
+    case 'string':
+      return 'var(--text-primary)';
+  }
+}
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const lower = text.toLowerCase();
+  const qLower = q.toLowerCase();
+  const idx = lower.indexOf(qLower);
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark
+        className="rounded px-0.5"
+        style={{
+          backgroundColor: 'rgba(251, 191, 36, 0.28)',
+          color: 'inherit',
+        }}
+      >
+        {text.slice(idx, idx + q.length)}
+      </mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
+export interface SmartResultGridProps {
+  tabId: string;
+  resultTabId: string | null;
+  resultSet: BatchResultSet;
+  fallbackSql: string;
+  connectionId: string | null;
+  database: string | null;
+  dialect: DbDialect;
+  environment?: ConnectionEnvironment;
+  connectionName?: string;
+  hasOpenTransaction: boolean;
+  totalGrids: number;
+  onDismiss: () => void;
+  t: TranslationDictionary;
+}
+
+interface CellCoord {
+  displayRowIdx: number;
+  visColPos: number;
+}
+
+export function SmartResultGrid({
+  tabId,
+  resultTabId,
+  resultSet,
+  fallbackSql,
+  connectionId,
+  database,
+  dialect,
+  environment,
+  connectionName,
+  hasOpenTransaction,
+  totalGrids,
+  onDismiss,
+  t,
+}: SmartResultGridProps): React.JSX.Element {
+  const theme = useWorkspaceStore((s) => s.theme);
+  const language = useWorkspaceStore((s) => s.language);
+  const fontScale = useWorkspaceStore((s) => s.fontScale);
+  const columnsByTable = useWorkspaceStore((s) => s.columnsByTable);
+  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
+
+  const loadColumns = useWorkspaceStore((s) => s.loadColumns);
+  const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
+  const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
+  const patchTabResultSet = useWorkspaceStore((s) => s.patchTabResultSet);
+
+  const isDark = theme !== 'daylight';
+  const cacheKey = buildResultGridCacheKey(tabId, resultTabId, resultSet.index);
+  const initialCached = useRef(getResultGridState(cacheKey)).current;
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [quickFilter, setQuickFilter] = useState(() => initialCached?.quickFilter ?? '');
+  const deferredFilter = useDeferredValue(quickFilter);
+  const [sort, setSort] = useState<ResultSortState>(() => initialCached?.sort ?? null);
+
+  const autoWidths = useMemo(
+    () => computeAutoColumnWidths(resultSet.columns, resultSet.rows),
+    [resultSet.columns, resultSet.rows]
+  );
+
+  const [customWidths, setCustomWidths] = useState<Record<number, number>>(
+    () => initialCached?.columnWidths ?? {}
+  );
+  const [pinnedColIndices, setPinnedColIndices] = useState<number[]>(
+    () => initialCached?.pinnedColIndices ?? []
+  );
+  const [hiddenColIndices, setHiddenColIndices] = useState<number[]>(
+    () => initialCached?.hiddenColIndices ?? []
+  );
+
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(
+    () => initialCached?.selectedTargetId ?? null
+  );
+  const [virtualKeyColsByTarget, setVirtualKeyColsByTarget] = useState<
+    Record<string, string[]>
+  >(() => initialCached?.virtualKeyColsByTarget ?? {});
+  const [stagedUpdatesByTarget, setStagedUpdatesByTarget] = useState<
+    Record<string, Record<string, StagedTargetUpdateEntry>>
+  >(() => initialCached?.stagedUpdatesByTarget ?? {});
+  const [stagedDeletesByTarget, setStagedDeletesByTarget] = useState<
+    Record<string, Record<string, Record<string, CellValue>>>
+  >(() => initialCached?.stagedDeletesByTarget ?? {});
+  const [stagedInserts, setStagedInserts] = useState<StagedResultInsertRow[]>(
+    () => initialCached?.stagedInserts ?? []
+  );
+  const [lockedInsertedRowIndices, setLockedInsertedRowIndices] = useState<number[]>(
+    () => initialCached?.lockedInsertedRowIndices ?? []
+  );
+
+  // Selection & inline editing state
+  const [anchorCell, setAnchorCell] = useState<CellCoord | null>(null);
+  const [focusCell, setFocusCell] = useState<CellCoord | null>(null);
+  const [isDraggingSelect, setIsDraggingSelect] = useState(false);
+  const [selectedDraftTempId, setSelectedDraftTempId] = useState<string | null>(null);
+
+  const [editingState, setEditingState] = useState<{
+    kind: 'existing' | 'insert';
+    origRowIdx?: number;
+    pkSig?: string;
+    keyValues?: Record<string, CellValue>;
+    tempId?: string;
+    colIdx: number;
+    dbColName: string;
+    text: string;
+    anchorRect: DOMRect | null;
+  } | null>(null);
+
+  const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [vkOpen, setVkOpen] = useState(false);
+  const [previewStatements, setPreviewStatements] = useState<string[] | null>(null);
+  const [gridError, setGridError] = useState<string | null>(null);
+
+  const [cellCtxMenu, setCellCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    origRowIdx: number;
+    displayRowIdx: number;
+    colIdx: number;
+  } | null>(null);
+
+  const [viewerCell, setViewerCell] = useState<{
+    columnName: string;
+    dataType: string;
+    value: CellValue;
+  } | null>(null);
+
+  const [fillModal, setFillModal] = useState<{
+    colIdx: number;
+    dbColName: string;
+    targetCells: Array<{ sig: string; keyValues: Record<string, CellValue>; origVal: CellValue }>;
+    valueText: string;
+  } | null>(null);
+
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const colPickerRef = useRef<HTMLDivElement | null>(null);
+  const vkRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync persisted state to cache so tab switches (`Open Patch SQL`) never lose staged work
+  useEffect(() => {
+    setResultGridState(cacheKey, {
+      columnWidths: customWidths,
+      pinnedColIndices,
+      hiddenColIndices,
+      sort,
+      quickFilter,
+      selectedTargetId,
+      virtualKeyColsByTarget,
+      stagedUpdatesByTarget,
+      stagedDeletesByTarget,
+      stagedInserts,
+      lockedInsertedRowIndices,
+    });
+  }, [
+    cacheKey,
+    customWidths,
+    hiddenColIndices,
+    lockedInsertedRowIndices,
+    pinnedColIndices,
+    quickFilter,
+    selectedTargetId,
+    sort,
+    stagedDeletesByTarget,
+    stagedInserts,
+    stagedUpdatesByTarget,
+    virtualKeyColsByTarget,
+  ]);
+
+  useEffect(() => {
+    const onWindowMouseUp = (): void => setIsDraggingSelect(false);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    return () => window.removeEventListener('mouseup', onWindowMouseUp);
+  }, []);
+
+  useEffect(() => {
+    if (!colPickerOpen && !vkOpen) return;
+    const onDown = (e: MouseEvent): void => {
+      if (colPickerRef.current && !colPickerRef.current.contains(e.target as Node)) {
+        setColPickerOpen(false);
+      }
+      if (vkRef.current && !vkRef.current.contains(e.target as Node)) {
+        setVkOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [colPickerOpen, vkOpen]);
+
+  const effectiveSql = resultSet.executedSql || fallbackSql || '';
+  const effectiveDb =
+    database || (dialect === 'sqlite' ? 'main' : resultSet.sourceTable?.schema || '');
+
+  // Pre-discover candidate FROM/JOIN targets so we can fetch missing catalog column metadata
+  const preliminaryAnalysis = useMemo(
+    () =>
+      analyzeEditableQueryTargets({
+        sql: effectiveSql,
+        dialect,
+        activeDatabase: effectiveDb,
+        resultColumns: resultSet.columns,
+      }),
+    [dialect, effectiveDb, effectiveSql, resultSet.columns]
+  );
+
+  useEffect(() => {
+    if (!connectionId || preliminaryAnalysis.targets.length === 0) return;
+    for (const tgt of preliminaryAnalysis.targets) {
+      const dbName = tgt.database || effectiveDb;
+      if (!dbName) continue;
+      const tblKey = `${connectionId}::${dbName}::${tgt.schema}::${tgt.table}`;
+      if (!columnsByTable[tblKey]) {
+        void loadColumns(connectionId, dbName, tgt.schema, tgt.table);
+      }
+    }
+  }, [columnsByTable, connectionId, effectiveDb, loadColumns, preliminaryAnalysis.targets]);
+
+  const { catalogByTargetId, viewTargetIds } = useMemo(() => {
+    const byTarget: Record<string, ColumnMeta[]> = {};
+    const views = new Set<string>();
+    if (!connectionId) return { catalogByTargetId: byTarget, viewTargetIds: views };
+
+    for (const tgt of preliminaryAnalysis.targets) {
+      const dbName = tgt.database || effectiveDb;
+      const tblKey = `${connectionId}::${dbName}::${tgt.schema}::${tgt.table}`;
+      const loaded = columnsByTable[tblKey];
+      if (loaded && loaded.length > 0) {
+        byTarget[tgt.id] = loaded;
+      }
+      const bundle = schemaBundles[`${connectionId}::${dbName}`];
+      if (bundle) {
+        const objHit = bundle.objects.find(
+          (o) =>
+            o.name.toLowerCase() === tgt.table.toLowerCase() &&
+            (dialect === 'sqlite' || o.schema.toLowerCase() === tgt.schema.toLowerCase())
+        );
+        if (objHit?.kind === 'view') {
+          views.add(tgt.id);
+        } else if (!byTarget[tgt.id] && objHit && objHit.columns.length > 0) {
+          byTarget[tgt.id] = objHit.columns;
+        }
+      }
+    }
+    return { catalogByTargetId: byTarget, viewTargetIds: views };
+  }, [
+    columnsByTable,
+    connectionId,
+    dialect,
+    effectiveDb,
+    preliminaryAnalysis.targets,
+    schemaBundles,
+  ]);
+
+  const editAnalysis = useMemo(
+    () =>
+      analyzeEditableQueryTargets({
+        sql: effectiveSql,
+        dialect,
+        activeDatabase: effectiveDb,
+        resultColumns: resultSet.columns,
+        catalogColumnsByTargetId: catalogByTargetId,
+        viewTargetIds,
+      }),
+    [catalogByTargetId, dialect, effectiveDb, effectiveSql, resultSet.columns, viewTargetIds]
+  );
+
+  const editableTargets = useMemo(
+    () => editAnalysis.targets.filter((tgt) => !tgt.readOnlyReason),
+    [editAnalysis.targets]
+  );
+
+  const activeTarget = useMemo(() => {
+    if (editableTargets.length === 0) return null;
+    if (selectedTargetId) {
+      const hit = editableTargets.find((tgt) => tgt.id === selectedTargetId);
+      if (hit) return hit;
+    }
+    return editableTargets[0];
+  }, [editableTargets, selectedTargetId]);
+
+  // Enrich result columns with catalog PK / FK / nullable / computed metadata from their mapped table!
+  const enrichedColumns = useMemo((): ColumnMeta[] => {
+    return resultSet.columns.map((rc, colIdx) => {
+      const lin = editAnalysis.columns[colIdx];
+      if (!lin?.targetId || !lin.dbColumnName) return rc;
+      const catCols = catalogByTargetId[lin.targetId];
+      const catHit = catCols?.find(
+        (c) => c.name.toLowerCase() === lin.dbColumnName!.toLowerCase()
+      );
+      if (!catHit) return rc;
+      return {
+        ...rc,
+        nullable: rc.nullable ?? catHit.nullable,
+        isPrimaryKey: catHit.isPrimaryKey ?? rc.isPrimaryKey,
+        isAutoIncrement: catHit.isAutoIncrement ?? rc.isAutoIncrement,
+        isComputed: catHit.isComputed ?? rc.isComputed,
+        defaultValue: catHit.defaultValue ?? rc.defaultValue,
+        foreignKey: rc.foreignKey ?? catHit.foreignKey,
+      };
+    });
+  }, [catalogByTargetId, editAnalysis.columns, resultSet.columns]);
+
+  // Determine key columns for activeTarget (formal PK projected in SELECT, or user Virtual Key)
+  const activeTargetProjectedCols = useMemo(() => {
+    if (!activeTarget) return [];
+    return editAnalysis.columns
+      .filter((cl) => cl.targetId === activeTarget.id && Boolean(cl.dbColumnName))
+      .map((cl) => ({
+        colIdx: cl.colIdx,
+        dbColName: cl.dbColumnName!,
+        meta: enrichedColumns[cl.colIdx],
+      }));
+  }, [activeTarget, editAnalysis.columns, enrichedColumns]);
+
+  const activeTargetCatalogCols = activeTarget
+    ? catalogByTargetId[activeTarget.id] ?? []
+    : [];
+
+  const formalProjectedPkDbCols = useMemo(() => {
+    if (!activeTarget) return [];
+    const catPks = activeTargetCatalogCols
+      .filter((c) => c.isPrimaryKey)
+      .map((c) => c.name);
+    if (catPks.length > 0) {
+      // Every composite PK column of the table must be projected in SELECT!
+      const allProjected = catPks.every((pk) =>
+        activeTargetProjectedCols.some(
+          (p) => p.dbColName.toLowerCase() === pk.toLowerCase()
+        )
+      );
+      return allProjected ? catPks : [];
+    }
+    return activeTargetProjectedCols
+      .filter((p) => p.meta?.isPrimaryKey)
+      .map((p) => p.dbColName);
+  }, [activeTarget, activeTargetCatalogCols, activeTargetProjectedCols]);
+
+  const activeVirtualKeyCols = activeTarget
+    ? virtualKeyColsByTarget[activeTarget.id] ?? []
+    : [];
+  const formalPkMode = formalProjectedPkDbCols.length > 0;
+  const effectiveKeyDbCols = formalPkMode ? formalProjectedPkDbCols : activeVirtualKeyCols;
+  const canMutateTargetRows = Boolean(
+    connectionId && activeTarget && effectiveKeyDbCols.length > 0
+  );
+  const isSingleTableQuery = editAnalysis.targets.length === 1 && Boolean(activeTarget);
+
+  // Ordered visible columns: pinned first, then unpinned
+  const hiddenSet = useMemo(() => new Set(hiddenColIndices), [hiddenColIndices]);
+  const pinnedSet = useMemo(() => new Set(pinnedColIndices), [pinnedColIndices]);
+
+  const orderedVisibleColIndices = useMemo(() => {
+    const allVisible = enrichedColumns
+      .map((_, idx) => idx)
+      .filter((idx) => !hiddenSet.has(idx));
+    const pinned = pinnedColIndices.filter((idx) => !hiddenSet.has(idx) && idx < enrichedColumns.length);
+    const unpinned = allVisible.filter((idx) => !pinnedSet.has(idx));
+    return [...pinned, ...unpinned];
+  }, [enrichedColumns, hiddenSet, pinnedColIndices, pinnedSet]);
+
+  const getColWidth = useCallback(
+    (colIdx: number): number => customWidths[colIdx] ?? autoWidths[colIdx] ?? 140,
+    [autoWidths, customWidths]
+  );
+
+  const pinnedLeftOffsets = useMemo(() => {
+    const map = new Map<number, number>();
+    let offset = GUTTER_WIDTH;
+    for (const colIdx of orderedVisibleColIndices) {
+      if (!pinnedSet.has(colIdx)) break;
+      map.set(colIdx, offset);
+      offset += getColWidth(colIdx);
+    }
+    return map;
+  }, [getColWidth, orderedVisibleColIndices, pinnedSet]);
+
+  const filteredRowIndices = useMemo(
+    () =>
+      filterAndSortResultRows(
+        resultSet.rows,
+        orderedVisibleColIndices,
+        enrichedColumns,
+        deferredFilter,
+        sort
+      ),
+    [deferredFilter, enrichedColumns, orderedVisibleColIndices, resultSet.rows, sort]
+  );
+
+  // Precompute PK signature per original row for activeTarget
+  const lockedRowSet = useMemo(
+    () => new Set(lockedInsertedRowIndices),
+    [lockedInsertedRowIndices]
+  );
+
+  const pkSigByOrigRow = useMemo(() => {
+    const map = new Map<number, { signature: string; keyValues: Record<string, CellValue> }>();
+    if (!activeTarget || effectiveKeyDbCols.length === 0) return map;
+    for (let rIdx = 0; rIdx < resultSet.rows.length; rIdx++) {
+      if (lockedRowSet.has(rIdx)) continue;
+      const sig = computeRowPkSignature({
+        row: resultSet.rows[rIdx],
+        targetId: activeTarget.id,
+        keyDbColumns: effectiveKeyDbCols,
+        formalPkMode,
+        columnsLineage: editAnalysis.columns,
+      });
+      if (sig) map.set(rIdx, sig);
+    }
+    return map;
+  }, [
+    activeTarget,
+    editAnalysis.columns,
+    effectiveKeyDbCols,
+    formalPkMode,
+    lockedRowSet,
+    resultSet.rows,
+  ]);
+
+  const activeTargetUpdates = activeTarget
+    ? stagedUpdatesByTarget[activeTarget.id] ?? {}
+    : {};
+  const activeTargetDeletes = activeTarget
+    ? stagedDeletesByTarget[activeTarget.id] ?? {}
+    : {};
+
+  const getEffectiveCellValue = useCallback(
+    (origRowIdx: number, colIdx: number): { val: CellValue; isEdited: boolean; origVal: CellValue } => {
+      const origVal = resultSet.rows[origRowIdx]?.[colIdx] ?? null;
+      if (!activeTarget) return { val: origVal, isEdited: false, origVal };
+      const lin = editAnalysis.columns[colIdx];
+      if (!lin || lin.targetId !== activeTarget.id || !lin.dbColumnName) {
+        return { val: origVal, isEdited: false, origVal };
+      }
+      const sigInfo = pkSigByOrigRow.get(origRowIdx);
+      if (!sigInfo) return { val: origVal, isEdited: false, origVal };
+      const upd = activeTargetUpdates[sigInfo.signature];
+      if (
+        upd &&
+        Object.prototype.hasOwnProperty.call(upd.changesByDbCol, lin.dbColumnName)
+      ) {
+        return {
+          val: upd.changesByDbCol[lin.dbColumnName],
+          isEdited: true,
+          origVal,
+        };
+      }
+      return { val: origVal, isEdited: false, origVal };
+    },
+    [activeTarget, activeTargetUpdates, editAnalysis.columns, pkSigByOrigRow, resultSet.rows]
+  );
+
+  const pendingTargetChangeCount = useMemo(() => {
+    const updCount = Object.entries(activeTargetUpdates).filter(
+      ([sig, entry]) =>
+        !activeTargetDeletes[sig] && Object.keys(entry.changesByDbCol).length > 0
+    ).length;
+    const delCount = Object.keys(activeTargetDeletes).length;
+    const insCount = isSingleTableQuery ? stagedInserts.length : 0;
+    return updCount + delCount + insCount;
+  }, [activeTargetDeletes, activeTargetUpdates, isSingleTableQuery, stagedInserts.length]);
+
+  const rowHeight =
+    fontScale === 'xlarge' ? 38 : fontScale === 'large' ? 35 : fontScale === 'compact' ? 29 : 32;
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredRowIndices.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 16,
+  });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
+
+  // Normalized rectangular cell selection bounds
+  const selectionBounds = useMemo(() => {
+    if (!anchorCell || !focusCell) return null;
+    const minRow = Math.min(anchorCell.displayRowIdx, focusCell.displayRowIdx);
+    const maxRow = Math.max(anchorCell.displayRowIdx, focusCell.displayRowIdx);
+    const minCol = Math.min(anchorCell.visColPos, focusCell.visColPos);
+    const maxCol = Math.max(anchorCell.visColPos, focusCell.visColPos);
+    return { minRow, maxRow, minCol, maxCol };
+  }, [anchorCell, focusCell]);
+
+  const selectedAggregates = useMemo(() => {
+    if (!selectionBounds) return null;
+    const cellCount =
+      (selectionBounds.maxRow - selectionBounds.minRow + 1) *
+      (selectionBounds.maxCol - selectionBounds.minCol + 1);
+    if (cellCount < 2 || cellCount > 25000) return null;
+
+    const vals: CellValue[] = [];
+    for (let r = selectionBounds.minRow; r <= selectionBounds.maxRow; r++) {
+      const origIdx = filteredRowIndices[r];
+      if (origIdx === undefined) continue;
+      for (let c = selectionBounds.minCol; c <= selectionBounds.maxCol; c++) {
+        const colIdx = orderedVisibleColIndices[c];
+        if (colIdx === undefined) continue;
+        vals.push(getEffectiveCellValue(origIdx, colIdx).val);
+      }
+    }
+    return computeSelectionAggregates(vals);
+  }, [
+    filteredRowIndices,
+    getEffectiveCellValue,
+    orderedVisibleColIndices,
+    selectionBounds,
+  ]);
+
+  const isCellEditable = useCallback(
+    (origRowIdx: number, colIdx: number): boolean => {
+      if (!canMutateTargetRows || !activeTarget) return false;
+      if (lockedRowSet.has(origRowIdx)) return false;
+      const sigInfo = pkSigByOrigRow.get(origRowIdx);
+      if (!sigInfo || activeTargetDeletes[sigInfo.signature]) return false;
+      const lin = editAnalysis.columns[colIdx];
+      if (!lin || lin.targetId !== activeTarget.id || !lin.dbColumnName || lin.readOnlyReason) {
+        return false;
+      }
+      if (enrichedColumns[colIdx]?.isComputed) return false;
+      return true;
+    },
+    [
+      activeTarget,
+      activeTargetDeletes,
+      canMutateTargetRows,
+      editAnalysis.columns,
+      enrichedColumns,
+      lockedRowSet,
+      pkSigByOrigRow,
+    ]
+  );
+
+  const stageSingleCellUpdate = useCallback(
+    (
+      targetId: string,
+      sigInfo: { signature: string; keyValues: Record<string, CellValue> },
+      dbColName: string,
+      origVal: CellValue,
+      nextVal: CellValue
+    ) => {
+      setStagedUpdatesByTarget((prev) => {
+        const bySig = { ...(prev[targetId] ?? {}) };
+        const curEntry = bySig[sigInfo.signature] ?? {
+          keyValues: sigInfo.keyValues,
+          changesByDbCol: {},
+        };
+        const nextChanges = { ...curEntry.changesByDbCol };
+        if (nextVal === origVal) {
+          delete nextChanges[dbColName];
+        } else {
+          nextChanges[dbColName] = nextVal;
+        }
+        if (Object.keys(nextChanges).length === 0) {
+          delete bySig[sigInfo.signature];
+        } else {
+          bySig[sigInfo.signature] = {
+            keyValues: sigInfo.keyValues,
+            changesByDbCol: nextChanges,
+          };
+        }
+        return { ...prev, [targetId]: bySig };
+      });
+    },
+    []
+  );
+
+  const commitActiveEdit = useCallback(
+    (overrideVal?: CellValue) => {
+      if (!editingState || !activeTarget) {
+        setEditingState(null);
+        return;
+      }
+      const colMeta = enrichedColumns[editingState.colIdx];
+      const nextVal =
+        overrideVal !== undefined
+          ? overrideVal
+          : parseInputToCellValue(editingState.text, colMeta?.dataType ?? '');
+
+      if (editingState.kind === 'insert' && editingState.tempId) {
+        const tempId = editingState.tempId;
+        setStagedInserts((prev) =>
+          prev.map((ins) =>
+            ins.tempId === tempId
+              ? {
+                  ...ins,
+                  valuesByDbCol: {
+                    ...ins.valuesByDbCol,
+                    [editingState.dbColName]: nextVal,
+                  },
+                }
+              : ins
+          )
+        );
+      } else if (
+        editingState.kind === 'existing' &&
+        editingState.origRowIdx !== undefined &&
+        editingState.pkSig &&
+        editingState.keyValues
+      ) {
+        const origVal = resultSet.rows[editingState.origRowIdx]?.[editingState.colIdx] ?? null;
+        stageSingleCellUpdate(
+          activeTarget.id,
+          { signature: editingState.pkSig, keyValues: editingState.keyValues },
+          editingState.dbColName,
+          origVal,
+          nextVal
+        );
+      }
+      setEditingState(null);
+    },
+    [activeTarget, editingState, enrichedColumns, resultSet.rows, stageSingleCellUpdate]
+  );
+
+  const startEditingExistingCell = useCallback(
+    (origRowIdx: number, colIdx: number, anchorEl?: HTMLElement | null) => {
+      if (!isCellEditable(origRowIdx, colIdx) || !activeTarget) return;
+      const sigInfo = pkSigByOrigRow.get(origRowIdx);
+      const lin = editAnalysis.columns[colIdx];
+      if (!sigInfo || !lin?.dbColumnName) return;
+      const current = getEffectiveCellValue(origRowIdx, colIdx).val;
+      setEditingState({
+        kind: 'existing',
+        origRowIdx,
+        pkSig: sigInfo.signature,
+        keyValues: sigInfo.keyValues,
+        colIdx,
+        dbColName: lin.dbColumnName,
+        text: current === null ? '' : String(current),
+        anchorRect: anchorEl ? anchorEl.getBoundingClientRect() : null,
+      });
+    },
+    [
+      activeTarget,
+      editAnalysis.columns,
+      getEffectiveCellValue,
+      isCellEditable,
+      pkSigByOrigRow,
+    ]
+  );
+
+  const handleHeaderResizeStart = (e: React.MouseEvent, colIdx: number): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = getColWidth(colIdx);
+
+    const onMove = (ev: MouseEvent): void => {
+      const nextW = Math.max(56, Math.min(680, startW + (ev.clientX - startX)));
+      setCustomWidths((prev) => ({ ...prev, [colIdx]: nextW }));
+    };
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleHeaderResizeAutoFit = (e: React.MouseEvent, colIdx: number): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    const fit = computeFullFitColumnWidth(enrichedColumns[colIdx], resultSet.rows, colIdx);
+    setCustomWidths((prev) => ({ ...prev, [colIdx]: fit }));
+  };
+
+  const handleToggleSort = (colIdx: number): void => {
+    setSort((prev) => {
+      if (!prev || prev.colIdx !== colIdx) return { colIdx, dir: 'asc' };
+      if (prev.dir === 'asc') return { colIdx, dir: 'desc' };
+      return null;
+    });
+  };
+
+  const handleTogglePinColumn = (colIdx: number): void => {
+    setPinnedColIndices((prev) =>
+      prev.includes(colIdx) ? prev.filter((c) => c !== colIdx) : [...prev, colIdx]
+    );
+  };
+
+  const handleAddRow = (): void => {
+    if (!isSingleTableQuery || !activeTarget) return;
+    const tempId = `rins-${Date.now()}-${stagedInserts.length + 1}`;
+    setStagedInserts((prev) => [{ tempId, valuesByDbCol: {} }, ...prev]);
+    setSelectedDraftTempId(tempId);
+    const firstEditable = orderedVisibleColIndices.find((cIdx) => {
+      const col = enrichedColumns[cIdx];
+      const lin = editAnalysis.columns[cIdx];
+      return (
+        lin?.targetId === activeTarget.id &&
+        Boolean(lin.dbColumnName) &&
+        !col?.isAutoIncrement &&
+        !col?.isComputed
+      );
+    });
+    if (firstEditable !== undefined) {
+      const dbColName = editAnalysis.columns[firstEditable].dbColumnName!;
+      setEditingState({
+        kind: 'insert',
+        tempId,
+        colIdx: firstEditable,
+        dbColName,
+        text: '',
+        anchorRect: null,
+      });
+    }
+  };
+
+  const handleToggleDeleteSelectedRow = (): void => {
+    if (selectedDraftTempId) {
+      setStagedInserts((prev) => prev.filter((r) => r.tempId !== selectedDraftTempId));
+      setSelectedDraftTempId(null);
+      return;
+    }
+    if (!focusCell || !activeTarget || !canMutateTargetRows) return;
+    const origRowIdx = filteredRowIndices[focusCell.displayRowIdx];
+    if (origRowIdx === undefined || lockedRowSet.has(origRowIdx)) return;
+    const sigInfo = pkSigByOrigRow.get(origRowIdx);
+    if (!sigInfo) return;
+
+    setStagedDeletesByTarget((prev) => {
+      const cur = { ...(prev[activeTarget.id] ?? {}) };
+      if (cur[sigInfo.signature]) {
+        delete cur[sigInfo.signature];
+      } else {
+        cur[sigInfo.signature] = sigInfo.keyValues;
+      }
+      return { ...prev, [activeTarget.id]: cur };
+    });
+  };
+
+  const handleDiscardTargetChanges = (): void => {
+    if (!activeTarget) return;
+    setStagedUpdatesByTarget((prev) => {
+      const next = { ...prev };
+      delete next[activeTarget.id];
+      return next;
+    });
+    setStagedDeletesByTarget((prev) => {
+      const next = { ...prev };
+      delete next[activeTarget.id];
+      return next;
+    });
+    if (isSingleTableQuery) {
+      setStagedInserts([]);
+    }
+    setEditingState(null);
+    setGridError(null);
+  };
+
+  const compileCurrentStatements = useCallback((): string[] => {
+    if (!activeTarget) return [];
+    return compileResultGridMutations({
+      dialect,
+      activeDatabase: effectiveDb,
+      target: activeTarget,
+      targetCatalogColumns: activeTargetCatalogCols,
+      keyDbColumns: effectiveKeyDbCols,
+      formalPkMode,
+      stagedUpdatesBySignature: activeTargetUpdates,
+      stagedDeleteSignatures: activeTargetDeletes,
+      stagedInserts: isSingleTableQuery ? [...stagedInserts].reverse() : [],
+    });
+  }, [
+    activeTarget,
+    activeTargetCatalogCols,
+    activeTargetDeletes,
+    activeTargetUpdates,
+    dialect,
+    effectiveDb,
+    effectiveKeyDbCols,
+    formalPkMode,
+    isSingleTableQuery,
+    stagedInserts,
+  ]);
+
+  const handleOpenPortablePatchSql = (): void => {
+    try {
+      const stmts = compileCurrentStatements();
+      if (stmts.length === 0 || !activeTarget) return;
+      const header = `-- Portable SQL Patch for ${activeTarget.schema}.${activeTarget.table} (${stmts.length} statements)\n`;
+      openNewTab({
+        title: `patch_${activeTarget.table}.sql`,
+        connectionId,
+        database: activeTarget.database || database,
+        sql: `${header}${stmts.join('\n')}\n`,
+      });
+    } catch (err) {
+      setGridError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenPreviewApply = (): void => {
+    try {
+      const stmts = compileCurrentStatements();
+      if (stmts.length === 0) return;
+      setGridError(null);
+      setPreviewStatements(stmts);
+    } catch (err) {
+      setGridError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleConfirmExecuteMutations = async (): Promise<void> => {
+    if (!previewStatements || previewStatements.length === 0 || !connectionId || !activeTarget) {
+      return;
+    }
+    const targetDb = activeTarget.database || effectiveDb;
+
+    if (hasOpenTransaction) {
+      // [Builder Call 2] Execute inside active tab's pinned session to avoid self-deadlocks!
+      const res = await window.dbvolt.query.execute({
+        tabId,
+        connectionId,
+        database: targetDb || undefined,
+        sql: previewStatements.join('\n'),
+        rowLimit: null,
+      });
+      const err = res.messages.find((m) => m.level === 'error');
+      if (err) {
+        throw new Error(err.text);
+      }
+    } else {
+      await applyObjectMutationsWithFallback(window.dbvolt, dialect, {
+        connectionId,
+        database: targetDb,
+        statements: previewStatements,
+        transactional: true,
+      });
+    }
+
+    // [Builder Call 3] Patch BatchResultSet.rows in-memory so scroll/widths/filter stay intact!
+    const targetSnap = activeTarget;
+    const updatesSnap = activeTargetUpdates;
+    const deletesSnap = activeTargetDeletes;
+    const insertsSnap = isSingleTableQuery ? [...stagedInserts].reverse() : [];
+    const newlyLockedOffsets: number[] = [];
+
+    patchTabResultSet(tabId, resultTabId, resultSet.index, (prevRs) => {
+      const nextRows: CellValue[][] = [];
+
+      for (let rIdx = 0; rIdx < prevRs.rows.length; rIdx++) {
+        const rowCopy = [...prevRs.rows[rIdx]];
+        const sigInfo = computeRowPkSignature({
+          row: rowCopy,
+          targetId: targetSnap.id,
+          keyDbColumns: effectiveKeyDbCols,
+          formalPkMode,
+          columnsLineage: editAnalysis.columns,
+        });
+
+        if (sigInfo && deletesSnap[sigInfo.signature]) {
+          if (isSingleTableQuery || targetSnap.isPrimaryFrom) {
+            // Remove deleted base row
+            continue;
+          }
+          // Outer-joined secondary target deleted: null out its projected columns
+          for (const cl of editAnalysis.columns) {
+            if (cl.targetId === targetSnap.id) {
+              rowCopy[cl.colIdx] = null;
+            }
+          }
+          nextRows.push(rowCopy);
+          continue;
+        }
+
+        if (sigInfo && updatesSnap[sigInfo.signature]) {
+          const patchMap = updatesSnap[sigInfo.signature].changesByDbCol;
+          for (const cl of editAnalysis.columns) {
+            if (
+              cl.targetId === targetSnap.id &&
+              cl.dbColumnName &&
+              Object.prototype.hasOwnProperty.call(patchMap, cl.dbColumnName)
+            ) {
+              rowCopy[cl.colIdx] = patchMap[cl.dbColumnName];
+            }
+          }
+        }
+        nextRows.push(rowCopy);
+      }
+
+      for (const ins of insertsSnap) {
+        let missingGeneratedKey = false;
+        const newRow: CellValue[] = prevRs.columns.map((_, cIdx) => {
+          const lin = editAnalysis.columns[cIdx];
+          const colMeta = enrichedColumns[cIdx];
+          if (!lin?.dbColumnName) return null;
+          const explicit = ins.valuesByDbCol[lin.dbColumnName];
+          if (explicit !== undefined) return explicit;
+          if (colMeta?.isPrimaryKey || colMeta?.isAutoIncrement) {
+            missingGeneratedKey = true;
+          }
+          return null;
+        });
+        if (missingGeneratedKey) {
+          newlyLockedOffsets.push(nextRows.length);
+        }
+        nextRows.push(newRow);
+      }
+
+      return {
+        ...prevRs,
+        rows: nextRows,
+      };
+    });
+
+    if (newlyLockedOffsets.length > 0) {
+      setLockedInsertedRowIndices((prev) => [...prev, ...newlyLockedOffsets]);
+    }
+    handleDiscardTargetChanges();
+  };
+
+  const copySelectionToClipboard = useCallback(async () => {
+    if (!selectionBounds) return;
+    const lines: string[] = [];
+    for (let r = selectionBounds.minRow; r <= selectionBounds.maxRow; r++) {
+      const origIdx = filteredRowIndices[r];
+      if (origIdx === undefined) continue;
+      const cells: string[] = [];
+      for (let c = selectionBounds.minCol; c <= selectionBounds.maxCol; c++) {
+        const colIdx = orderedVisibleColIndices[c];
+        if (colIdx === undefined) continue;
+        const val = getEffectiveCellValue(origIdx, colIdx).val;
+        cells.push(val === null || val === undefined ? '' : String(val).replace(/\t/g, ' '));
+      }
+      lines.push(cells.join('\t'));
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+    } catch {
+      // Ignore clipboard failure
+    }
+  }, [
+    filteredRowIndices,
+    getEffectiveCellValue,
+    orderedVisibleColIndices,
+    selectionBounds,
+  ]);
+
+  const exportSliceResultSet = useMemo((): BatchResultSet => {
+    const visCols = orderedVisibleColIndices.map((idx) => enrichedColumns[idx]);
+    const visRows = filteredRowIndices.map((origIdx) =>
+      orderedVisibleColIndices.map((colIdx) => getEffectiveCellValue(origIdx, colIdx).val)
+    );
+    return {
+      index: resultSet.index,
+      columns: visCols,
+      rows: visRows,
+      sourceTable: activeTarget
+        ? { schema: activeTarget.schema, table: activeTarget.table }
+        : resultSet.sourceTable,
+      truncated: resultSet.truncated,
+      elapsedMs: resultSet.elapsedMs,
+    };
+  }, [
+    activeTarget,
+    enrichedColumns,
+    filteredRowIndices,
+    getEffectiveCellValue,
+    orderedVisibleColIndices,
+    resultSet.elapsedMs,
+    resultSet.index,
+    resultSet.sourceTable,
+    resultSet.truncated,
+  ]);
+
+  // Same-column multi-selection count for Batch Fill (`Fill Selected Cells...`)
+  const sameColEditableTargets = useMemo(() => {
+    if (
+      !cellCtxMenu ||
+      !selectionBounds ||
+      !activeTarget ||
+      !canMutateTargetRows ||
+      selectionBounds.minCol !== selectionBounds.maxCol
+    ) {
+      return [];
+    }
+    const colIdx = orderedVisibleColIndices[selectionBounds.minCol];
+    if (colIdx === undefined || colIdx !== cellCtxMenu.colIdx) return [];
+    const lin = editAnalysis.columns[colIdx];
+    if (!lin || lin.targetId !== activeTarget.id || !lin.dbColumnName || lin.readOnlyReason) {
+      return [];
+    }
+
+    const targets: Array<{
+      sig: string;
+      keyValues: Record<string, CellValue>;
+      origVal: CellValue;
+    }> = [];
+    const seenSigs = new Set<string>();
+    for (let r = selectionBounds.minRow; r <= selectionBounds.maxRow; r++) {
+      const origIdx = filteredRowIndices[r];
+      if (origIdx === undefined || !isCellEditable(origIdx, colIdx)) continue;
+      const sigInfo = pkSigByOrigRow.get(origIdx);
+      if (!sigInfo || seenSigs.has(sigInfo.signature)) continue;
+      seenSigs.add(sigInfo.signature);
+      targets.push({
+        sig: sigInfo.signature,
+        keyValues: sigInfo.keyValues,
+        origVal: resultSet.rows[origIdx]?.[colIdx] ?? null,
+      });
+    }
+    return targets;
+  }, [
+    activeTarget,
+    canMutateTargetRows,
+    cellCtxMenu,
+    editAnalysis.columns,
+    filteredRowIndices,
+    isCellEditable,
+    orderedVisibleColIndices,
+    pkSigByOrigRow,
+    resultSet.rows,
+    selectionBounds,
+  ]);
+
+  const labelTable = activeTarget
+    ? `${activeTarget.schema}.${activeTarget.table}`
+    : resultSet.sourceTable
+      ? `${resultSet.sourceTable.schema}.${resultSet.sourceTable.table}`
+      : `${t.resultsTab} #${resultSet.index + 1}`;
+
+  const exportBaseName = activeTarget
+    ? activeTarget.table
+    : resultSet.sourceTable
+      ? resultSet.sourceTable.table
+      : `result_${resultSet.index + 1}`;
+
+  const totalTableWidth = useMemo(
+    () =>
+      GUTTER_WIDTH +
+      orderedVisibleColIndices.reduce((acc, idx) => acc + getColWidth(idx), 0),
+    [getColWidth, orderedVisibleColIndices]
+  );
+
+  const gridMaxHeight = totalGrids > 1 ? '310px' : '100%';
+  const activeEditingColMeta = editingState ? enrichedColumns[editingState.colIdx] : null;
+
+  return (
+    <div
+      className="flex flex-col border-b"
+      style={{
+        borderColor: 'var(--border-hairline)',
+        flex: totalGrids === 1 && !collapsed ? '1 1 0%' : '0 0 auto',
+        minHeight: totalGrids === 1 && !collapsed ? 0 : undefined,
+      }}
+    >
+      {/* 1. Neat Result Grid Action Toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1"
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderColor: 'var(--border-hairline)',
+        }}
+      >
+        {/* Left: Collapse + Label + Row Counter + Quick Filter */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className="flex items-center gap-1.5 text-xs font-medium"
+          >
+            {collapsed ? (
+              <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+            )}
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {labelTable}
+            </span>
+            <span
+              className="font-mono-tabular text-[11px]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {deferredFilter.trim()
+                ? `${filteredRowIndices.length.toLocaleString()} ${t.resShowingRows} ${resultSet.rows.length.toLocaleString()}`
+                : resultSet.rows.length.toLocaleString()}{' '}
+              {t.rowsUnit} · {resultSet.elapsedMs} ms
+            </span>
+            {resultSet.truncated && (
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: 'rgba(251, 191, 36, 0.14)',
+                  color: 'var(--status-warn)',
+                }}
+              >
+                {t.cappedAtLimit}
+              </span>
+            )}
+          </button>
+
+          {!collapsed && resultSet.columns.length > 0 && (
+            <div
+              className="flex h-6 w-44 items-center gap-1.5 rounded-md px-2 sm:w-52"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={quickFilter}
+                onChange={(e) => setQuickFilter(e.target.value)}
+                placeholder={t.resQuickFilterPlaceholder}
+                aria-label={t.resQuickFilterPlaceholder}
+                className="min-w-0 flex-1 bg-transparent text-[11.5px] focus:outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+              {quickFilter && (
+                <button
+                  type="button"
+                  onClick={() => setQuickFilter('')}
+                  className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right: JOIN Edit Target, Virtual Key, +Row/Delete, Portable Patch/Apply, Columns Picker & Export */}
+        {!collapsed && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {editableTargets.length > 0 ? (
+              <>
+                {editableTargets.length > 1 && activeTarget && (
+                  <div
+                    className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <span style={{ color: 'var(--text-muted)' }}>{t.resEditTargetLabel}:</span>
+                    <select
+                      aria-label={t.resEditTargetLabel}
+                      value={activeTarget.id}
+                      onChange={(e) => {
+                        setEditingState(null);
+                        setSelectedTargetId(e.target.value);
+                      }}
+                      className="bg-transparent font-mono-tabular text-[11px] font-semibold focus:outline-none"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      {editableTargets.map((tgt) => (
+                        <option
+                          key={tgt.id}
+                          value={tgt.id}
+                          style={{
+                            backgroundColor: 'var(--bg-popover)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {tgt.table}
+                          {tgt.alias ? ` (${tgt.alias})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {activeTarget && formalProjectedPkDbCols.length === 0 && (
+                  <div ref={vkRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setVkOpen((v) => !v)}
+                      title={t.resReadOnlyKeyMissingHint}
+                      className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+                      style={{
+                        backgroundColor: 'rgba(251, 191, 36, 0.13)',
+                        border: '1px solid rgba(251, 191, 36, 0.28)',
+                        color: 'var(--status-warn)',
+                      }}
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      <span>
+                        {t.objVirtualKey}
+                        {activeVirtualKeyCols.length > 0
+                          ? ` (${activeVirtualKeyCols.length})`
+                          : ''}
+                      </span>
+                    </button>
+
+                    {vkOpen && (
+                      <div
+                        className="absolute top-full right-0 z-40 mt-1.5 w-60 rounded-xl p-2 shadow-2xl"
+                        style={{
+                          backgroundColor: 'var(--bg-popover)',
+                          border: '1px solid var(--border-popover)',
+                        }}
+                      >
+                        <p
+                          className="mb-1.5 px-1 text-[10.5px] leading-snug"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {t.objVirtualKeyHint}
+                        </p>
+                        <div className="max-h-48 space-y-0.5 overflow-y-auto">
+                          {activeTargetProjectedCols.map((pc) => {
+                            const checked = activeVirtualKeyCols.includes(pc.dbColName);
+                            return (
+                              <label
+                                key={pc.dbColName}
+                                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setVirtualKeyColsByTarget((prev) => {
+                                      const cur = prev[activeTarget.id] ?? [];
+                                      const next = checked
+                                        ? cur.filter((n) => n !== pc.dbColName)
+                                        : [...cur, pc.dbColName];
+                                      return { ...prev, [activeTarget.id]: next };
+                                    })
+                                  }
+                                />
+                                <span className="truncate font-mono-tabular">
+                                  {pc.dbColName}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isSingleTableQuery && (
+                  <button
+                    type="button"
+                    onClick={handleAddRow}
+                    title={t.objAddRow}
+                    className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Plus className="h-3 w-3" style={{ color: 'var(--btn-run-fg)' }} />
+                    <span className="hidden xl:inline">{t.objAddRow}</span>
+                  </button>
+                )}
+
+                {canMutateTargetRows && (
+                  <button
+                    type="button"
+                    disabled={!focusCell && !selectedDraftTempId}
+                    onClick={handleToggleDeleteSelectedRow}
+                    title={t.objDeleteRow}
+                    className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                    style={{
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--btn-danger-fg)',
+                    }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </>
+            ) : editAnalysis.queryReadOnlyReason && editAnalysis.queryReadOnlyReason !== 'non_select' ? (
+              <span
+                title={t.resReadOnlyGroupReason}
+                className="flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <Lock className="h-2.5 w-2.5" />
+                <span>{t.resReadOnlyBadge}</span>
+              </span>
+            ) : null}
+
+            {/* Staged Mutations Actions: Discard + Open Patch SQL (Trial->Live!) + Preview & Apply */}
+            {pendingTargetChangeCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDiscardTargetChanges}
+                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t.objDiscardChanges}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenPortablePatchSql}
+                  title={t.resOpenPatchSqlBtn}
+                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--btn-primary-border)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  <FileCode2 className="h-3 w-3" />
+                  <span>{t.resOpenPatchSqlBtn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenPreviewApply}
+                  className="dbvolt-btn-run flex h-6 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    {t.objPreviewAndApply} ({pendingTargetChangeCount})
+                  </span>
+                </button>
+              </>
+            )}
+
+            {/* Column Visibility Picker */}
+            {enrichedColumns.length > 1 && (
+              <div ref={colPickerRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setColPickerOpen((v) => !v)}
+                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    border: '1px solid var(--border-hairline)',
+                    color:
+                      hiddenColIndices.length > 0
+                        ? 'var(--accent-text)'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  <Columns3 className="h-3 w-3" />
+                  <span className="hidden lg:inline">{t.objColumnsPicker}</span>
+                  {hiddenColIndices.length > 0 && (
+                    <span className="font-mono-tabular text-[10.5px]">
+                      ({orderedVisibleColIndices.length}/{enrichedColumns.length})
+                    </span>
+                  )}
+                </button>
+
+                {colPickerOpen && (
+                  <div
+                    className="absolute top-full right-0 z-40 mt-1.5 w-56 rounded-xl p-2 shadow-2xl"
+                    style={{
+                      backgroundColor: 'var(--bg-popover)',
+                      border: '1px solid var(--border-popover)',
+                    }}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between px-1 text-[11px]">
+                      <span className="font-semibold">{t.objColumnsPicker}</span>
+                      {hiddenColIndices.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setHiddenColIndices([])}
+                          className="text-[10.5px] hover:underline"
+                          style={{ color: 'var(--accent-text)' }}
+                        >
+                          {t.objSelectAllCols}
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                      {enrichedColumns.map((col, idx) => {
+                        const visible = !hiddenSet.has(idx);
+                        return (
+                          <label
+                            key={`${col.name}-${idx}`}
+                            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={visible}
+                              disabled={visible && orderedVisibleColIndices.length <= 1}
+                              onChange={() =>
+                                setHiddenColIndices((prev) =>
+                                  visible
+                                    ? [...prev, idx]
+                                    : prev.filter((item) => item !== idx)
+                                )
+                              }
+                            />
+                            <span className="truncate font-mono-tabular">{col.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <ResultExportMenu
+              resultSet={exportSliceResultSet}
+              baseFilename={exportBaseName}
+              dialect={dialect}
+              tableName={
+                activeTarget
+                  ? `${activeTarget.schema}.${activeTarget.table}`
+                  : resultSet.sourceTable
+                    ? `${resultSet.sourceTable.schema}.${resultSet.sourceTable.table}`
+                    : undefined
+              }
+              sheetName={exportBaseName}
+              t={t}
+              onOpenSqlInTab={(sqlText) =>
+                openNewTab({
+                  title: `insert_${exportBaseName}.sql`,
+                  connectionId,
+                  database,
+                  sql: sqlText,
+                })
+              }
+            />
+
+            {totalGrids > 1 && (
+              <button
+                type="button"
+                onClick={onDismiss}
+                title={t.dismissResultSetTooltip}
+                aria-label={t.dismissResultSetTooltip}
+                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {gridError && !collapsed && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: 'rgba(226, 108, 132, 0.12)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--status-err)',
+          }}
+        >
+          <span className="truncate">{gridError}</span>
+          <button
+            type="button"
+            onClick={() => setGridError(null)}
+            className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
+      {/* 2. Virtualized Grid Viewport */}
+      {!collapsed && (
+        <div
+          ref={scrollParentRef}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (editingState) return;
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
+              if (selectionBounds) {
+                e.preventDefault();
+                void copySelectionToClipboard();
+              }
+              return;
+            }
+            if (e.key === 'Enter' && focusCell) {
+              const origIdx = filteredRowIndices[focusCell.displayRowIdx];
+              const colIdx = orderedVisibleColIndices[focusCell.visColPos];
+              if (origIdx !== undefined && colIdx !== undefined && isCellEditable(origIdx, colIdx)) {
+                e.preventDefault();
+                startEditingExistingCell(origIdx, colIdx);
+              }
+              return;
+            }
+            if (
+              focusCell &&
+              ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
+            ) {
+              e.preventDefault();
+              const nextRow = Math.max(
+                0,
+                Math.min(
+                  filteredRowIndices.length - 1,
+                  focusCell.displayRowIdx +
+                    (e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0)
+                )
+              );
+              const nextCol = Math.max(
+                0,
+                Math.min(
+                  orderedVisibleColIndices.length - 1,
+                  focusCell.visColPos +
+                    (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0)
+                )
+              );
+              const nextCoord = { displayRowIdx: nextRow, visColPos: nextCol };
+              setFocusCell(nextCoord);
+              if (!e.shiftKey) setAnchorCell(nextCoord);
+              rowVirtualizer.scrollToIndex(nextRow, { align: 'auto' });
+            }
+          }}
+          className="overflow-auto font-mono-tabular focus:outline-none select-none"
+          style={{
+            maxHeight: gridMaxHeight,
+            flex: totalGrids === 1 ? '1 1 0%' : undefined,
+          }}
+        >
+          <div style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}>
+            {/* Sticky Column Header */}
+            <div
+              className="sticky top-0 z-20 flex border-b text-xs"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div
+                className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r px-2.5 py-1.5 text-[11px] font-medium"
+                style={{
+                  width: `${GUTTER_WIDTH}px`,
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                #
+              </div>
+
+              {orderedVisibleColIndices.map((colIdx) => {
+                const colMeta = enrichedColumns[colIdx];
+                const lin = editAnalysis.columns[colIdx];
+                const colWidth = getColWidth(colIdx);
+                const pinnedLeft = pinnedLeftOffsets.get(colIdx);
+                const isPinned = pinnedLeft !== undefined;
+                const isSorted = sort?.colIdx === colIdx;
+                const compactType = formatCompactDataType(colMeta.dataType);
+                const isLockedNonTarget = Boolean(
+                  activeTarget &&
+                    (lin?.targetId !== activeTarget.id || lin?.readOnlyReason || colMeta.isComputed)
+                );
+
+                return (
+                  <div
+                    key={`hdr-${colIdx}`}
+                    className="group/hdr relative flex shrink-0 items-center justify-between gap-1 border-r px-2.5 py-1.5"
+                    style={{
+                      width: `${colWidth}px`,
+                      position: isPinned ? 'sticky' : 'relative',
+                      left: isPinned ? `${pinnedLeft}px` : undefined,
+                      zIndex: isPinned ? 25 : undefined,
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: isPinned ? 'var(--border-strong)' : 'var(--border-hairline)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSort(colIdx)}
+                      title={`${colMeta.name} (${colMeta.dataType || 'unknown'})${
+                        lin?.dbColumnName && lin.dbColumnName !== colMeta.name
+                          ? ` -> ${lin.dbColumnName}`
+                          : ''
+                      }`}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-1.5 text-left"
+                    >
+                      <span className="flex min-w-0 items-center gap-1">
+                        {isPinned && (
+                          <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: '#fbbf24' }} />
+                        )}
+                        {colMeta.isPrimaryKey && (
+                          <KeyRound
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: '#fbbf24' }}
+                          />
+                        )}
+                        {colMeta.foreignKey && (
+                          <Link2
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: 'var(--fk-link)' }}
+                          />
+                        )}
+                        {isLockedNonTarget && editableTargets.length > 0 && (
+                          <Lock
+                            className="h-2.5 w-2.5 shrink-0 opacity-60"
+                            style={{ color: 'var(--text-muted)' }}
+                          />
+                        )}
+                        <span
+                          className="truncate font-semibold"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {colMeta.name}
+                        </span>
+                      </span>
+
+                      <span className="flex shrink-0 items-center gap-1">
+                        {compactType && colWidth >= 96 && (
+                          <span
+                            className="max-w-20 truncate text-[10px] font-normal"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {compactType}
+                          </span>
+                        )}
+                        {isSorted &&
+                          (sort?.dir === 'asc' ? (
+                            <ArrowUp
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--accent-text)' }}
+                            />
+                          ) : (
+                            <ArrowDown
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--accent-text)' }}
+                            />
+                          ))}
+                      </span>
+                    </button>
+
+                    {/* Drag-to-resize & Double-click Auto-fit Divider */}
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      onMouseDown={(e) => handleHeaderResizeStart(e, colIdx)}
+                      onDoubleClick={(e) => handleHeaderResizeAutoFit(e, colIdx)}
+                      className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Staged Draft Insert Rows (Single-Table Mode) */}
+            {isSingleTableQuery &&
+              activeTarget &&
+              stagedInserts.map((draft) => {
+                const isDraftSelected = selectedDraftTempId === draft.tempId;
+                return (
+                  <div
+                    key={draft.tempId}
+                    onClick={() => {
+                      setSelectedDraftTempId(draft.tempId);
+                      setFocusCell(null);
+                      setAnchorCell(null);
+                    }}
+                    className="flex items-center border-b text-xs"
+                    style={{
+                      height: `${rowHeight}px`,
+                      borderColor: 'var(--border-hairline)',
+                      backgroundColor: isDraftSelected
+                        ? 'rgba(48, 158, 124, 0.16)'
+                        : 'rgba(48, 158, 124, 0.08)',
+                    }}
+                  >
+                    <div
+                      className="sticky left-0 z-10 flex h-full shrink-0 items-center justify-end border-r px-2 text-[10px] font-bold"
+                      style={{
+                        width: `${GUTTER_WIDTH}px`,
+                        backgroundColor: 'var(--bg-panel)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--btn-run-fg)',
+                      }}
+                    >
+                      +{t.objNewBadge}
+                    </div>
+
+                    {orderedVisibleColIndices.map((colIdx) => {
+                      const colMeta = enrichedColumns[colIdx];
+                      const lin = editAnalysis.columns[colIdx];
+                      const dbCol = lin?.dbColumnName ?? colMeta.name;
+                      const colWidth = getColWidth(colIdx);
+                      const hasVal = Object.prototype.hasOwnProperty.call(
+                        draft.valuesByDbCol,
+                        dbCol
+                      );
+                      const val = draft.valuesByDbCol[dbCol] ?? null;
+                      const isEditing =
+                        editingState?.kind === 'insert' &&
+                        editingState.tempId === draft.tempId &&
+                        editingState.colIdx === colIdx;
+
+                      return (
+                        <div
+                          key={`${draft.tempId}-${colIdx}`}
+                          onDoubleClick={(e) => {
+                            if (colMeta.isComputed) return;
+                            setEditingState({
+                              kind: 'insert',
+                              tempId: draft.tempId,
+                              colIdx,
+                              dbColName: dbCol,
+                              text: !hasVal || val === null ? '' : String(val),
+                              anchorRect: e.currentTarget.getBoundingClientRect(),
+                            });
+                          }}
+                          className="flex h-full shrink-0 items-center border-r px-2.5"
+                          style={{
+                            width: `${colWidth}px`,
+                            borderColor: 'var(--border-hairline)',
+                          }}
+                        >
+                          {isEditing ? (
+                            <div className="flex w-full items-center gap-1">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingState.text}
+                                onChange={(e) =>
+                                  setEditingState({ ...editingState, text: e.target.value })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitActiveEdit();
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingState(null);
+                                  }
+                                }}
+                                onBlur={() => commitActiveEdit()}
+                                className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-control)',
+                                  border: '1px solid var(--btn-primary-border)',
+                                  color: 'var(--text-primary)',
+                                }}
+                              />
+                              {colMeta.nullable !== false && (
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    commitActiveEdit(null);
+                                  }}
+                                  className="rounded px-1 py-0.5 text-[9.5px] font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--bg-hover)',
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  NULL
+                                </button>
+                              )}
+                            </div>
+                          ) : !hasVal ? (
+                            <span
+                              className="truncate text-[11px] italic opacity-55"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {colMeta.isAutoIncrement ? '<auto>' : 'NULL'}
+                            </span>
+                          ) : val === null ? (
+                            <span
+                              className="text-[11px] italic opacity-60"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              null
+                            </span>
+                          ) : (
+                            <span className="truncate">{String(val)}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+
+            {/* Virtualized Rows */}
+            {filteredRowIndices.length === 0 && stagedInserts.length === 0 ? (
+              <div className="px-4 py-6 font-sans text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t.zeroRowsReturned}
+              </div>
+            ) : (
+              <div
+                style={{
+                  height: `${rowVirtualizer.getTotalSize()}px`,
+                  position: 'relative',
+                }}
+              >
+                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const displayRowIdx = virtualRow.index;
+                  const origRowIdx = filteredRowIndices[displayRowIdx];
+                  const sigInfo = pkSigByOrigRow.get(origRowIdx);
+                  const isDeleted = Boolean(
+                    sigInfo && activeTargetDeletes[sigInfo.signature]
+                  );
+                  const isRowFocused = focusCell?.displayRowIdx === displayRowIdx;
+                  const isZebra = displayRowIdx % 2 === 1;
+                  const isGeneratedLocked = lockedRowSet.has(origRowIdx);
+
+                  const baseRowBg = isDeleted
+                    ? 'rgba(226, 108, 132, 0.12)'
+                    : isRowFocused
+                      ? isDark
+                        ? 'rgba(91, 107, 224, 0.08)'
+                        : 'rgba(75, 85, 196, 0.05)'
+                      : isZebra
+                        ? isDark
+                          ? 'rgba(255, 255, 255, 0.018)'
+                          : 'rgba(15, 23, 42, 0.02)'
+                        : 'var(--bg-app)';
+
+                  return (
+                    <div
+                      key={`r-${origRowIdx}`}
+                      role="row"
+                      title={isGeneratedLocked ? t.resGeneratedKeyLockHint : undefined}
+                      className="flex items-center border-b text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${virtualRow.size}px`,
+                        transform: `translateY(${virtualRow.start}px)`,
+                        borderColor: 'var(--border-hairline)',
+                        backgroundColor: baseRowBg,
+                      }}
+                    >
+                      {/* Sticky Left Row Number Gutter */}
+                      <div
+                        onClick={() => {
+                          setSelectedDraftTempId(null);
+                          setAnchorCell({ displayRowIdx, visColPos: 0 });
+                          setFocusCell({
+                            displayRowIdx,
+                            visColPos: Math.max(0, orderedVisibleColIndices.length - 1),
+                          });
+                          inspectGridRow({
+                            columns: enrichedColumns,
+                            row: resultSet.rows[origRowIdx],
+                            rowIndex: origRowIdx + 1,
+                            tableLabel: labelTable,
+                          });
+                        }}
+                        className="sticky left-0 z-10 flex h-full shrink-0 cursor-pointer items-center justify-end border-r px-2.5 text-[11px]"
+                        style={{
+                          width: `${GUTTER_WIDTH}px`,
+                          backgroundColor: isRowFocused ? 'var(--bg-elevated)' : 'var(--bg-panel)',
+                          borderColor: 'var(--border-subtle)',
+                          color: isDeleted ? 'var(--status-err)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {origRowIdx + 1}
+                      </div>
+
+                      {orderedVisibleColIndices.map((colIdx, visColPos) => {
+                        const colMeta = enrichedColumns[colIdx];
+                        const colWidth = getColWidth(colIdx);
+                        const pinnedLeft = pinnedLeftOffsets.get(colIdx);
+                        const isPinned = pinnedLeft !== undefined;
+                        const { val, isEdited, origVal } = getEffectiveCellValue(
+                          origRowIdx,
+                          colIdx
+                        );
+                        const cat = classifyResultCellValue(val, colMeta.dataType);
+                        const isNum = cat === 'number';
+                        const isJson = cat === 'json';
+
+                        const inRange = Boolean(
+                          selectionBounds &&
+                            displayRowIdx >= selectionBounds.minRow &&
+                            displayRowIdx <= selectionBounds.maxRow &&
+                            visColPos >= selectionBounds.minCol &&
+                            visColPos <= selectionBounds.maxCol
+                        );
+                        const isPrimaryFocus =
+                          focusCell?.displayRowIdx === displayRowIdx &&
+                          focusCell?.visColPos === visColPos;
+
+                        const isEditing =
+                          editingState?.kind === 'existing' &&
+                          editingState.origRowIdx === origRowIdx &&
+                          editingState.colIdx === colIdx;
+
+                        const cellBg = isEdited
+                          ? 'rgba(251, 191, 36, 0.14)'
+                          : inRange
+                            ? 'var(--accent-soft)'
+                            : isPinned
+                              ? 'var(--bg-panel)'
+                              : undefined;
+
+                        const textStr = val === null || val === undefined ? '' : String(val);
+                        const isLongOrMultiline =
+                          isJson || textStr.length > 80 || textStr.includes('\n');
+
+                        return (
+                          <div
+                            key={`c-${colIdx}`}
+                            role="gridcell"
+                            onMouseDown={(e) => {
+                              if (e.button !== 0 || isEditing) return;
+                              setSelectedDraftTempId(null);
+                              const coord = { displayRowIdx, visColPos };
+                              if (e.shiftKey && anchorCell) {
+                                setFocusCell(coord);
+                              } else {
+                                setAnchorCell(coord);
+                                setFocusCell(coord);
+                                setIsDraggingSelect(true);
+                              }
+                              inspectGridRow({
+                                columns: enrichedColumns,
+                                row: resultSet.rows[origRowIdx],
+                                rowIndex: origRowIdx + 1,
+                                tableLabel: labelTable,
+                              });
+                            }}
+                            onMouseEnter={() => {
+                              if (isDraggingSelect) {
+                                setFocusCell({ displayRowIdx, visColPos });
+                              }
+                            }}
+                            onDoubleClick={(e) => {
+                              if (isCellEditable(origRowIdx, colIdx)) {
+                                startEditingExistingCell(origRowIdx, colIdx, e.currentTarget);
+                              } else if (isLongOrMultiline) {
+                                setViewerCell({
+                                  columnName: colMeta.name,
+                                  dataType: colMeta.dataType,
+                                  value: val,
+                                });
+                              }
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              const coord = { displayRowIdx, visColPos };
+                              if (!inRange) {
+                                setAnchorCell(coord);
+                                setFocusCell(coord);
+                              }
+                              setCellCtxMenu({
+                                open: true,
+                                x: e.clientX,
+                                y: e.clientY,
+                                origRowIdx,
+                                displayRowIdx,
+                                colIdx,
+                              });
+                            }}
+                            title={
+                              isEdited
+                                ? `${origVal ?? 'NULL'} -> ${val ?? 'NULL'}`
+                                : !sigInfo &&
+                                    activeTarget &&
+                                    editAnalysis.columns[colIdx]?.targetId === activeTarget.id &&
+                                    activeTarget.isOuterJoined
+                                  ? t.resReadOnlyJoinRowNullKey
+                                  : undefined
+                            }
+                            className={`group/cell flex h-full shrink-0 items-center border-r px-2.5 ${
+                              isDeleted ? 'line-through opacity-55' : ''
+                            }`}
+                            style={{
+                              width: `${colWidth}px`,
+                              position: isPinned ? 'sticky' : 'relative',
+                              left: isPinned ? `${pinnedLeft}px` : undefined,
+                              zIndex: isPinned ? 12 : undefined,
+                              borderColor: isPinned
+                                ? 'var(--border-strong)'
+                                : 'var(--border-hairline)',
+                              backgroundColor: cellBg,
+                              boxShadow: isPrimaryFocus
+                                ? 'inset 0 0 0 1.5px var(--btn-primary-border)'
+                                : undefined,
+                            }}
+                          >
+                            {isEditing ? (
+                              <div className="flex w-full items-center gap-1">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingState.text}
+                                  onChange={(e) =>
+                                    setEditingState({
+                                      ...editingState,
+                                      text: e.target.value,
+                                    })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitActiveEdit();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingState(null);
+                                    }
+                                  }}
+                                  onBlur={() => commitActiveEdit()}
+                                  className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
+                                  style={{
+                                    backgroundColor: 'var(--bg-control)',
+                                    border: '1px solid var(--btn-primary-border)',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                />
+                                {colMeta.nullable !== false && (
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      commitActiveEdit(null);
+                                    }}
+                                    className="rounded px-1 py-0.5 text-[9.5px] font-semibold"
+                                    style={{
+                                      backgroundColor: 'var(--bg-hover)',
+                                      color: 'var(--text-muted)',
+                                    }}
+                                  >
+                                    NULL
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div
+                                className={`flex w-full min-w-0 items-center gap-1 ${
+                                  isNum && !colMeta.foreignKey
+                                    ? 'justify-end text-right'
+                                    : 'justify-between'
+                                }`}
+                              >
+                                {isEdited ? (
+                                  <div className="flex min-w-0 items-center gap-1 truncate">
+                                    <span
+                                      className="truncate text-[11px] line-through opacity-70"
+                                      style={{ color: 'var(--status-warn)' }}
+                                    >
+                                      {origVal === null ? 'null' : String(origVal)}
+                                    </span>
+                                    <span style={{ color: 'var(--text-muted)' }}>→</span>
+                                    <span
+                                      className="truncate font-semibold"
+                                      style={{ color: 'var(--text-primary)' }}
+                                    >
+                                      {val === null ? 'null' : String(val)}
+                                    </span>
+                                  </div>
+                                ) : val === null ? (
+                                  <span
+                                    className="rounded px-1 text-[10.5px] italic opacity-60"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    null
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="truncate"
+                                    style={{ color: getValueColor(cat, isDark) }}
+                                  >
+                                    {renderHighlightedText(
+                                      textStr.replace(/\r?\n/g, ' ↵ '),
+                                      deferredFilter
+                                    )}
+                                  </span>
+                                )}
+
+                                {/* Right Cell Micro-Actions (FK Jump / Pretty JSON & Long Text Viewer) */}
+                                {(colMeta.foreignKey || isLongOrMultiline) && val !== null && (
+                                  <span className="flex shrink-0 items-center gap-0.5">
+                                    {isLongOrMultiline && (
+                                      <button
+                                        type="button"
+                                        title={t.resViewFullValue}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setViewerCell({
+                                            columnName: colMeta.name,
+                                            dataType: colMeta.dataType,
+                                            value: val,
+                                          });
+                                        }}
+                                        className="rounded p-0.5 opacity-0 transition-opacity group-hover/cell:opacity-85 hover:!opacity-100 hover:bg-[var(--bg-active)]"
+                                        style={{ color: 'var(--accent-text)' }}
+                                      >
+                                        <Braces className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                    {colMeta.foreignKey && connectionId && effectiveDb && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Jump to ${colMeta.foreignKey.referencedTable}.${colMeta.foreignKey.referencedColumn} = ${textStr}`}
+                                        title={`${colMeta.foreignKey.referencedSchema}.${colMeta.foreignKey.referencedTable} (${colMeta.foreignKey.referencedColumn})`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const rect = e.currentTarget.getBoundingClientRect();
+                                          void openForeignKeyPeek({
+                                            connectionId,
+                                            database:
+                                              activeTarget?.database || effectiveDb,
+                                            fk: colMeta.foreignKey!,
+                                            value: val,
+                                            anchor: { x: rect.left, y: rect.bottom + 6 },
+                                          });
+                                        }}
+                                        className="rounded p-0.5 opacity-75 transition-opacity hover:bg-[var(--bg-active)] hover:opacity-100"
+                                        style={{ color: 'var(--fk-link)' }}
+                                      >
+                                        <ExternalLink className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Excel-Style Selection Aggregate & Position Footer */}
+      {!collapsed && (selectedAggregates || focusCell) && (
+        <div
+          className="flex min-h-6 shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-0.5 font-mono-tabular text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            {focusCell && (
+              <span>
+                {t.rowLabel} {focusCell.displayRowIdx + 1} / {filteredRowIndices.length} ·{' '}
+                {enrichedColumns[orderedVisibleColIndices[focusCell.visColPos]]?.name}
+              </span>
+            )}
+          </div>
+
+          {selectedAggregates && (
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                {t.resAggCount}:{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {selectedAggregates.count.toLocaleString()}
+                </strong>
+              </span>
+              {selectedAggregates.nullCount > 0 && (
+                <span>
+                  {t.resAggNulls}:{' '}
+                  <strong style={{ color: 'var(--text-secondary)' }}>
+                    {selectedAggregates.nullCount.toLocaleString()}
+                  </strong>
+                </span>
+              )}
+              {selectedAggregates.numericCount > 0 && selectedAggregates.sum !== null && (
+                <>
+                  <span>
+                    {t.resAggSum}:{' '}
+                    <strong style={{ color: 'var(--btn-run-fg)' }}>
+                      {selectedAggregates.sum.toLocaleString()}
+                    </strong>
+                  </span>
+                  <span>
+                    {t.resAggAvg}:{' '}
+                    <strong style={{ color: 'var(--accent-text)' }}>
+                      {selectedAggregates.avg?.toLocaleString()}
+                    </strong>
+                  </span>
+                  <span>
+                    {t.resAggMin}:{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {selectedAggregates.min?.toLocaleString()}
+                    </strong>
+                  </span>
+                  <span>
+                    {t.resAggMax}:{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {selectedAggregates.max?.toLocaleString()}
+                    </strong>
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Portaled Live Foreign Key Lookup Picker */}
+      {editingState &&
+        activeEditingColMeta?.foreignKey &&
+        connectionId &&
+        (activeTarget?.database || effectiveDb) && (
+          <FkLookupPopover
+            open={true}
+            anchorRect={editingState.anchorRect}
+            connectionId={connectionId}
+            database={activeTarget?.database || effectiveDb}
+            dialect={dialect}
+            fk={activeEditingColMeta.foreignKey}
+            currentText={editingState.text}
+            t={t}
+            onSelectValue={(valStr) => {
+              const parsed = parseInputToCellValue(valStr, activeEditingColMeta.dataType);
+              commitActiveEdit(parsed);
+            }}
+            onClose={() => setEditingState(null)}
+          />
+        )}
+
+      {/* Portaled Right-Click Cell Context Menu */}
+      {cellCtxMenu && (
+        <ResultCellContextMenu
+          open={cellCtxMenu.open}
+          x={cellCtxMenu.x}
+          y={cellCtxMenu.y}
+          cellValue={getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val}
+          columnName={enrichedColumns[cellCtxMenu.colIdx]?.name ?? ''}
+          canEditCell={isCellEditable(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx)}
+          canSetNull={enrichedColumns[cellCtxMenu.colIdx]?.nullable !== false}
+          multiSameColCount={sameColEditableTargets.length}
+          isPinned={pinnedSet.has(cellCtxMenu.colIdx)}
+          hasActiveFilter={quickFilter.trim().length > 0}
+          t={t}
+          onClose={() => setCellCtxMenu(null)}
+          onEdit={() => startEditingExistingCell(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx)}
+          onSetNull={() => {
+            if (!activeTarget) return;
+            const sigInfo = pkSigByOrigRow.get(cellCtxMenu.origRowIdx);
+            const lin = editAnalysis.columns[cellCtxMenu.colIdx];
+            if (!sigInfo || !lin?.dbColumnName) return;
+            const origVal = resultSet.rows[cellCtxMenu.origRowIdx]?.[cellCtxMenu.colIdx] ?? null;
+            stageSingleCellUpdate(activeTarget.id, sigInfo, lin.dbColumnName, origVal, null);
+          }}
+          onFillSelected={() => {
+            const lin = editAnalysis.columns[cellCtxMenu.colIdx];
+            if (!lin?.dbColumnName || sameColEditableTargets.length < 2) return;
+            const curVal = getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val;
+            setFillModal({
+              colIdx: cellCtxMenu.colIdx,
+              dbColName: lin.dbColumnName,
+              targetCells: sameColEditableTargets,
+              valueText: curVal === null ? '' : String(curVal),
+            });
+          }}
+          onViewFull={() => {
+            const colMeta = enrichedColumns[cellCtxMenu.colIdx];
+            setViewerCell({
+              columnName: colMeta?.name ?? 'Value',
+              dataType: colMeta?.dataType ?? '',
+              value: getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val,
+            });
+          }}
+          onCopyCell={() => {
+            const v = getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val;
+            void navigator.clipboard
+              .writeText(v === null || v === undefined ? '' : String(v))
+              .catch(() => undefined);
+          }}
+          onCopyColumn={() => {
+            const vals = filteredRowIndices.map((origIdx) => {
+              const v = getEffectiveCellValue(origIdx, cellCtxMenu.colIdx).val;
+              return v === null || v === undefined ? '' : String(v);
+            });
+            void navigator.clipboard.writeText(vals.join('\n')).catch(() => undefined);
+          }}
+          onCopyRowAs={(format: RowCopyFormat) => {
+            const singleRowSet: BatchResultSet = {
+              index: 0,
+              columns: orderedVisibleColIndices.map((i) => enrichedColumns[i]),
+              rows: [
+                orderedVisibleColIndices.map(
+                  (i) => getEffectiveCellValue(cellCtxMenu.origRowIdx, i).val
+                ),
+              ],
+              sourceTable: activeTarget
+                ? { schema: activeTarget.schema, table: activeTarget.table }
+                : resultSet.sourceTable,
+              truncated: false,
+              elapsedMs: 0,
+            };
+            const text =
+              format === 'json'
+                ? formatResultSetJson(singleRowSet)
+                : format === 'csv'
+                  ? formatResultSetCsv(singleRowSet)
+                  : format === 'sql'
+                    ? formatResultSetSqlInsert(singleRowSet, { dialect })
+                    : formatResultSetMarkdown(singleRowSet);
+            void navigator.clipboard.writeText(text).catch(() => undefined);
+          }}
+          onFilterEquals={() => {
+            const colName = enrichedColumns[cellCtxMenu.colIdx]?.name ?? '';
+            const v = getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val;
+            const valText = v === null ? 'null' : String(v);
+            setQuickFilter(colName ? `${colName}=${valText}` : valText);
+          }}
+          onFilterNotEquals={() => {
+            const colName = enrichedColumns[cellCtxMenu.colIdx]?.name ?? '';
+            const v = getEffectiveCellValue(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx).val;
+            const valText = v === null ? 'null' : String(v);
+            setQuickFilter(colName ? `${colName}!=${valText}` : `!${valText}`);
+          }}
+          onClearFilter={() => setQuickFilter('')}
+          onTogglePin={() => handleTogglePinColumn(cellCtxMenu.colIdx)}
+        />
+      )}
+
+      {/* Batch Fill Selected Cells Modal */}
+      {fillModal && activeTarget && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setFillModal(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const isNullKeyword = fillModal.valueText.trim().toUpperCase() === 'NULL';
+              const nextVal = isNullKeyword
+                ? null
+                : parseInputToCellValue(
+                    fillModal.valueText,
+                    enrichedColumns[fillModal.colIdx]?.dataType ?? ''
+                  );
+              for (const item of fillModal.targetCells) {
+                stageSingleCellUpdate(
+                  activeTarget.id,
+                  { signature: item.sig, keyValues: item.keyValues },
+                  fillModal.dbColName,
+                  item.origVal,
+                  nextVal
+                );
+              }
+              setFillModal(null);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl p-4 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="text-xs font-semibold">
+              {t.resFillSelectedCells} ({fillModal.dbColName} · {fillModal.targetCells.length})
+            </div>
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.resFillPromptTitle}
+            </p>
+            <input
+              type="text"
+              autoFocus
+              value={fillModal.valueText}
+              onChange={(e) => setFillModal({ ...fillModal, valueText: e.target.value })}
+              className="mt-2.5 w-full rounded-xl px-3 py-1.5 font-mono-tabular text-xs focus:outline-none"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <div className="mt-3.5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFillModal(null)}
+                className="rounded-lg px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                className="dbvolt-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+              >
+                {t.done}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pretty JSON / Long Text Viewer Modal */}
+      <CellValueViewerModal
+        open={viewerCell !== null}
+        columnName={viewerCell?.columnName ?? ''}
+        dataType={viewerCell?.dataType ?? ''}
+        value={viewerCell?.value ?? null}
+        t={t}
+        onClose={() => setViewerCell(null)}
+      />
+
+      {/* SQL Preview & Apply Modal */}
+      <SqlPreviewModal
+        open={previewStatements !== null}
+        statements={previewStatements ?? []}
+        language={language}
+        openTransactionNotice={hasOpenTransaction}
+        environment={environment}
+        connectionName={connectionName}
+        onClose={() => setPreviewStatements(null)}
+        onOpenInQueryTab={(sqlText) =>
+          openNewTab({
+            title: `patch_${activeTarget?.table ?? 'result'}.sql`,
+            connectionId,
+            database: activeTarget?.database || database,
+            sql: sqlText,
+          })
+        }
+        onConfirmExecute={handleConfirmExecuteMutations}
+      />
+    </div>
+  );
+}

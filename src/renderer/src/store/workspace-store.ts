@@ -36,6 +36,7 @@ import {
   listVaultQueriesWithFallback,
   saveVaultQueryWithFallback,
 } from '../utils/saved-queries-client';
+import { getTranslations } from '../i18n/translations';
 import { invalidateObjectViewCache } from '../utils/object-view-cache';
 import {
   clearResultGridStatesForPrefix,
@@ -1528,6 +1529,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setTabResultsHidden(tabId: string, hidden: boolean): void {
       set((s) => ({
+        resultsMaximized: hidden ? false : s.resultsMaximized,
         tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, resultsHidden: hidden } : t)),
       }));
     },
@@ -1751,6 +1753,17 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         : activeEntry.seq;
       const targetResultTabId = shouldCreateNewResultTab ? nextResultTabId() : activeEntry.id;
       if (!shouldCreateNewResultTab) {
+        const hasStagedEdits =
+          hasDirtyResultGridForTab(tab.id, targetResultTabId) ||
+          hasDirtyResultGridForTab(tab.id, 'default');
+        if (
+          hasStagedEdits &&
+          typeof window !== 'undefined' &&
+          typeof window.confirm === 'function'
+        ) {
+          const ok = window.confirm(getTranslations(state.language).resDirtyOverwriteConfirm);
+          if (!ok) return;
+        }
         clearResultGridStatesForPrefix(`${tab.id}::${targetResultTabId}::`);
         clearResultGridStatesForPrefix(`${tab.id}::default::`);
       }

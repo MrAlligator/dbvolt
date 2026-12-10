@@ -56,6 +56,10 @@ describe('result-grid-utils', () => {
       dir: 'desc',
     });
     expect(filtered).toEqual([2, 0]);
+
+    // Per-column equals & not-equals quick filters
+    expect(filterAndSortResultRows(rows, [0, 1], cols, 'id=2', null)).toEqual([1, 2]);
+    expect(filterAndSortResultRows(rows, [0, 1], cols, 'payload!=role', null)).toEqual([1]);
   });
 
   it('computes Excel-style aggregates while skipping unsafe >53-bit integer strings from floating-point sum', () => {
