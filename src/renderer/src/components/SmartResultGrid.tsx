@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -67,6 +68,7 @@ import {
   type StagedResultInsertRow,
   type StagedTargetUpdateEntry,
 } from '../utils/result-grid-state-cache';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { CellValueViewerModal } from './CellValueViewerModal';
 import { FkLookupPopover } from './FkLookupPopover';
 import { ResultCellContextMenu, type RowCopyFormat } from './ResultCellContextMenu';
@@ -281,6 +283,13 @@ export function SmartResultGrid({
     targetCells: Array<{ sig: string; keyValues: Record<string, CellValue>; origVal: CellValue }>;
     valueText: string;
   } | null>(null);
+
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const toolbarWidth = useElementWidth(toolbarRef, 960);
+  const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
+    mediumBelow: 840,
+    compactBelow: 620,
+  });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
@@ -1217,105 +1226,145 @@ export function SmartResultGrid({
         minHeight: totalGrids === 1 && !collapsed ? 0 : undefined,
       }}
     >
-      {/* 1. Neat Result Grid Action Toolbar */}
+      {/* 1. Neat Single-Rail Result Grid Action Toolbar */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1"
+        ref={toolbarRef}
+        className={`flex min-h-[34px] items-center justify-between gap-2 border-b px-2.5 py-1 ${
+          toolbarWidth > 0 && toolbarWidth < 460 ? 'flex-wrap' : 'flex-nowrap'
+        }`}
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        {/* Left: Collapse + Label + Row Counter + Quick Filter */}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {/* Left Identity Cluster: Collapse + Table Icon + Table Name + Metric Pill */}
+        <div className="flex min-w-0 shrink items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="flex items-center gap-1.5 text-xs font-medium"
+            title={labelTable}
+            className="flex h-[26px] min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
           >
             {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
             )}
-            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {labelTable}
-            </span>
+            <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
             <span
-              className="font-mono-tabular text-[11px]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {deferredFilter.trim()
-                ? `${filteredRowIndices.length.toLocaleString()} ${t.resShowingRows} ${resultSet.rows.length.toLocaleString()}`
-                : resultSet.rows.length.toLocaleString()}{' '}
-              {t.rowsUnit} · {resultSet.elapsedMs} ms
-            </span>
-            {resultSet.truncated && (
-              <span
-                className="rounded-full px-2 py-0.5 text-[10px] font-medium"
-                style={{
-                  backgroundColor: 'rgba(251, 191, 36, 0.14)',
-                  color: 'var(--status-warn)',
-                }}
-              >
-                {t.cappedAtLimit}
-              </span>
-            )}
-          </button>
-
-          {!collapsed && resultSet.columns.length > 0 && (
-            <div
-              className="flex h-6 w-44 items-center gap-1.5 rounded-md px-2 sm:w-52"
+              className="truncate font-semibold"
               style={{
-                backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-primary)',
+                maxWidth: toolbarDensity === 'compact' ? '128px' : '220px',
               }}
             >
-              <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-              <input
-                type="text"
-                value={quickFilter}
-                onChange={(e) => setQuickFilter(e.target.value)}
-                placeholder={t.resQuickFilterPlaceholder}
-                aria-label={t.resQuickFilterPlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] focus:outline-none"
-                style={{ color: 'var(--text-primary)' }}
-              />
-              {quickFilter && (
-                <button
-                  type="button"
-                  onClick={() => setQuickFilter('')}
-                  className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              )}
-            </div>
+              {labelTable}
+            </span>
+          </button>
+
+          <span
+            className="flex h-[22px] shrink-0 items-center rounded px-1.5 font-mono-tabular text-[10.5px]"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {deferredFilter.trim()
+              ? `${filteredRowIndices.length.toLocaleString()} ${t.resShowingRows} ${resultSet.rows.length.toLocaleString()}`
+              : resultSet.rows.length.toLocaleString()}{' '}
+            {t.rowsUnit}
+            {toolbarDensity !== 'compact' ? ` · ${resultSet.elapsedMs} ms` : ''}
+          </span>
+
+          {resultSet.truncated && (
+            <span
+              className="flex h-[22px] shrink-0 items-center rounded-full px-2 text-[10px] font-medium"
+              style={{
+                backgroundColor: 'rgba(251, 191, 36, 0.14)',
+                border: '1px solid rgba(251, 191, 36, 0.26)',
+                color: 'var(--status-warn)',
+              }}
+            >
+              {t.cappedAtLimit}
+            </span>
           )}
         </div>
 
-        {/* Right: JOIN Edit Target, Virtual Key, +Row/Delete, Portable Patch/Apply, Columns Picker & Export */}
+        {/* Right Unified Control Cluster: Quick Filter | Edit Controls | Columns & Export */}
         {!collapsed && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
+            {resultSet.columns.length > 0 && (
+              <div
+                className="flex h-[26px] min-w-[92px] shrink items-center gap-1.5 rounded-md px-2 transition-[width] duration-150"
+                style={{
+                  width:
+                    toolbarDensity === 'wide'
+                      ? '196px'
+                      : toolbarDensity === 'medium'
+                        ? '148px'
+                        : '116px',
+                  backgroundColor: 'var(--bg-control)',
+                  border: `1px solid ${
+                    quickFilter ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                  }`,
+                }}
+              >
+                <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <input
+                  type="text"
+                  value={quickFilter}
+                  onChange={(e) => setQuickFilter(e.target.value)}
+                  placeholder={t.resQuickFilterPlaceholder}
+                  aria-label={t.resQuickFilterPlaceholder}
+                  className="min-w-0 flex-1 bg-transparent text-[11.5px] focus:outline-none"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+                {quickFilter && (
+                  <button
+                    type="button"
+                    aria-label={t.resClearFilter}
+                    title={t.resClearFilter}
+                    onClick={() => setQuickFilter('')}
+                    className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {resultSet.columns.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-px shrink-0"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+            )}
+
             {editableTargets.length > 0 ? (
               <>
                 {editableTargets.length > 1 && activeTarget && (
                   <div
-                    className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px]"
+                    className="flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[11px]"
                     style={{
                       backgroundColor: 'var(--bg-control)',
                       border: '1px solid var(--border-hairline)',
                     }}
                   >
-                    <span style={{ color: 'var(--text-muted)' }}>{t.resEditTargetLabel}:</span>
+                    {toolbarDensity === 'wide' && (
+                      <span style={{ color: 'var(--text-muted)' }}>{t.resEditTargetLabel}:</span>
+                    )}
                     <select
                       aria-label={t.resEditTargetLabel}
+                      title={t.resEditTargetLabel}
                       value={activeTarget.id}
                       onChange={(e) => {
                         setEditingState(null);
                         setSelectedTargetId(e.target.value);
                       }}
-                      className="bg-transparent font-mono-tabular text-[11px] font-semibold focus:outline-none"
+                      className="max-w-[132px] truncate bg-transparent font-mono-tabular text-[11px] font-semibold focus:outline-none"
                       style={{ color: 'var(--accent-text)' }}
                     >
                       {editableTargets.map((tgt) => (
@@ -1336,25 +1385,32 @@ export function SmartResultGrid({
                 )}
 
                 {activeTarget && formalProjectedPkDbCols.length === 0 && (
-                  <div ref={vkRef} className="relative">
+                  <div ref={vkRef} className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => setVkOpen((v) => !v)}
                       title={t.resReadOnlyKeyMissingHint}
-                      className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+                      aria-label={t.objVirtualKey}
+                      className="flex h-[26px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
                       style={{
                         backgroundColor: 'rgba(251, 191, 36, 0.13)',
                         border: '1px solid rgba(251, 191, 36, 0.28)',
                         color: 'var(--status-warn)',
                       }}
                     >
-                      <KeyRound className="h-3 w-3" />
-                      <span>
-                        {t.objVirtualKey}
-                        {activeVirtualKeyCols.length > 0
-                          ? ` (${activeVirtualKeyCols.length})`
-                          : ''}
-                      </span>
+                      <KeyRound className="h-3 w-3 shrink-0" />
+                      {toolbarDensity !== 'compact' ? (
+                        <span>
+                          {t.objVirtualKey}
+                          {activeVirtualKeyCols.length > 0
+                            ? ` (${activeVirtualKeyCols.length})`
+                            : ''}
+                        </span>
+                      ) : activeVirtualKeyCols.length > 0 ? (
+                        <span className="font-mono-tabular text-[10.5px]">
+                          {activeVirtualKeyCols.length}
+                        </span>
+                      ) : null}
                     </button>
 
                     {vkOpen && (
@@ -1408,15 +1464,17 @@ export function SmartResultGrid({
                   type="button"
                   disabled={!isSingleTableQuery}
                   onClick={handleAddRow}
+                  aria-label={t.objAddRow}
                   title={isSingleTableQuery ? t.objAddRow : t.resAddRowSingleTableHint}
-                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                  className="flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
                   style={{
+                    backgroundColor: 'var(--bg-control)',
                     border: '1px solid var(--border-hairline)',
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  <Plus className="h-3 w-3" style={{ color: 'var(--btn-run-fg)' }} />
-                  <span className="hidden xl:inline">{t.objAddRow}</span>
+                  <Plus className="h-3 w-3 shrink-0" style={{ color: 'var(--btn-run-fg)' }} />
+                  {toolbarDensity === 'wide' && <span>{t.objAddRow}</span>}
                 </button>
 
                 {canMutateTargetRows && (
@@ -1424,9 +1482,11 @@ export function SmartResultGrid({
                     type="button"
                     disabled={!focusCell && !selectedDraftTempId}
                     onClick={handleToggleDeleteSelectedRow}
+                    aria-label={t.objDeleteRow}
                     title={t.objDeleteRow}
-                    className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                    className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
                     style={{
+                      backgroundColor: 'var(--bg-control)',
                       border: '1px solid var(--border-hairline)',
                       color: 'var(--btn-danger-fg)',
                     }}
@@ -1444,15 +1504,15 @@ export function SmartResultGrid({
                     ? t.objViewReadOnlyBanner
                     : t.resReadOnlyGroupReason
                 }
-                className="flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px]"
+                className="flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[10.5px]"
                 style={{
                   backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',
                   color: 'var(--text-muted)',
                 }}
               >
-                <Lock className="h-2.5 w-2.5" />
-                <span>{t.resReadOnlyBadge}</span>
+                <Lock className="h-2.5 w-2.5 shrink-0" />
+                {toolbarDensity !== 'compact' && <span>{t.resReadOnlyBadge}</span>}
               </span>
             ) : null}
 
@@ -1462,52 +1522,71 @@ export function SmartResultGrid({
                 <button
                   type="button"
                   onClick={handleDiscardTargetChanges}
-                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  aria-label={t.objDiscardChanges}
+                  title={t.objDiscardChanges}
+                  className="flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
+                    backgroundColor: 'var(--bg-control)',
                     border: '1px solid var(--border-hairline)',
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>{t.objDiscardChanges}</span>
+                  <RotateCcw className="h-3 w-3 shrink-0" />
+                  {toolbarDensity === 'wide' && <span>{t.objDiscardChanges}</span>}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenPortablePatchSql}
+                  aria-label={t.resOpenPatchSqlBtn}
                   title={t.resOpenPatchSqlBtn}
-                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  className="flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: 'var(--bg-control)',
                     border: '1px solid var(--btn-primary-border)',
                     color: 'var(--accent-text)',
                   }}
                 >
-                  <FileCode2 className="h-3 w-3" />
-                  <span>{t.resOpenPatchSqlBtn}</span>
+                  <FileCode2 className="h-3 w-3 shrink-0" />
+                  <span>{toolbarDensity === 'compact' ? 'SQL' : t.resOpenPatchSqlBtn}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenPreviewApply}
-                  className="dbvolt-btn-run flex h-6 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold"
+                  aria-label={`${t.objPreviewAndApply} (${pendingTargetChangeCount})`}
+                  title={`${t.objPreviewAndApply} (${pendingTargetChangeCount})`}
+                  className="dbvolt-btn-run flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold"
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Sparkles className="h-3 w-3 shrink-0" />
                   <span>
-                    {t.objPreviewAndApply} ({pendingTargetChangeCount})
+                    {toolbarDensity === 'compact'
+                      ? pendingTargetChangeCount
+                      : `${t.objPreviewAndApply} (${pendingTargetChangeCount})`}
                   </span>
                 </button>
               </>
             )}
 
+            {(editableTargets.length > 0 || pendingTargetChangeCount > 0) && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-px shrink-0"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+            )}
+
             {/* Column Visibility Picker */}
             {enrichedColumns.length > 1 && (
-              <div ref={colPickerRef} className="relative">
+              <div ref={colPickerRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setColPickerOpen((v) => !v)}
-                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  aria-label={t.objColumnsPicker}
+                  title={t.objColumnsPicker}
+                  className="flex h-[26px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
+                    backgroundColor: colPickerOpen ? 'var(--bg-hover)' : 'var(--bg-control)',
                     border: '1px solid var(--border-hairline)',
                     color:
                       hiddenColIndices.length > 0
@@ -1515,8 +1594,8 @@ export function SmartResultGrid({
                         : 'var(--text-secondary)',
                   }}
                 >
-                  <Columns3 className="h-3 w-3" />
-                  <span className="hidden lg:inline">{t.objColumnsPicker}</span>
+                  <Columns3 className="h-3 w-3 shrink-0" />
+                  {toolbarDensity === 'wide' && <span>{t.objColumnsPicker}</span>}
                   {hiddenColIndices.length > 0 && (
                     <span className="font-mono-tabular text-[10.5px]">
                       ({orderedVisibleColIndices.length}/{enrichedColumns.length})
@@ -1579,6 +1658,7 @@ export function SmartResultGrid({
               resultSet={exportSliceResultSet}
               baseFilename={exportBaseName}
               dialect={dialect}
+              compact={toolbarDensity === 'compact'}
               tableName={
                 activeTarget
                   ? `${activeTarget.schema}.${activeTarget.table}`
@@ -1604,8 +1684,12 @@ export function SmartResultGrid({
                 onClick={onDismiss}
                 title={t.dismissResultSetTooltip}
                 aria-label={t.dismissResultSetTooltip}
-                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-muted)' }}
+                className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-muted)',
+                }}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2356,14 +2440,14 @@ export function SmartResultGrid({
       {/* 3. Excel-Style Selection Aggregate & Position Footer */}
       {!collapsed && (selectedAggregates || focusCell) && (
         <div
-          className="flex min-h-6 shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-0.5 font-mono-tabular text-[11px]"
+          className="dbvolt-no-scrollbar flex h-[26px] shrink-0 items-center justify-between gap-3 overflow-x-auto border-t px-3 font-mono-tabular text-[11px] whitespace-nowrap"
           style={{
             backgroundColor: 'var(--bg-panel)',
             borderColor: 'var(--border-hairline)',
             color: 'var(--text-muted)',
           }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {focusCell && (
               <span>
                 {t.rowLabel} {focusCell.displayRowIdx + 1} / {filteredRowIndices.length} ·{' '}
@@ -2373,7 +2457,7 @@ export function SmartResultGrid({
           </div>
 
           {selectedAggregates && (
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex shrink-0 items-center gap-3">
               <span>
                 {t.resAggCount}:{' '}
                 <strong style={{ color: 'var(--text-primary)' }}>

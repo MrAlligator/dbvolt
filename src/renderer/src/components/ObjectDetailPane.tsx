@@ -26,6 +26,7 @@ import {
   getCachedObjectStructure,
   resolveSeedColumnsFromCatalog,
 } from '../utils/object-view-cache';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { dialectUsesSchemas } from './explorer-tree';
 import { ObjectDataGrid } from './ObjectDataGrid';
 import { ObjectDefinitionEditor } from './ObjectDefinitionEditor';
@@ -79,7 +80,13 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colSearch, setColSearch] = useState('');
   const [pendingSection, setPendingSection] = useState<ObjectDetailSection | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
+  const headerWidth = useElementWidth(headerRef, 960);
+  const headerDensity = classifyToolbarDensity(headerWidth, {
+    mediumBelow: 780,
+    compactBelow: 560,
+  });
 
   const handleDirtyChange = useCallback(
     (dirty: boolean) => {
@@ -158,22 +165,34 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
     >
       {/* Row 1 DBX-Style Object Breadcrumb & Action Bar */}
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-3 border-b px-3 select-none"
+        ref={headerRef}
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3 select-none"
         style={{
           backgroundColor: 'var(--bg-app)',
           borderColor: 'var(--border-hairline)',
         }}
       >
         {/* Breadcrumb: Connection / schema@database > objectName + N Columns */}
-        <div className="flex min-w-0 items-center gap-1.5 text-xs">
-          <span className="truncate" style={{ color: 'var(--text-muted)' }}>
-            {conn.name}
-          </span>
-          <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span className="truncate font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
-            {schemaDbLabel}
-          </span>
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+          {headerDensity === 'wide' && (
+            <>
+              <span className="max-w-36 truncate" style={{ color: 'var(--text-muted)' }}>
+                {conn.name}
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>/</span>
+            </>
+          )}
+          {headerDensity !== 'compact' && (
+            <>
+              <span
+                className="max-w-36 truncate font-mono-tabular"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {schemaDbLabel}
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            </>
+          )}
           {renderKindIcon(target.objectKind)}
           <span
             className="truncate font-semibold"
@@ -181,7 +200,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
           >
             {target.name}
           </span>
-          {(isTable || isView) && columns.length > 0 && (
+          {(isTable || isView) && columns.length > 0 && headerDensity !== 'compact' && (
             <span
               className="ml-1 shrink-0 font-mono-tabular text-[11px]"
               style={{ color: 'var(--text-muted)' }}
@@ -209,6 +228,8 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
           {(isTable || isView) && (
             <button
               type="button"
+              title={t.objSectionData}
+              aria-label={t.objSectionData}
               onClick={() => switchSection('data')}
               className={navBtnClass(activeSection === 'data')}
               style={{
@@ -217,14 +238,16 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                   activeSection === 'data' ? 'var(--accent-text)' : 'var(--text-secondary)',
               }}
             >
-              <Table2 className="h-3.5 w-3.5" />
-              <span>{t.objSectionData}</span>
+              <Table2 className="h-3.5 w-3.5 shrink-0" />
+              {headerDensity !== 'compact' && <span>{t.objSectionData}</span>}
             </button>
           )}
 
           {isTable && (
             <button
               type="button"
+              title={t.objEditStructure}
+              aria-label={t.objEditStructure}
               onClick={() =>
                 switchSection(activeSection === 'structure' ? 'data' : 'structure')
               }
@@ -238,8 +261,8 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                     : 'var(--text-secondary)',
               }}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{t.objEditStructure}</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              {headerDensity !== 'compact' && <span>{t.objEditStructure}</span>}
             </button>
           )}
 
@@ -247,6 +270,8 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
             <div ref={colPickerRef} className="relative">
               <button
                 type="button"
+                title={t.objColumnsPicker}
+                aria-label={t.objColumnsPicker}
                 onClick={() => setColPickerOpen((v) => !v)}
                 className={navBtnClass(colPickerOpen || hiddenColumns.size > 0)}
                 style={{
@@ -260,13 +285,19 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                       : 'var(--text-secondary)',
                 }}
               >
-                <Columns3 className="h-3.5 w-3.5" />
-                <span>
-                  {t.objColumnsPicker}
-                  {hiddenColumns.size > 0
-                    ? ` (${columns.length - hiddenColumns.size}/${columns.length})`
-                    : ''}
-                </span>
+                <Columns3 className="h-3.5 w-3.5 shrink-0" />
+                {headerDensity === 'wide' ? (
+                  <span>
+                    {t.objColumnsPicker}
+                    {hiddenColumns.size > 0
+                      ? ` (${columns.length - hiddenColumns.size}/${columns.length})`
+                      : ''}
+                  </span>
+                ) : hiddenColumns.size > 0 ? (
+                  <span className="font-mono-tabular text-[11px]">
+                    ({columns.length - hiddenColumns.size}/{columns.length})
+                  </span>
+                ) : null}
               </button>
 
               {colPickerOpen && (
@@ -348,6 +379,8 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
           {isView && (
             <button
               type="button"
+              title={t.objColumnsCountUnit}
+              aria-label={t.objColumnsCountUnit}
               onClick={() => switchSection('columns')}
               className={navBtnClass(activeSection === 'columns')}
               style={{
@@ -359,14 +392,16 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                     : 'var(--text-secondary)',
               }}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{t.objColumnsCountUnit}</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              {headerDensity !== 'compact' && <span>{t.objColumnsCountUnit}</span>}
             </button>
           )}
 
           {isTable ? (
             <button
               type="button"
+              title={t.objTableInfoDdl}
+              aria-label={t.objTableInfoDdl}
               onClick={() => switchSection(activeSection === 'ddl' ? 'data' : 'ddl')}
               className={navBtnClass(activeSection === 'ddl')}
               style={{
@@ -375,12 +410,14 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                   activeSection === 'ddl' ? 'var(--accent-text)' : 'var(--text-secondary)',
               }}
             >
-              <FileText className="h-3.5 w-3.5" />
-              <span>{t.objTableInfoDdl}</span>
+              <FileText className="h-3.5 w-3.5 shrink-0" />
+              {headerDensity !== 'compact' && <span>{t.objTableInfoDdl}</span>}
             </button>
           ) : (
             <button
               type="button"
+              title={t.objDefinition}
+              aria-label={t.objDefinition}
               onClick={() => switchSection('definition')}
               className={navBtnClass(activeSection === 'definition')}
               style={{
@@ -392,8 +429,8 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                     : 'var(--text-secondary)',
               }}
             >
-              <FileCode2 className="h-3.5 w-3.5" />
-              <span>{t.objDefinition}</span>
+              <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+              {headerDensity !== 'compact' && <span>{t.objDefinition}</span>}
             </button>
           )}
 

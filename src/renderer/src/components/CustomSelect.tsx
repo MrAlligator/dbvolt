@@ -16,6 +16,8 @@ interface CustomSelectProps {
   ariaLabel: string;
   icon?: React.ReactNode;
   minWidth?: string;
+  maxWidth?: string;
+  className?: string;
   mono?: boolean;
   variant?: 'default' | 'ghost';
   align?: 'left' | 'right';
@@ -30,6 +32,8 @@ export function CustomSelect({
   ariaLabel,
   icon,
   minWidth = '140px',
+  maxWidth,
+  className = '',
   mono = false,
   variant = 'default',
   align = 'left',
@@ -64,8 +68,11 @@ export function CustomSelect({
   return (
     <div
       ref={rootRef}
-      className="relative inline-block"
-      style={{ minWidth: isGhost ? undefined : minWidth }}
+      className={`relative inline-block min-w-0 ${className}`}
+      style={{
+        minWidth: isGhost ? undefined : minWidth,
+        maxWidth,
+      }}
     >
       <button
         type="button"

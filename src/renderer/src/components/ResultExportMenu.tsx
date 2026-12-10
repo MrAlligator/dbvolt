@@ -94,6 +94,7 @@ export interface ResultExportMenuProps {
   sheetName?: string;
   hideSqlInsert?: boolean;
   openUpward?: boolean;
+  compact?: boolean;
   t: TranslationDictionary;
   onOpenSqlInTab?: (sqlText: string) => void;
 }
@@ -106,6 +107,7 @@ export function ResultExportMenu({
   sheetName,
   hideSqlInsert = false,
   openUpward = false,
+  compact = false,
   t,
   onOpenSqlInTab,
 }: ResultExportMenuProps): React.JSX.Element {
@@ -241,22 +243,25 @@ export function ResultExportMenu({
     openUpward || (anchorRect ? anchorRect.bottom + 215 > window.innerHeight : false);
 
   return (
-    <div className="inline-flex items-center gap-1">
+    <div className="inline-flex shrink-0 items-center gap-1">
       <button
         ref={copyBtnRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={activeMenu === 'copy'}
+        aria-label={t.copyMenuBtn}
+        title={t.copyMenuBtn}
         onClick={() => toggleMenu('copy')}
-        className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+        className="flex h-[26px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
+          backgroundColor: activeMenu === 'copy' ? 'var(--bg-hover)' : 'var(--bg-control)',
           border: '1px solid var(--border-hairline)',
           color: copiedFlash ? 'var(--status-ok)' : 'var(--text-secondary)',
         }}
       >
-        {copiedFlash ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-        <span>{copiedFlash ? t.copiedToast : t.copyMenuBtn}</span>
-        <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+        {copiedFlash ? <Check className="h-3 w-3 shrink-0" /> : <Copy className="h-3 w-3 shrink-0" />}
+        {!compact && <span>{copiedFlash ? t.copiedToast : t.copyMenuBtn}</span>}
+        <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-70" />
       </button>
 
       <button
@@ -264,16 +269,19 @@ export function ResultExportMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={activeMenu === 'export'}
+        aria-label={t.exportMenuBtn}
+        title={t.exportMenuBtn}
         onClick={() => toggleMenu('export')}
-        className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+        className="flex h-[26px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
         style={{
+          backgroundColor: activeMenu === 'export' ? 'var(--bg-hover)' : 'var(--bg-control)',
           border: '1px solid var(--border-hairline)',
           color: 'var(--text-secondary)',
         }}
       >
-        <Download className="h-3 w-3" />
-        <span>{t.exportMenuBtn}</span>
-        <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+        <Download className="h-3 w-3 shrink-0" />
+        {!compact && <span>{t.exportMenuBtn}</span>}
+        <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-70" />
       </button>
 
       {activeMenu &&

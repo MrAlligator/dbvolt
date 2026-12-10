@@ -47,8 +47,10 @@ export function RecordInspector(): React.JSX.Element | null {
 
   return (
     <aside
-      className="flex h-full w-80 shrink-0 flex-col border-l"
+      className="flex h-full shrink-0 flex-col border-l"
       style={{
+        width: 'min(300px, 34vw)',
+        minWidth: '215px',
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-hairline)',
       }}

@@ -238,6 +238,17 @@ body,
   background: var(--text-muted);
 }
 
+.dbvolt-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dbvolt-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .cm-editor {
   height: 100%;
   background-color: var(--bg-app) !important;

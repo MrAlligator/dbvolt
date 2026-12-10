@@ -66,7 +66,7 @@ export function QueryTabs(): React.JSX.Element {
     <>
       {/* Flush Row-2 Seamless SQL Tab Strip matching reference screenshot */}
       <div
-        className="flex h-[36px] shrink-0 items-stretch overflow-x-auto border-b select-none"
+        className="dbvolt-no-scrollbar flex h-[36px] shrink-0 items-stretch overflow-x-auto border-b select-none"
         style={{
           backgroundColor: 'var(--bg-tabstrip)',
           borderColor: 'var(--border-hairline)',

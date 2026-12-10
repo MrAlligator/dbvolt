@@ -79,7 +79,7 @@ export function VaultSaveModal(): React.JSX.Element | null {
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
+        className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-2xl p-5 shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-popover)',
           border: '1px solid var(--border-popover)',

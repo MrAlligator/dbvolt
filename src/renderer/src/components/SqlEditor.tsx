@@ -58,6 +58,7 @@ import {
   wrapSqlAsCountQuery,
 } from '../../../shared/sql-to-code';
 import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { getTranslations } from '../i18n/translations';
 import {
   createSmartSqlCompletionSource,
@@ -480,6 +481,12 @@ export function SqlEditor(): React.JSX.Element {
     schemaBundles,
   ]);
 
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const toolbarWidth = useElementWidth(toolbarRef, 960);
+  const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
+    mediumBelow: 820,
+    compactBelow: 610,
+  });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const sqlLangCompartment = useRef(new Compartment());
@@ -1261,6 +1268,7 @@ export function SqlEditor(): React.JSX.Element {
   return (
     <section className="flex h-full flex-col overflow-hidden" aria-label="SQL Query Editor">
       <div
+        ref={toolbarRef}
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
         style={{
           backgroundColor: 'var(--bg-app)',
@@ -1364,6 +1372,14 @@ export function SqlEditor(): React.JSX.Element {
 
           <CustomSelect
             variant="ghost"
+            className="shrink"
+            maxWidth={
+              toolbarDensity === 'wide'
+                ? '220px'
+                : toolbarDensity === 'medium'
+                  ? '150px'
+                  : '112px'
+            }
             value={activeTab.connectionId ?? ''}
             options={connectionOptions}
             placeholder={t.selectConnectionPlaceholder}
@@ -1374,11 +1390,19 @@ export function SqlEditor(): React.JSX.Element {
 
           {activeConn && activeConn.dialect !== 'sqlite' && (
             <>
-              <span className="text-xs select-none" style={{ color: 'var(--text-muted)' }}>
+              <span className="shrink-0 text-xs select-none" style={{ color: 'var(--text-muted)' }}>
                 /
               </span>
               <CustomSelect
                 variant="ghost"
+                className="shrink"
+                maxWidth={
+                  toolbarDensity === 'wide'
+                    ? '200px'
+                    : toolbarDensity === 'medium'
+                      ? '140px'
+                      : '104px'
+                }
                 value={effectiveDb || activeTab.database || ''}
                 options={databaseOptions}
                 placeholder={t.selectDatabasePlaceholder}
@@ -1403,12 +1427,12 @@ export function SqlEditor(): React.JSX.Element {
                   ? `${activeBundle.objects.length} objects indexed for autocomplete (click to refresh)`
                   : 'Refresh schema autocomplete'
               }
-              className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-muted)' }}
             >
               <RefreshCw className={`h-3 w-3 ${isIndexingSchema ? 'animate-spin' : ''}`} />
-              {activeBundle && (
-                <span className="hidden sm:inline font-mono-tabular">
+              {activeBundle && toolbarDensity !== 'compact' && (
+                <span className="font-mono-tabular">
                   {activeBundle.objects.length}
                 </span>
               )}
@@ -1448,7 +1472,7 @@ export function SqlEditor(): React.JSX.Element {
                 aria-label={t.unsavedBadge}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void triggerPrimarySave()}
-                className="ml-1 flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+                className="ml-1 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
                 style={{
                   backgroundColor: 'rgba(251, 191, 36, 0.14)',
                   border: '1px solid rgba(251, 191, 36, 0.35)',
@@ -1456,7 +1480,7 @@ export function SqlEditor(): React.JSX.Element {
                 }}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-                <span className="hidden lg:inline">{t.unsavedBadge}</span>
+                {toolbarDensity === 'wide' && <span>{t.unsavedBadge}</span>}
               </button>
             </ToolbarHoverTip>
           )}
@@ -1477,7 +1501,7 @@ export function SqlEditor(): React.JSX.Element {
                 view.focus();
               }}
               title={liveDiagnostics[0].message}
-              className="ml-1 flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+              className="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
               style={{
                 backgroundColor: 'rgba(239, 68, 68, 0.15)',
                 border: '1px solid rgba(248, 113, 113, 0.35)',
@@ -1486,9 +1510,11 @@ export function SqlEditor(): React.JSX.Element {
             >
               <AlertCircle className="h-3 w-3 shrink-0" />
               <span className="font-mono-tabular">
-                {liveDiagnostics.length}{' '}
-                {liveDiagnostics.length === 1 ? t.sqlIssueSingular : t.sqlIssuePlural} ·{' '}
-                {t.lineLabel} {liveDiagnostics[0].line}
+                {toolbarDensity === 'compact'
+                  ? `${liveDiagnostics.length} · L${liveDiagnostics[0].line}`
+                  : `${liveDiagnostics.length} ${
+                      liveDiagnostics.length === 1 ? t.sqlIssueSingular : t.sqlIssuePlural
+                    } · ${t.lineLabel} ${liveDiagnostics[0].line}`}
               </span>
             </button>
           )}
@@ -1514,10 +1540,10 @@ export function SqlEditor(): React.JSX.Element {
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <Sparkles
-                    className="h-3 w-3"
+                    className="h-3 w-3 shrink-0"
                     style={{ color: autoFormatSql ? 'var(--status-ok)' : 'var(--accent-text)' }}
                   />
-                  <span className="hidden md:inline">{t.formatSqlBtn}</span>
+                  {toolbarDensity !== 'compact' && <span>{t.formatSqlBtn}</span>}
                   {autoFormatSql && (
                     <span
                       className="rounded px-1 font-mono-tabular text-[9px] font-bold"
@@ -1689,6 +1715,7 @@ export function SqlEditor(): React.JSX.Element {
               type="button"
               onClick={() => setTabResultsHidden(activeTab.id, false)}
               title={`${t.showResultsBtn} (Ctrl+R)`}
+              aria-label={t.showResultsBtn}
               className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{
                 backgroundColor: 'var(--bg-control)',
@@ -1696,14 +1723,16 @@ export function SqlEditor(): React.JSX.Element {
                 color: 'var(--accent-text)',
               }}
             >
-              <PanelBottomOpen className="h-3.5 w-3.5" />
-              <span>{t.showResultsBtn}</span>
+              <PanelBottomOpen className="h-3.5 w-3.5 shrink-0" />
+              {toolbarDensity === 'wide' && <span>{t.showResultsBtn}</span>}
             </button>
           )}
 
-          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            {t.rowLimitLabel}:
-          </span>
+          {toolbarDensity === 'wide' && (
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.rowLimitLabel}:
+            </span>
+          )}
           <CustomSelect
             variant="ghost"
             align="right"

@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Minus,
   Moon,
+  MoreHorizontal,
   Save,
   Settings,
   Sparkles,
@@ -29,6 +30,7 @@ import {
 } from '../../../shared/export-formatters';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { BrandLogo } from './BrandLogo';
 
 function downloadBlob(filename: string, content: string, mime: string): void {
@@ -79,7 +81,13 @@ export function TopBar(): React.JSX.Element {
   const [moreOpen, setMoreOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [showSavedFlash, setShowSavedFlash] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const topBarWidth = useElementWidth(headerRef, 1280);
+  const density = classifyToolbarDensity(topBarWidth, {
+    mediumBelow: 980,
+    compactBelow: 740,
+  });
 
   useEffect(() => {
     if (!lastVaultSaveFlash) return;
@@ -89,10 +97,15 @@ export function TopBar(): React.JSX.Element {
   }, [lastVaultSaveFlash]);
 
   useEffect(() => {
-    void window.dbvolt?.windowControls
-      ?.isMaximized()
-      .then((val) => setMaximized(val))
-      .catch(() => undefined);
+    const syncMaximized = (): void => {
+      void window.dbvolt?.windowControls
+        ?.isMaximized()
+        .then((val) => setMaximized(val))
+        .catch(() => undefined);
+    };
+    syncMaximized();
+    window.addEventListener('resize', syncMaximized);
+    return () => window.removeEventListener('resize', syncMaximized);
   }, []);
 
   useEffect(() => {
@@ -122,15 +135,16 @@ export function TopBar(): React.JSX.Element {
 
   return (
     <header
-      className="app-drag flex h-[38px] shrink-0 items-center justify-between border-b pl-2.5 select-none"
+      ref={headerRef}
+      className="app-drag flex h-[38px] shrink-0 items-center justify-between gap-2 border-b pl-2.5 select-none"
       style={{
         backgroundColor: 'var(--bg-topbar)',
         borderColor: 'var(--border-hairline)',
       }}
     >
       {/* Left brand identity + integrated studio action bar */}
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-2 pr-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2 pr-1">
           <BrandLogo size={20} className="shrink-0" />
           <span
             className="text-[13px] font-bold tracking-tight"
@@ -146,50 +160,59 @@ export function TopBar(): React.JSX.Element {
           style={{ backgroundColor: 'var(--border-hairline)' }}
         />
 
-        <nav className="app-no-drag flex items-center gap-1" aria-label="Main Studio Actions">
+        <nav className="app-no-drag flex min-w-0 items-center gap-0.5" aria-label="Main Studio Actions">
         <button
           type="button"
           onClick={() => openConnectionModal(null)}
-          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          title={t.newConnection}
+          aria-label={t.newConnection}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
           style={{ color: 'var(--text-primary)' }}
         >
-          <DatabaseZap className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-          <span>{t.newConnection}</span>
+          <DatabaseZap className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+          {density !== 'compact' && <span>{t.newConnection}</span>}
         </button>
 
         <button
           type="button"
           onClick={() => openNewTab()}
-          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          title={`${t.newQuery} (Ctrl+T)`}
+          aria-label={t.newQuery}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
           style={{ color: 'var(--text-secondary)' }}
         >
-          <FilePlus2 className="h-3.5 w-3.5" />
-          <span>{t.newQuery}</span>
+          <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+          {density !== 'compact' && <span>{t.newQuery}</span>}
         </button>
 
         <button
           type="button"
           onClick={() => void openSqlFromDisk()}
-          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          title={`${t.openScript} (Ctrl+O)`}
+          aria-label={t.openScript}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
           style={{ color: 'var(--text-secondary)' }}
         >
-          <FolderOpen className="h-3.5 w-3.5" />
-          <span>{t.openScript}</span>
+          <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+          {density === 'wide' && <span>{t.openScript}</span>}
         </button>
 
         <button
           type="button"
           onClick={() => void triggerPrimarySave()}
           title={`${t.saveScript} (Ctrl+S)`}
-          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          aria-label={t.saveScript}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
           style={{ color: showSavedFlash ? 'var(--status-ok)' : 'var(--text-secondary)' }}
         >
           {showSavedFlash ? (
-            <Check className="h-3.5 w-3.5" />
+            <Check className="h-3.5 w-3.5 shrink-0" />
           ) : (
-            <Save className="h-3.5 w-3.5" />
+            <Save className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span>{showSavedFlash ? t.savedToVaultToast : t.saveScript}</span>
+          {(density === 'wide' || showSavedFlash) && (
+            <span>{showSavedFlash ? t.savedToVaultToast : t.saveScript}</span>
+          )}
         </button>
 
         <button
@@ -200,7 +223,8 @@ export function TopBar(): React.JSX.Element {
             )
           }
           title={`${t.queryVaultNavTab} (Ctrl+Shift+L)`}
-          className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          aria-label={t.queryVaultNavTab}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
           style={{
             backgroundColor:
               !sidebarCollapsed && sidebarMode === 'vault'
@@ -212,8 +236,8 @@ export function TopBar(): React.JSX.Element {
                 : 'var(--text-secondary)',
           }}
         >
-          <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
-          <span>{t.queryVaultNavTab}</span>
+          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+          {density === 'wide' && <span>{t.queryVaultNavTab}</span>}
           {savedQueries.length > 0 && (
             <span
               className="rounded-full px-1.5 font-mono-tabular text-[10px]"
@@ -227,17 +251,25 @@ export function TopBar(): React.JSX.Element {
           )}
         </button>
 
-        <div ref={moreRef} className="relative">
+        <div ref={moreRef} className="relative shrink-0">
           <button
             type="button"
             aria-haspopup="menu"
             aria-expanded={moreOpen}
+            aria-label={t.moreActions}
+            title={t.moreActions}
             onClick={() => setMoreOpen((v) => !v)}
-            className="flex items-center gap-1 rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
-            <span>{t.moreActions}</span>
-            <ChevronDown className="h-3.5 w-3.5" />
+            {density === 'compact' ? (
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            ) : (
+              <>
+                <span>{t.moreActions}</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
           </button>
 
           {moreOpen && (
@@ -410,7 +442,7 @@ export function TopBar(): React.JSX.Element {
       </div>
 
       {/* Right utility icons + integrated frameless Windows caption buttons */}
-      <div className="app-no-drag flex h-full items-center">
+      <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
           {/* Highlighted panel toggle with subtle indicator dot underneath when active */}
           <button

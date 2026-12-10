@@ -290,7 +290,11 @@ export function App(): React.JSX.Element {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Keep ObjectExplorer mounted when collapsed so expanded folders, scroll position, and filters never reset! */}
         <div
-          style={{ width: `${sidebarWidth}px` }}
+          style={{
+            width: `${sidebarWidth}px`,
+            maxWidth: '38vw',
+            minWidth: '185px',
+          }}
           className={sidebarCollapsed ? 'hidden' : 'h-full shrink-0'}
         >
           <ObjectExplorer />

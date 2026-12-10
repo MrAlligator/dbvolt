@@ -85,7 +85,7 @@ export function SettingsModal(): React.JSX.Element | null {
       onClick={() => setSettingsOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-2xl p-5 shadow-2xl"
+        className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-popover)',
           border: '1px solid var(--border-popover)',

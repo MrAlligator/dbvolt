@@ -42,6 +42,7 @@ import {
   countObjectRowsWithFallback,
   fetchObjectDataWithFallback,
 } from '../utils/object-data-client';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import {
   buildObjectCacheKey,
   getCachedObjectData,
@@ -208,7 +209,13 @@ export function ObjectDataGrid({
   const [virtualKeyOpen, setVirtualKeyOpen] = useState(false);
   const [previewStatements, setPreviewStatements] = useState<string[] | null>(null);
 
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
   const vkMenuRef = useRef<HTMLDivElement | null>(null);
+  const filterBarWidth = useElementWidth(filterBarRef, 960);
+  const filterDensity = classifyToolbarDensity(filterBarWidth, {
+    mediumBelow: 820,
+    compactBelow: 600,
+  });
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent): void => {
@@ -611,6 +618,7 @@ export function ObjectDataGrid({
     >
       {/* DBX-style Split WHERE & ORDER BY Filter Bar + Virtual Key & Refresh */}
       <div
+        ref={filterBarRef}
         className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1"
         style={{
           backgroundColor: 'var(--bg-panel)',
@@ -619,7 +627,7 @@ export function ObjectDataGrid({
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {/* WHERE Input */}
-          <div className="flex min-w-44 flex-1 items-center gap-1.5">
+          <div className="flex min-w-28 flex-1 items-center gap-1.5">
             <Filter className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
             <span
               className="shrink-0 font-mono-tabular text-[11px] font-bold tracking-wide"
@@ -647,7 +655,7 @@ export function ObjectDataGrid({
           />
 
           {/* ORDER BY Input */}
-          <div className="flex min-w-36 flex-1 items-center gap-1.5">
+          <div className="flex min-w-24 flex-1 items-center gap-1.5">
             <ArrowUpDown className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
             <span
               className="shrink-0 font-mono-tabular text-[11px] font-bold tracking-wide"
@@ -741,14 +749,16 @@ export function ObjectDataGrid({
                 type="button"
                 onClick={handleAddRow}
                 title={t.objAddRow}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                aria-label={t.objAddRow}
+                className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
+                  backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',
                   color: 'var(--text-secondary)',
                 }}
               >
-                <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />
-                <span className="hidden xl:inline">{t.objAddRow}</span>
+                <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+                {filterDensity === 'wide' && <span>{t.objAddRow}</span>}
               </button>
 
               <button
@@ -759,19 +769,23 @@ export function ObjectDataGrid({
                 }
                 onClick={handleDeleteSelectedRow}
                 title={t.objDeleteRow}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                aria-label={t.objDeleteRow}
+                className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
                 style={{
+                  backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',
                   color: 'var(--status-err)',
                 }}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
               </button>
             </>
           )}
 
           <button
             type="button"
+            title={t.objRefresh}
+            aria-label={t.objRefresh}
             onClick={() => {
               if (!confirmProceedIfDirty()) return;
               setAppliedWhere(whereInput);
@@ -781,39 +795,46 @@ export function ObjectDataGrid({
                 nextOrderBy: orderByInput,
               });
             }}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-[26px] items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{
+              backgroundColor: 'var(--bg-control)',
               border: '1px solid var(--border-hairline)',
               color: 'var(--text-primary)',
             }}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{t.objRefresh}</span>
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+            {filterDensity !== 'compact' && <span>{t.objRefresh}</span>}
           </button>
 
           {isDirty && (
             <>
               <button
                 type="button"
+                title={t.objDiscardChanges}
+                aria-label={t.objDiscardChanges}
                 onClick={clearStagedEdits}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
+                  backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',
                   color: 'var(--text-secondary)',
                 }}
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>{t.objDiscardChanges}</span>
+                <RotateCcw className="h-3 w-3 shrink-0" />
+                {filterDensity === 'wide' && <span>{t.objDiscardChanges}</span>}
               </button>
 
               <button
                 type="button"
+                title={`${t.objPreviewAndApply} (${pendingChangeCount})`}
                 onClick={handleOpenPreview}
-                className="dbvolt-btn-primary flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold"
+                className="dbvolt-btn-primary flex h-[26px] items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
                 <span>
-                  {t.objPreviewAndApply} ({pendingChangeCount})
+                  {filterDensity === 'compact'
+                    ? pendingChangeCount
+                    : `${t.objPreviewAndApply} (${pendingChangeCount})`}
                 </span>
               </button>
             </>
@@ -1440,6 +1461,7 @@ export function ObjectDataGrid({
             resultSet={exportableSliceResult}
             baseFilename={`${target.name}_p${page}`}
             dialect={connection.dialect}
+            compact={filterDensity === 'compact'}
             tableName={
               connection.dialect === 'sqlite'
                 ? target.name

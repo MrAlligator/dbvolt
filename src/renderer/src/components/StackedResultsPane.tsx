@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -12,13 +12,26 @@ import {
 } from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { useWorkspaceStore } from '../store/workspace-store';
+import { useWorkspaceStore, type QueryResultTabItem } from '../store/workspace-store';
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { MultiDbCompareView } from './MultiDbCompareView';
 import { SmartResultGrid } from './SmartResultGrid';
 import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
 
+function formatResultTabChipLabel(rt: QueryResultTabItem, index: number): string {
+  const firstSource = rt.result?.resultSets?.[0]?.sourceTable;
+  if (firstSource && (rt.result?.resultSets.length ?? 0) === 1 && /^\s*select\b/i.test(rt.title)) {
+    return firstSource.schema ? `${firstSource.schema}.${firstSource.table}` : firstSource.table;
+  }
+  return rt.title || `Result #${index + 1}`;
+}
+
 export function StackedResultsPane(): React.JSX.Element {
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const headerWidth = useElementWidth(headerRef, 960);
+  const density = classifyToolbarDensity(headerWidth, { mediumBelow: 820, compactBelow: 580 });
+
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const connections = useWorkspaceStore((s) => s.connections);
@@ -73,6 +86,12 @@ export function StackedResultsPane(): React.JSX.Element {
     closeResultTab(activeTab.id, rtId);
   };
 
+  const showFullResultTabStrip =
+    resultTabs.length > 1 ||
+    resultTabs.some((rt) => rt.pinned || Boolean(rt.multiDbComparison));
+  const singleUnpinnedTab =
+    !showFullResultTabStrip && resultTabs.length === 1 ? resultTabs[0] : null;
+
   return (
     <section
       className="flex h-full flex-col overflow-hidden"
@@ -80,24 +99,103 @@ export function StackedResultsPane(): React.JSX.Element {
       aria-label="Query Results and Messages"
     >
       <div
-        className="flex items-center justify-between gap-2 border-b px-2.5 py-1"
+        ref={headerRef}
+        className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b px-2.5"
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-          {/* Multi-Result Tab Strip (populated via F5, Ctrl+\, and Multi-DB Compare) */}
-          {resultTabs.length > 0 && (
+        <div className="dbvolt-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          {/* Anchored Soft Segmented Switcher: Results | Messages */}
+          {!multiDbComparison && (
+            <div
+              className="flex h-[26px] shrink-0 items-center gap-0.5 rounded-md p-0.5"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+              role="tablist"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveSubView === 'results'}
+                onClick={() => setTabSubView(activeTab.id, 'results')}
+                className="flex h-[20px] items-center rounded px-2 text-[11.5px] font-medium transition-colors"
+                style={{
+                  backgroundColor:
+                    effectiveSubView === 'results' ? 'var(--tab-active-bg)' : 'transparent',
+                  color:
+                    effectiveSubView === 'results'
+                      ? 'var(--text-primary)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                {t.resultsTab}
+                {result ? ` (${result.resultSets.length})` : ''}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveSubView === 'messages'}
+                onClick={() => setTabSubView(activeTab.id, 'messages')}
+                className="flex h-[20px] items-center gap-1 rounded px-2 text-[11.5px] font-medium transition-colors"
+                style={{
+                  backgroundColor:
+                    effectiveSubView === 'messages' ? 'var(--tab-active-bg)' : 'transparent',
+                  color:
+                    errorCount > 0
+                      ? 'var(--status-err)'
+                      : effectiveSubView === 'messages'
+                        ? 'var(--text-primary)'
+                        : 'var(--text-muted)',
+                }}
+              >
+                {t.messagesTab}
+                {result ? ` (${result.messages.length})` : ''}
+              </button>
+            </div>
+          )}
+
+          {/* Quick Pin button when there is only 1 default result tab (avoids repeating the table/SQL chip above SmartResultGrid!) */}
+          {singleUnpinnedTab && (
+            <button
+              type="button"
+              aria-label={t.pinResultTabHint}
+              title={t.pinResultTabHint}
+              onClick={() => togglePinResultTab(activeTab.id, singleUnpinnedTab.id)}
+              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Pin className="h-3 w-3" />
+            </button>
+          )}
+
+          {showFullResultTabStrip && !multiDbComparison && (
+            <span
+              className="h-3.5 w-px shrink-0"
+              style={{ backgroundColor: 'var(--border-hairline)' }}
+            />
+          )}
+
+          {/* Multi-Result Tab Strip (shown when 2+ tabs exist, a tab is pinned, or Multi-DB Compare is active) */}
+          {showFullResultTabStrip && (
             <div className="flex items-center gap-1">
-              {resultTabs.map((rt) => {
+              {resultTabs.map((rt, idx) => {
                 const isActive = activeResultEntry?.id === rt.id;
                 const rtHasError =
                   rt.result?.messages.some((m) => m.level === 'error') ?? false;
+                const chipLabel = formatResultTabChipLabel(rt, idx);
                 return (
                   <div
                     key={rt.id}
-                    className="group flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs transition-colors"
+                    className="group flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] transition-colors"
                     style={{
                       backgroundColor: isActive ? 'var(--tab-active-bg)' : 'var(--bg-control)',
                       border: `1px solid ${
@@ -112,18 +210,19 @@ export function StackedResultsPane(): React.JSX.Element {
                   >
                     <button
                       type="button"
+                      title={rt.title}
                       onClick={() => setActiveResultTab(activeTab.id, rt.id)}
                       className="flex items-center gap-1.5 font-medium"
                     >
                       {rt.isRunning ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                       ) : rt.multiDbComparison ? (
                         <GitCompareArrows
                           className="h-3 w-3 shrink-0"
                           style={{ color: 'var(--accent-text)' }}
                         />
                       ) : null}
-                      <span className="max-w-36 truncate">{rt.title}</span>
+                      <span className="max-w-32 truncate">{chipLabel}</span>
                     </button>
 
                     <button
@@ -135,7 +234,7 @@ export function StackedResultsPane(): React.JSX.Element {
                         togglePinResultTab(activeTab.id, rt.id);
                       }}
                       className={`rounded p-0.5 transition-opacity hover:bg-[var(--bg-hover)] ${
-                        rt.pinned ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+                        rt.pinned ? 'opacity-100' : 'opacity-45 group-hover:opacity-100'
                       }`}
                       style={{ color: rt.pinned ? '#fbbf24' : 'var(--text-muted)' }}
                     >
@@ -150,7 +249,7 @@ export function StackedResultsPane(): React.JSX.Element {
                         e.stopPropagation();
                         handleCloseResultTab(rt.id);
                       }}
-                      className="rounded p-0.5 opacity-55 transition-opacity hover:bg-[var(--bg-hover)] hover:opacity-100"
+                      className="rounded p-0.5 opacity-60 transition-opacity hover:bg-[var(--bg-hover)] hover:opacity-100"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       <X className="h-3 w-3" />
@@ -160,81 +259,32 @@ export function StackedResultsPane(): React.JSX.Element {
               })}
             </div>
           )}
-
-          {resultTabs.length > 0 && !multiDbComparison && (
-            <span
-              className="h-4 w-px shrink-0"
-              style={{ backgroundColor: 'var(--border-hairline)' }}
-            />
-          )}
-
-          {/* Soft segmented pill switcher: Results | Messages */}
-          {!multiDbComparison && (
-            <div
-              className="flex shrink-0 items-center gap-1 rounded-lg p-0.5"
-              style={{ backgroundColor: 'var(--bg-control)' }}
-              role="tablist"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveSubView === 'results'}
-                onClick={() => setTabSubView(activeTab.id, 'results')}
-                className="rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor:
-                    effectiveSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
-                  color:
-                    effectiveSubView === 'results'
-                      ? 'var(--text-primary)'
-                      : 'var(--text-muted)',
-                }}
-              >
-                {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={effectiveSubView === 'messages'}
-                onClick={() => setTabSubView(activeTab.id, 'messages')}
-                className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor:
-                    effectiveSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
-                  color:
-                    errorCount > 0
-                      ? 'var(--status-err)'
-                      : effectiveSubView === 'messages'
-                        ? 'var(--text-primary)'
-                        : 'var(--text-muted)',
-                }}
-              >
-                {t.messagesTab} {result ? `(${result.messages.length})` : ''}
-              </button>
-            </div>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-mono-tabular">
-          {result && (
-            <span className="mr-1.5 hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+        <div className="flex shrink-0 items-center gap-1 text-xs font-mono-tabular">
+          {result && density === 'wide' && (
+            <span className="mr-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
               {result.totalElapsedMs} ms · {result.totalAffectedRows} {t.affectedLabel}
             </span>
           )}
           <button
             type="button"
             onClick={toggleInspectorDrawer}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1 font-sans text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            title={inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}
+            aria-label={inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}
+            className="flex h-[26px] items-center gap-1.5 rounded-md px-2 font-sans text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{
-              backgroundColor: inspectorOpen ? 'var(--accent-soft)' : undefined,
+              backgroundColor: inspectorOpen ? 'var(--accent-soft)' : 'var(--bg-control)',
+              border: `1px solid ${
+                inspectorOpen ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+              }`,
               color: inspectorOpen ? 'var(--accent-text)' : 'var(--text-secondary)',
             }}
           >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">
-              {inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}
-            </span>
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            {density === 'wide' && (
+              <span>{inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}</span>
+            )}
           </button>
 
           <button
@@ -242,9 +292,12 @@ export function StackedResultsPane(): React.JSX.Element {
             onClick={toggleResultsMaximized}
             title={resultsMaximized ? t.resRestoreBtn : t.resMaximizeBtn}
             aria-label={resultsMaximized ? t.resRestoreBtn : t.resMaximizeBtn}
-            className="flex h-6 w-6 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-[26px] w-[26px] items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
             style={{
-              backgroundColor: resultsMaximized ? 'var(--accent-soft)' : undefined,
+              backgroundColor: resultsMaximized ? 'var(--accent-soft)' : 'var(--bg-control)',
+              border: `1px solid ${
+                resultsMaximized ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+              }`,
               color: resultsMaximized ? 'var(--accent-text)' : 'var(--text-muted)',
             }}
           >
@@ -260,8 +313,12 @@ export function StackedResultsPane(): React.JSX.Element {
             onClick={() => setTabResultsHidden(activeTab.id, true)}
             title={`${t.closeResultsBtn} (Ctrl+R)`}
             aria-label={t.closeResultsBtn}
-            className="flex h-6 w-6 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-muted)' }}
+            className="flex h-[26px] w-[26px] items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-muted)',
+            }}
           >
             <X className="h-3.5 w-3.5" />
           </button>
