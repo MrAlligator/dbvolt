@@ -73,6 +73,22 @@ describe('sql-mutations: data grid INSERT / UPDATE / DELETE compiler', () => {
   ];
 
   it('emits DELETE -> UPDATE -> INSERT with dialect-accurate literals (MSSQL N-strings, booleans, NULLs)', () => {
+    const caseMismatchedStmts = buildDataMutationStatements({
+      dialect: 'mssql',
+      schema: 'dbo',
+      table: 'customers',
+      columns: cols,
+      deletes: [],
+      updates: [{ keyValues: { ID: 7 }, changesByCol: { CUSTOMER_NAME: 'CaseOk' } }],
+      inserts: [{ valuesByCol: { CUSTOMER_NAME: 'InsertedOk', IS_ACTIVE: true } }],
+    });
+    expect(caseMismatchedStmts[0]).toBe(
+      "UPDATE [dbo].[customers] SET [customer_name] = N'CaseOk' WHERE [id] = 7;"
+    );
+    expect(caseMismatchedStmts[1]).toBe(
+      "INSERT INTO [dbo].[customers] ([customer_name], [is_active]) VALUES (N'InsertedOk', 1);"
+    );
+
     const stmts = buildDataMutationStatements({
       dialect: 'mssql',
       schema: 'dbo',

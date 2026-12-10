@@ -173,4 +173,80 @@ describe('result-edit-mapper (JOIN-aware lineage & deduplicated SQL compilation)
       })
     ).toMatchObject({ canEdit: false, queryReadOnlyReason: 'group_by' });
   });
+
+  it('guards unloaded u.* wildcards, CTEs, comma-joins, niladic keywords, unknown catalog columns, and bracketed space/hyphen columns', () => {
+    // 1. Unloaded u.* in JOIN must lock ambiguous instead of shifting ur.id onto col 0!
+    const unloadedStar = analyzeEditableQueryTargets({
+      sql: 'SELECT u.*, ur.id, ur.role_name FROM dbo.users u LEFT JOIN dbo.user_role ur ON u.role_id = ur.id',
+      dialect: 'mssql',
+      activeDatabase: 'AppDb',
+      resultColumns: [
+        { name: 'id', dataType: 'int' },
+        { name: 'username', dataType: 'varchar' },
+        { name: 'role_id', dataType: 'int' },
+        { name: 'id', dataType: 'int' },
+        { name: 'role_name', dataType: 'varchar' },
+      ],
+      catalogColumnsByTargetId: {},
+    });
+    expect(unloadedStar.columns.every((c) => c.targetId === null)).toBe(true);
+
+    // 2. CTE query must be read-only (derived_table) even if CTE name shadows a physical table
+    const cteAnalysis = analyzeEditableQueryTargets({
+      sql: 'WITH users AS (SELECT id, COUNT(*) AS c FROM raw_users GROUP BY id) SELECT id, c FROM users',
+      dialect: 'mssql',
+      activeDatabase: 'AppDb',
+      resultColumns: [
+        { name: 'id', dataType: 'int' },
+        { name: 'c', dataType: 'int' },
+      ],
+    });
+    expect(cteAnalysis.canEdit).toBe(false);
+    expect(cteAnalysis.queryReadOnlyReason).toBe('derived_table');
+
+    // 3. Comma-join FROM users u, user_role ur parses both targets instead of single-table alias ','
+    const commaJoin = analyzeEditableQueryTargets({
+      sql: 'SELECT u.id, ur.role_name FROM dbo.users u , dbo.user_role ur WHERE u.role_id = ur.id',
+      dialect: 'mssql',
+      activeDatabase: 'AppDb',
+      resultColumns: [
+        { name: 'id', dataType: 'int' },
+        { name: 'role_name', dataType: 'varchar' },
+      ],
+    });
+    expect(commaJoin.targets).toHaveLength(2);
+    expect(commaJoin.targets[0].alias).toBe('u');
+    expect(commaJoin.targets[1].alias).toBe('ur');
+
+    // 4. Niladic literals (NULL, CURRENT_TIMESTAMP), unknown catalog cols, and bracketed space/hyphen cols
+    const specialCols = analyzeEditableQueryTargets({
+      sql: 'SELECT u.[user-id], u.[First Name] AS full_name, NULL AS deleted_at, CURRENT_TIMESTAMP AS ts, u.ghost_col FROM dbo.users u',
+      dialect: 'mssql',
+      activeDatabase: 'AppDb',
+      resultColumns: [
+        { name: 'user-id', dataType: 'int' },
+        { name: 'full_name', dataType: 'varchar' },
+        { name: 'deleted_at', dataType: 'datetime' },
+        { name: 'ts', dataType: 'datetime' },
+        { name: 'ghost_col', dataType: 'varchar' },
+      ],
+      catalogColumnsByTargetId: {
+        'AppDb.dbo.users::u': [
+          { name: 'user-id', dataType: 'int', isPrimaryKey: true },
+          { name: 'First Name', dataType: 'varchar(80)' },
+        ],
+      },
+    });
+    expect(specialCols.columns[0]).toMatchObject({
+      targetId: 'AppDb.dbo.users::u',
+      dbColumnName: 'user-id',
+    });
+    expect(specialCols.columns[1]).toMatchObject({
+      targetId: 'AppDb.dbo.users::u',
+      dbColumnName: 'First Name',
+    });
+    expect(specialCols.columns[2]).toMatchObject({ targetId: null, readOnlyReason: 'expression' });
+    expect(specialCols.columns[3]).toMatchObject({ targetId: null, readOnlyReason: 'expression' });
+    expect(specialCols.columns[4]).toMatchObject({ targetId: null, readOnlyReason: 'expression' });
+  });
 });

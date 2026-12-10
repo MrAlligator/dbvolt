@@ -94,6 +94,19 @@ export function App(): React.JSX.Element {
       const store = getWorkspaceStore().getState();
       const mod = e.ctrlKey || e.metaKey;
 
+      if (e.key === 'Escape' && store.resultsMaximized) {
+        if (
+          !store.settingsOpen &&
+          !store.connectionModal.open &&
+          !store.vaultSaveModal.open &&
+          !store.fkPeek
+        ) {
+          e.preventDefault();
+          store.toggleResultsMaximized();
+          return;
+        }
+      }
+
       if (e.key === 'F5') {
         e.preventDefault();
         void store.runActiveQuery({ mode: e.shiftKey ? 'all' : 'smart' });

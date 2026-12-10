@@ -249,6 +249,17 @@ export function formatSqlLiteral(
   return `'${escaped}'`;
 }
 
+function findCaseInsensitiveKey(
+  record: Record<string, unknown>,
+  targetCol: string
+): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(record, targetCol)) {
+    return targetCol;
+  }
+  const lower = targetCol.toLowerCase();
+  return Object.keys(record).find((k) => k.toLowerCase() === lower);
+}
+
 function buildKeyWhereClause(
   dialect: DbDialect,
   keyCols: string[],
@@ -257,12 +268,13 @@ function buildKeyWhereClause(
 ): string {
   const parts: string[] = [];
   for (const col of keyCols) {
-    const val = Object.prototype.hasOwnProperty.call(keyValues, col) ? keyValues[col] : null;
+    const actualKey = findCaseInsensitiveKey(keyValues, col);
+    const val = actualKey !== undefined ? keyValues[actualKey] : null;
     const qCol = quoteIdent(dialect, col);
     if (val === null || val === undefined) {
       parts.push(`${qCol} IS NULL`);
     } else {
-      parts.push(`${qCol} = ${formatSqlLiteral(dialect, val, colTypeMap.get(col))}`);
+      parts.push(`${qCol} = ${formatSqlLiteral(dialect, val, colTypeMap.get(col.toLowerCase()))}`);
     }
   }
   return parts.join(' AND ');
@@ -307,8 +319,10 @@ export function buildDataMutationStatements(args: {
   }
 
   const colTypeMap = new Map<string, string>();
+  const canonicalColNameMap = new Map<string, string>();
   for (const col of columns) {
-    colTypeMap.set(col.name, col.dataType);
+    colTypeMap.set(col.name.toLowerCase(), col.dataType);
+    canonicalColNameMap.set(col.name.toLowerCase(), col.name);
   }
 
   const statements: string[] = [];
@@ -322,14 +336,14 @@ export function buildDataMutationStatements(args: {
     const entries = Object.entries(upd.changesByCol);
     if (entries.length === 0) continue;
     const setSql = entries
-      .map(
-        ([colName, val]) =>
-          `${quoteIdent(dialect, colName)} = ${formatSqlLiteral(
-            dialect,
-            val,
-            colTypeMap.get(colName)
-          )}`
-      )
+      .map(([rawColName, val]) => {
+        const canonicalName = canonicalColNameMap.get(rawColName.toLowerCase()) ?? rawColName;
+        return `${quoteIdent(dialect, canonicalName)} = ${formatSqlLiteral(
+          dialect,
+          val,
+          colTypeMap.get(rawColName.toLowerCase())
+        )}`;
+      })
       .join(', ');
     const whereSql = buildKeyWhereClause(dialect, keyCols, upd.keyValues, colTypeMap);
     statements.push(`UPDATE ${qualified} SET ${setSql} WHERE ${whereSql};`);
@@ -338,8 +352,8 @@ export function buildDataMutationStatements(args: {
   for (const ins of inserts) {
     const definedCols = columns.filter((col) => {
       if (col.isComputed) return false;
-      const val = ins.valuesByCol[col.name];
-      return val !== undefined;
+      const actualKey = findCaseInsensitiveKey(ins.valuesByCol, col.name);
+      return actualKey !== undefined && ins.valuesByCol[actualKey] !== undefined;
     });
 
     if (definedCols.length === 0) {
@@ -353,9 +367,11 @@ export function buildDataMutationStatements(args: {
 
     const colNamesSql = definedCols.map((c) => quoteIdent(dialect, c.name)).join(', ');
     const valsSql = definedCols
-      .map((c) =>
-        formatSqlLiteral(dialect, ins.valuesByCol[c.name] ?? null, c.dataType)
-      )
+      .map((c) => {
+        const actualKey = findCaseInsensitiveKey(ins.valuesByCol, c.name);
+        const rawVal = actualKey !== undefined ? ins.valuesByCol[actualKey] : null;
+        return formatSqlLiteral(dialect, rawVal ?? null, c.dataType);
+      })
       .join(', ');
     statements.push(`INSERT INTO ${qualified} (${colNamesSql}) VALUES (${valsSql});`);
   }

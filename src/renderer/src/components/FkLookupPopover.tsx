@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Link2, Loader2, Search } from 'lucide-react';
 import type {
@@ -48,6 +48,13 @@ function pickBestLabelColIndex(columns: ColumnMeta[], fkColIdx: number): number 
   return columns.findIndex((_, idx) => idx !== fkColIdx);
 }
 
+function resolveDefaultFkSchema(dialect: DbDialect, database: string): string {
+  if (dialect === 'mssql') return 'dbo';
+  if (dialect === 'postgres') return 'public';
+  if (dialect === 'sqlite') return 'main';
+  return database;
+}
+
 export function FkLookupPopover({
   open,
   anchorRect,
@@ -58,11 +65,39 @@ export function FkLookupPopover({
   currentText,
   t,
   onSelectValue,
+  onClose,
 }: FkLookupPopoverProps): React.JSX.Element | null {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [columns, setColumns] = useState<ColumnMeta[]>([]);
   const [rows, setRows] = useState<CellValue[][]>([]);
   const [localSearch, setLocalSearch] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent): void => {
+      const target = e.target as HTMLElement | null;
+      if (
+        popoverRef.current?.contains(target) ||
+        target?.closest?.('[data-dbvolt-cell-editor="true"]')
+      ) {
+        return;
+      }
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose, open]);
 
   useEffect(() => {
     if (!open || !connectionId || !database) return;
@@ -73,7 +108,7 @@ export function FkLookupPopover({
     void fetchObjectDataWithFallback(window.dbvolt, dialect, {
       connectionId,
       database,
-      schema: fk.referencedSchema || (dialect === 'mssql' ? 'dbo' : 'public'),
+      schema: fk.referencedSchema || resolveDefaultFkSchema(dialect, database),
       table: fk.referencedTable,
       page: 1,
       pageSize: 80,
@@ -144,10 +179,11 @@ export function FkLookupPopover({
 
   return createPortal(
     <div
+      ref={popoverRef}
+      data-dbvolt-fk-popover="true"
       role="listbox"
       aria-label={`Foreign key options from ${fk.referencedTable}`}
       onMouseDown={(e) => {
-        // Prevent blurring the active cell input when clicking inside the FK picker
         if ((e.target as HTMLElement).tagName !== 'INPUT') {
           e.preventDefault();
         }
@@ -189,6 +225,15 @@ export function FkLookupPopover({
           type="text"
           value={localSearch}
           onChange={(e) => setLocalSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && items.length > 0) {
+              e.preventDefault();
+              onSelectValue(items[0].keyStr);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              onClose();
+            }
+          }}
           placeholder={t.resFkLookupPlaceholder}
           className="min-w-0 flex-1 bg-transparent text-[11px] focus:outline-none"
           style={{ color: 'var(--text-primary)' }}

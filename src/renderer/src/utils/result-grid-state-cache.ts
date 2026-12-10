@@ -27,6 +27,15 @@ export interface ResultGridPersistedState {
 
 const MAX_RESULT_GRID_CACHE_ENTRIES = 60;
 const gridCache = new Map<string, ResultGridPersistedState>();
+const lockedGeneratedRowRefs = new WeakSet<CellValue[]>();
+
+export function markRowLockedGeneratedKey(row: CellValue[]): void {
+  lockedGeneratedRowRefs.add(row);
+}
+
+export function isRowLockedGeneratedKey(row: CellValue[] | undefined): boolean {
+  return row ? lockedGeneratedRowRefs.has(row) : false;
+}
 
 export function buildResultGridCacheKey(
   tabId: string,

@@ -327,35 +327,134 @@ type ParsedProjectionItem =
   | { kind: 'column'; qualifier: string | null; dbCol: string; alias: string | null }
   | { kind: 'expression' };
 
+const NILADIC_SQL_KEYWORDS = new Set([
+  'NULL',
+  'TRUE',
+  'FALSE',
+  'CURRENT_TIMESTAMP',
+  'CURRENT_DATE',
+  'CURRENT_TIME',
+  'CURRENT_USER',
+  'SESSION_USER',
+  'SYSTEM_USER',
+  'USER',
+  'LOCALTIME',
+  'LOCALTIMESTAMP',
+  'SYSDATE',
+  'SYSDATETIME',
+  'GETDATE',
+]);
+
+function tokenizeTopLevelProjectionAtoms(input: string): string[] {
+  const atoms: string[] = [];
+  let cur = '';
+  let depth = 0;
+  let i = 0;
+  const s = input.trim();
+
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch;
+      cur += ch;
+      i++;
+      while (i < s.length) {
+        cur += s[i];
+        if (s[i] === close) {
+          if (s[i + 1] === close) {
+            cur += s[i + 1];
+            i += 2;
+          } else {
+            i++;
+            break;
+          }
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      cur += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+      i++;
+      continue;
+    }
+    if (depth === 0 && /\s/.test(ch)) {
+      if (cur) {
+        atoms.push(cur);
+        cur = '';
+      }
+      i++;
+      continue;
+    }
+    cur += ch;
+    i++;
+  }
+  if (cur) atoms.push(cur);
+  return atoms;
+}
+
+function maskQuotedIdentifiers(raw: string): string {
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '[' || ch === '"' || ch === '`') {
+      const close = ch === '[' ? ']' : ch;
+      out += 'Q';
+      i++;
+      while (i < raw.length) {
+        if (raw[i] === close) {
+          if (raw[i + 1] === close) i += 2;
+          else {
+            i++;
+            break;
+          }
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function parseProjectionItem(rawItem: string): ParsedProjectionItem {
   const trimmed = rawItem.trim();
   if (trimmed === '*') {
     return { kind: 'star_all' };
   }
 
-  // Strip trailing `[AS] alias` if present at top level
   let exprPart = trimmed;
   let alias: string | null = null;
 
-  const words = scanTopWords(trimmed);
-  const asTok = [...words].reverse().find((w) => w.upper === 'AS');
-  if (asTok) {
-    exprPart = trimmed.slice(0, asTok.index).trim();
-    alias = unquotePart(trimmed.slice(asTok.end).trim()) || null;
-  } else {
-    // Check implicit trailing alias: `<ident_or_expr> <alias>` (only when no operator separates them)
-    const spaceMatch = trimmed.match(/^([\s\S]+?)\s+([[\]"`A-Za-z_][[\]"`A-Za-z0-9_$]*)$/);
-    if (spaceMatch) {
-      const lhs = spaceMatch[1].trim();
-      const rhs = unquotePart(spaceMatch[2].trim());
-      if (
-        !/[+\-*/=<>|,]$/.test(lhs) &&
-        !/^(AND|OR|NOT|IS|NULL|ASC|DESC|END)$/i.test(rhs) &&
-        !/^(CASE|CAST|DISTINCT|TOP)$/i.test(lhs)
-      ) {
-        exprPart = lhs;
-        alias = rhs;
-      }
+  const atoms = tokenizeTopLevelProjectionAtoms(trimmed);
+  if (atoms.length >= 3 && atoms[atoms.length - 2].toUpperCase() === 'AS') {
+    alias = unquotePart(atoms[atoms.length - 1]) || null;
+    exprPart = atoms.slice(0, -2).join(' ').trim();
+  } else if (atoms.length === 2) {
+    const lhs = atoms[0];
+    const rhsRaw = atoms[1];
+    const rhs = unquotePart(rhsRaw);
+    const maskedLhs = maskQuotedIdentifiers(lhs);
+    if (
+      !/[+\-*/=<>|,]$/.test(maskedLhs) &&
+      !/^[+\-*/=<>|,]/.test(maskQuotedIdentifiers(rhsRaw)) &&
+      !/^(AND|OR|NOT|IS|NULL|ASC|DESC|END)$/i.test(rhs) &&
+      !/^(CASE|CAST|DISTINCT|TOP)$/i.test(lhs)
+    ) {
+      exprPart = lhs;
+      alias = rhs;
     }
   }
 
@@ -367,20 +466,50 @@ function parseProjectionItem(rawItem: string): ParsedProjectionItem {
     }
   }
 
-  // Reject function calls, arithmetic, literals, parens, CASE expressions
-  if (/[()+\-*/'%]/.test(exprPart) || /^\d/.test(exprPart) || /\s/.test(exprPart)) {
+  const maskedExpr = maskQuotedIdentifiers(exprPart);
+  // Reject function calls, arithmetic, string literals, parens, numeric literals, or remaining whitespace
+  if (/[()+\-*/'%]/.test(maskedExpr) || /^\d/.test(maskedExpr) || /\s/.test(maskedExpr)) {
     return { kind: 'expression' };
   }
 
-  const colParts = splitQualifiedPath(exprPart);
-  if (colParts.length === 1) {
-    return { kind: 'column', qualifier: null, dbCol: colParts[0], alias };
+  const rawSegments: string[] = [];
+  let seg = '';
+  for (let i = 0; i < exprPart.length; i++) {
+    const ch = exprPart[i];
+    if (ch === '[' || ch === '"' || ch === '`') {
+      const close = ch === '[' ? ']' : ch;
+      seg += ch;
+      i++;
+      while (i < exprPart.length) {
+        seg += exprPart[i];
+        if (exprPart[i] === close) break;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '.') {
+      rawSegments.push(seg.trim());
+      seg = '';
+      continue;
+    }
+    seg += ch;
   }
-  if (colParts.length >= 2) {
+  if (seg.trim()) rawSegments.push(seg.trim());
+
+  if (rawSegments.length === 1) {
+    const rawSingle = rawSegments[0];
+    const unquoted = unquotePart(rawSingle);
+    const wasQuoted = unquoted !== rawSingle;
+    if (!wasQuoted && NILADIC_SQL_KEYWORDS.has(unquoted.toUpperCase())) {
+      return { kind: 'expression' };
+    }
+    return { kind: 'column', qualifier: null, dbCol: unquoted, alias };
+  }
+  if (rawSegments.length >= 2) {
     return {
       kind: 'column',
-      qualifier: colParts[colParts.length - 2],
-      dbCol: colParts[colParts.length - 1],
+      qualifier: unquotePart(rawSegments[rawSegments.length - 2]),
+      dbCol: unquotePart(rawSegments[rawSegments.length - 1]),
       alias,
     };
   }
@@ -424,9 +553,17 @@ export function analyzeEditableQueryTargets(args: {
     };
   }
 
-  // Find leading SELECT (skip CTE `WITH name AS (...) SELECT` only if top-level SELECT follows)
-  const selectIdx = words.findIndex((w) => w.upper === 'SELECT');
-  if (selectIdx < 0 || (words[0].upper !== 'SELECT' && words[0].upper !== 'WITH')) {
+  // CTEs (`WITH cte AS (...) SELECT ...`) are derived queries -> mark read-only per Spec §2 Goal 4
+  if (words[0].upper === 'WITH') {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'derived_table',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  if (words[0].upper !== 'SELECT') {
     return {
       canEdit: false,
       queryReadOnlyReason: 'non_select',
@@ -435,8 +572,8 @@ export function analyzeEditableQueryTargets(args: {
     };
   }
 
-  const selectTok = words[selectIdx];
-  const postSelectWords = words.slice(selectIdx + 1);
+  const selectTok = words[0];
+  const postSelectWords = words.slice(1);
 
   if (
     postSelectWords.some((w) =>
@@ -537,25 +674,29 @@ export function analyzeEditableQueryTargets(args: {
     const onWord = bodyWords.find((bw) => bw.upper === 'ON' || bw.upper === 'USING');
     const refText = onWord ? rawBody.slice(0, onWord.index).trim() : rawBody;
 
-    const parsedTarget = parseTableClauseTarget(
-      refText,
-      dialect,
-      activeDatabase,
-      cur.kind === 'FROM',
-      cur.outer
-    );
-    if (!parsedTarget) {
-      return {
-        canEdit: false,
-        queryReadOnlyReason: 'derived_table',
-        targets: [],
-        columns: emptyCols('expression'),
-      };
+    // Support comma-separated tables (e.g. `FROM users u, user_role ur`) as inner-joined targets
+    const commaRefs = splitTopLevelCommas(refText);
+    for (let cIdx = 0; cIdx < commaRefs.length; cIdx++) {
+      const parsedTarget = parseTableClauseTarget(
+        commaRefs[cIdx],
+        dialect,
+        activeDatabase,
+        cur.kind === 'FROM' && cIdx === 0,
+        cur.outer && cIdx === 0
+      );
+      if (!parsedTarget) {
+        return {
+          canEdit: false,
+          queryReadOnlyReason: 'derived_table',
+          targets: [],
+          columns: emptyCols('expression'),
+        };
+      }
+      if (viewTargetIds?.has(parsedTarget.id)) {
+        parsedTarget.readOnlyReason = 'view';
+      }
+      targets.push(parsedTarget);
     }
-    if (viewTargetIds?.has(parsedTarget.id)) {
-      parsedTarget.readOnlyReason = 'view';
-    }
-    targets.push(parsedTarget);
   }
 
   const findTargetByQualifier = (qual: string): EditableTableTarget | null => {
@@ -575,6 +716,7 @@ export function analyzeEditableQueryTargets(args: {
     dbCol: string | null;
     reason?: ResultColumnLineage['readOnlyReason'];
   }> = [];
+  let hasUnresolvedWildcard = false;
 
   for (const item of projItems) {
     if (item.kind === 'star_all') {
@@ -589,8 +731,8 @@ export function analyzeEditableQueryTargets(args: {
               reason: c.isComputed ? 'computed' : t0.readOnlyReason,
             });
           }
-        } else {
-          // Single-table SELECT * before catalog finishes loading: map 1-to-1 to resultColumns
+        } else if (projItems.length === 1) {
+          // Pure `SELECT * FROM single_table` before catalog finishes loading: safe 1-to-1
           for (const rc of resultColumns) {
             expandedSpecs.push({
               target: t0,
@@ -598,6 +740,8 @@ export function analyzeEditableQueryTargets(args: {
               reason: rc.isComputed ? 'computed' : t0.readOnlyReason,
             });
           }
+        } else {
+          hasUnresolvedWildcard = true;
         }
       } else {
         const allCatsLoaded = targets.every(
@@ -614,10 +758,7 @@ export function analyzeEditableQueryTargets(args: {
             }
           }
         } else {
-          // Wait until catalogs finish loading before attributing multi-table `*`
-          for (let k = 0; k < resultColumns.length; k++) {
-            expandedSpecs.push({ target: null, dbCol: null, reason: 'ambiguous' });
-          }
+          hasUnresolvedWildcard = true;
         }
       }
     } else if (item.kind === 'star_qualifier') {
@@ -631,7 +772,7 @@ export function analyzeEditableQueryTargets(args: {
             reason: c.isComputed ? 'computed' : t.readOnlyReason,
           });
         }
-      } else if (t && targets.length === 1) {
+      } else if (t && targets.length === 1 && projItems.length === 1) {
         for (const rc of resultColumns) {
           expandedSpecs.push({
             target: t,
@@ -639,6 +780,8 @@ export function analyzeEditableQueryTargets(args: {
             reason: rc.isComputed ? 'computed' : t.readOnlyReason,
           });
         }
+      } else {
+        hasUnresolvedWildcard = true;
       }
     } else if (item.kind === 'column') {
       if (item.qualifier) {
@@ -646,27 +789,36 @@ export function analyzeEditableQueryTargets(args: {
         if (!t) {
           expandedSpecs.push({ target: null, dbCol: null, reason: 'ambiguous' });
         } else {
-          const catCol = (catalogColumnsByTargetId[t.id] ?? []).find(
+          const catList = catalogColumnsByTargetId[t.id];
+          const catCol = catList?.find(
             (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
           );
-          expandedSpecs.push({
-            target: t,
-            dbCol: catCol?.name ?? item.dbCol,
-            reason: catCol?.isComputed ? 'computed' : t.readOnlyReason,
-          });
+          if (catList && catList.length > 0 && !catCol) {
+            expandedSpecs.push({ target: null, dbCol: null, reason: 'expression' });
+          } else {
+            expandedSpecs.push({
+              target: t,
+              dbCol: catCol?.name ?? item.dbCol,
+              reason: catCol?.isComputed ? 'computed' : t.readOnlyReason,
+            });
+          }
         }
       } else if (targets.length === 1) {
         const t0 = targets[0];
-        const catCol = (catalogColumnsByTargetId[t0.id] ?? []).find(
+        const catList = catalogColumnsByTargetId[t0.id];
+        const catCol = catList?.find(
           (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
         );
-        expandedSpecs.push({
-          target: t0,
-          dbCol: catCol?.name ?? item.dbCol,
-          reason: catCol?.isComputed ? 'computed' : t0.readOnlyReason,
-        });
+        if (catList && catList.length > 0 && !catCol) {
+          expandedSpecs.push({ target: null, dbCol: null, reason: 'expression' });
+        } else {
+          expandedSpecs.push({
+            target: t0,
+            dbCol: catCol?.name ?? item.dbCol,
+            reason: catCol?.isComputed ? 'computed' : t0.readOnlyReason,
+          });
+        }
       } else {
-        // Unqualified column in JOIN query: check which catalog table uniquely owns it
         const owners = targets.filter((t) =>
           (catalogColumnsByTargetId[t.id] ?? []).some(
             (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
@@ -689,6 +841,15 @@ export function analyzeEditableQueryTargets(args: {
     } else {
       expandedSpecs.push({ target: null, dbCol: null, reason: 'expression' });
     }
+  }
+
+  // Safety invariant: never align projections if wildcards are unloaded or column counts diverge
+  if (hasUnresolvedWildcard || expandedSpecs.length !== resultColumns.length) {
+    return {
+      canEdit: targets.some((t) => !t.readOnlyReason),
+      targets,
+      columns: emptyCols('ambiguous'),
+    };
   }
 
   const columns: ResultColumnLineage[] = resultColumns.map((rc, idx) => {

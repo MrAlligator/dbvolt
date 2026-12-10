@@ -61,6 +61,8 @@ import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
 import {
   buildResultGridCacheKey,
   getResultGridState,
+  isRowLockedGeneratedKey,
+  markRowLockedGeneratedKey,
   setResultGridState,
   type StagedResultInsertRow,
   type StagedTargetUpdateEntry,
@@ -72,6 +74,17 @@ import { ResultExportMenu } from './ResultExportMenu';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
 const GUTTER_WIDTH = 52;
+
+function findCaseInsensitiveKey<T>(
+  record: Record<string, T>,
+  targetCol: string
+): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(record, targetCol)) {
+    return targetCol;
+  }
+  const lower = targetCol.toLowerCase();
+  return Object.keys(record).find((k) => k.toLowerCase() === lower);
+}
 
 function parseInputToCellValue(rawText: string, dataType: string): CellValue {
   const dt = (dataType || '').toLowerCase();
@@ -177,6 +190,8 @@ export function SmartResultGrid({
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
 
   const loadColumns = useWorkspaceStore((s) => s.loadColumns);
+  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
+  const schemaBundleLoading = useWorkspaceStore((s) => s.schemaBundleLoading);
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -220,9 +235,6 @@ export function SmartResultGrid({
   >(() => initialCached?.stagedDeletesByTarget ?? {});
   const [stagedInserts, setStagedInserts] = useState<StagedResultInsertRow[]>(
     () => initialCached?.stagedInserts ?? []
-  );
-  const [lockedInsertedRowIndices, setLockedInsertedRowIndices] = useState<number[]>(
-    () => initialCached?.lockedInsertedRowIndices ?? []
   );
 
   // Selection & inline editing state
@@ -287,13 +299,11 @@ export function SmartResultGrid({
       stagedUpdatesByTarget,
       stagedDeletesByTarget,
       stagedInserts,
-      lockedInsertedRowIndices,
     });
   }, [
     cacheKey,
     customWidths,
     hiddenColIndices,
-    lockedInsertedRowIndices,
     pinnedColIndices,
     quickFilter,
     selectedTargetId,
@@ -349,8 +359,21 @@ export function SmartResultGrid({
       if (!columnsByTable[tblKey]) {
         void loadColumns(connectionId, dbName, tgt.schema, tgt.table);
       }
+      const bundleKey = `${connectionId}::${dbName}`;
+      if (!schemaBundles[bundleKey] && !schemaBundleLoading[bundleKey]) {
+        void loadSchemaBundle(connectionId, dbName);
+      }
     }
-  }, [columnsByTable, connectionId, effectiveDb, loadColumns, preliminaryAnalysis.targets]);
+  }, [
+    columnsByTable,
+    connectionId,
+    effectiveDb,
+    loadColumns,
+    loadSchemaBundle,
+    preliminaryAnalysis.targets,
+    schemaBundleLoading,
+    schemaBundles,
+  ]);
 
   const { catalogByTargetId, viewTargetIds } = useMemo(() => {
     const byTarget: Record<string, ColumnMeta[]> = {};
@@ -523,17 +546,11 @@ export function SmartResultGrid({
     [deferredFilter, enrichedColumns, orderedVisibleColIndices, resultSet.rows, sort]
   );
 
-  // Precompute PK signature per original row for activeTarget
-  const lockedRowSet = useMemo(
-    () => new Set(lockedInsertedRowIndices),
-    [lockedInsertedRowIndices]
-  );
-
   const pkSigByOrigRow = useMemo(() => {
     const map = new Map<number, { signature: string; keyValues: Record<string, CellValue> }>();
     if (!activeTarget || effectiveKeyDbCols.length === 0) return map;
     for (let rIdx = 0; rIdx < resultSet.rows.length; rIdx++) {
-      if (lockedRowSet.has(rIdx)) continue;
+      if (isRowLockedGeneratedKey(resultSet.rows[rIdx])) continue;
       const sig = computeRowPkSignature({
         row: resultSet.rows[rIdx],
         targetId: activeTarget.id,
@@ -549,7 +566,6 @@ export function SmartResultGrid({
     editAnalysis.columns,
     effectiveKeyDbCols,
     formalPkMode,
-    lockedRowSet,
     resultSet.rows,
   ]);
 
@@ -571,15 +587,15 @@ export function SmartResultGrid({
       const sigInfo = pkSigByOrigRow.get(origRowIdx);
       if (!sigInfo) return { val: origVal, isEdited: false, origVal };
       const upd = activeTargetUpdates[sigInfo.signature];
-      if (
-        upd &&
-        Object.prototype.hasOwnProperty.call(upd.changesByDbCol, lin.dbColumnName)
-      ) {
-        return {
-          val: upd.changesByDbCol[lin.dbColumnName],
-          isEdited: true,
-          origVal,
-        };
+      if (upd) {
+        const matchedKey = findCaseInsensitiveKey(upd.changesByDbCol, lin.dbColumnName);
+        if (matchedKey !== undefined) {
+          return {
+            val: upd.changesByDbCol[matchedKey],
+            isEdited: true,
+            origVal,
+          };
+        }
       }
       return { val: origVal, isEdited: false, origVal };
     },
@@ -648,7 +664,7 @@ export function SmartResultGrid({
   const isCellEditable = useCallback(
     (origRowIdx: number, colIdx: number): boolean => {
       if (!canMutateTargetRows || !activeTarget) return false;
-      if (lockedRowSet.has(origRowIdx)) return false;
+      if (isRowLockedGeneratedKey(resultSet.rows[origRowIdx])) return false;
       const sigInfo = pkSigByOrigRow.get(origRowIdx);
       if (!sigInfo || activeTargetDeletes[sigInfo.signature]) return false;
       const lin = editAnalysis.columns[colIdx];
@@ -664,8 +680,8 @@ export function SmartResultGrid({
       canMutateTargetRows,
       editAnalysis.columns,
       enrichedColumns,
-      lockedRowSet,
       pkSigByOrigRow,
+      resultSet.rows,
     ]
   );
 
@@ -684,6 +700,10 @@ export function SmartResultGrid({
           changesByDbCol: {},
         };
         const nextChanges = { ...curEntry.changesByDbCol };
+        const existingKey = findCaseInsensitiveKey(nextChanges, dbColName);
+        if (existingKey && existingKey !== dbColName) {
+          delete nextChanges[existingKey];
+        }
         if (nextVal === origVal) {
           delete nextChanges[dbColName];
         } else {
@@ -852,7 +872,7 @@ export function SmartResultGrid({
     }
     if (!focusCell || !activeTarget || !canMutateTargetRows) return;
     const origRowIdx = filteredRowIndices[focusCell.displayRowIdx];
-    if (origRowIdx === undefined || lockedRowSet.has(origRowIdx)) return;
+    if (origRowIdx === undefined || isRowLockedGeneratedKey(resultSet.rows[origRowIdx])) return;
     const sigInfo = pkSigByOrigRow.get(origRowIdx);
     if (!sigInfo) return;
 
@@ -946,11 +966,21 @@ export function SmartResultGrid({
     const targetDb = activeTarget.database || effectiveDb;
 
     if (hasOpenTransaction) {
-      // [Builder Call 2] Execute inside active tab's pinned session to avoid self-deadlocks!
+      if (
+        dialect === 'postgres' &&
+        activeTarget.database &&
+        database &&
+        activeTarget.database.toLowerCase() !== database.toLowerCase()
+      ) {
+        throw new Error(
+          `Cannot apply cross-database changes to "${activeTarget.database}" inside an open PostgreSQL transaction on "${database}".`
+        );
+      }
+      // [Builder Call 2] Execute inside active tab's pinned session (passing tab's own database so SessionManager never rolls back or runs unintended USE)
       const res = await window.dbvolt.query.execute({
         tabId,
         connectionId,
-        database: targetDb || undefined,
+        database: database || undefined,
         sql: previewStatements.join('\n'),
         rowLimit: null,
       });
@@ -972,13 +1002,20 @@ export function SmartResultGrid({
     const updatesSnap = activeTargetUpdates;
     const deletesSnap = activeTargetDeletes;
     const insertsSnap = isSingleTableQuery ? [...stagedInserts].reverse() : [];
-    const newlyLockedOffsets: number[] = [];
 
     patchTabResultSet(tabId, resultTabId, resultSet.index, (prevRs) => {
       const nextRows: CellValue[][] = [];
 
       for (let rIdx = 0; rIdx < prevRs.rows.length; rIdx++) {
-        const rowCopy = [...prevRs.rows[rIdx]];
+        const origRowRef = prevRs.rows[rIdx];
+        const wasLockedGen = isRowLockedGeneratedKey(origRowRef);
+        const rowCopy = [...origRowRef];
+        if (wasLockedGen) {
+          markRowLockedGeneratedKey(rowCopy);
+          nextRows.push(rowCopy);
+          continue;
+        }
+
         const sigInfo = computeRowPkSignature({
           row: rowCopy,
           targetId: targetSnap.id,
@@ -988,8 +1025,8 @@ export function SmartResultGrid({
         });
 
         if (sigInfo && deletesSnap[sigInfo.signature]) {
-          if (isSingleTableQuery || targetSnap.isPrimaryFrom) {
-            // Remove deleted base row
+          if (isSingleTableQuery || targetSnap.isPrimaryFrom || !targetSnap.isOuterJoined) {
+            // Remove deleted base or INNER JOINed row
             continue;
           }
           // Outer-joined secondary target deleted: null out its projected columns
@@ -1005,12 +1042,11 @@ export function SmartResultGrid({
         if (sigInfo && updatesSnap[sigInfo.signature]) {
           const patchMap = updatesSnap[sigInfo.signature].changesByDbCol;
           for (const cl of editAnalysis.columns) {
-            if (
-              cl.targetId === targetSnap.id &&
-              cl.dbColumnName &&
-              Object.prototype.hasOwnProperty.call(patchMap, cl.dbColumnName)
-            ) {
-              rowCopy[cl.colIdx] = patchMap[cl.dbColumnName];
+            if (cl.targetId === targetSnap.id && cl.dbColumnName) {
+              const matchedKey = findCaseInsensitiveKey(patchMap, cl.dbColumnName);
+              if (matchedKey !== undefined) {
+                rowCopy[cl.colIdx] = patchMap[matchedKey];
+              }
             }
           }
         }
@@ -1023,7 +1059,8 @@ export function SmartResultGrid({
           const lin = editAnalysis.columns[cIdx];
           const colMeta = enrichedColumns[cIdx];
           if (!lin?.dbColumnName) return null;
-          const explicit = ins.valuesByDbCol[lin.dbColumnName];
+          const matchedKey = findCaseInsensitiveKey(ins.valuesByDbCol, lin.dbColumnName);
+          const explicit = matchedKey !== undefined ? ins.valuesByDbCol[matchedKey] : undefined;
           if (explicit !== undefined) return explicit;
           if (colMeta?.isPrimaryKey || colMeta?.isAutoIncrement) {
             missingGeneratedKey = true;
@@ -1031,7 +1068,7 @@ export function SmartResultGrid({
           return null;
         });
         if (missingGeneratedKey) {
-          newlyLockedOffsets.push(nextRows.length);
+          markRowLockedGeneratedKey(newRow);
         }
         nextRows.push(newRow);
       }
@@ -1042,9 +1079,6 @@ export function SmartResultGrid({
       };
     });
 
-    if (newlyLockedOffsets.length > 0) {
-      setLockedInsertedRowIndices((prev) => [...prev, ...newlyLockedOffsets]);
-    }
     handleDiscardTargetChanges();
   };
 
@@ -1370,21 +1404,20 @@ export function SmartResultGrid({
                   </div>
                 )}
 
-                {isSingleTableQuery && (
-                  <button
-                    type="button"
-                    onClick={handleAddRow}
-                    title={t.objAddRow}
-                    className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-                    style={{
-                      border: '1px solid var(--border-hairline)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <Plus className="h-3 w-3" style={{ color: 'var(--btn-run-fg)' }} />
-                    <span className="hidden xl:inline">{t.objAddRow}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={!isSingleTableQuery}
+                  onClick={handleAddRow}
+                  title={isSingleTableQuery ? t.objAddRow : t.resAddRowSingleTableHint}
+                  className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                  style={{
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Plus className="h-3 w-3" style={{ color: 'var(--btn-run-fg)' }} />
+                  <span className="hidden xl:inline">{t.objAddRow}</span>
+                </button>
 
                 {canMutateTargetRows && (
                   <button
@@ -1402,9 +1435,15 @@ export function SmartResultGrid({
                   </button>
                 )}
               </>
-            ) : editAnalysis.queryReadOnlyReason && editAnalysis.queryReadOnlyReason !== 'non_select' ? (
+            ) : editAnalysis.targets.some((tgt) => tgt.readOnlyReason === 'view') ||
+              (editAnalysis.queryReadOnlyReason &&
+                editAnalysis.queryReadOnlyReason !== 'non_select') ? (
               <span
-                title={t.resReadOnlyGroupReason}
+                title={
+                  editAnalysis.targets.some((tgt) => tgt.readOnlyReason === 'view')
+                    ? t.objViewReadOnlyBanner
+                    : t.resReadOnlyGroupReason
+                }
                 className="flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px]"
                 style={{
                   backgroundColor: 'var(--bg-control)',
@@ -1814,11 +1853,12 @@ export function SmartResultGrid({
                       const lin = editAnalysis.columns[colIdx];
                       const dbCol = lin?.dbColumnName ?? colMeta.name;
                       const colWidth = getColWidth(colIdx);
-                      const hasVal = Object.prototype.hasOwnProperty.call(
-                        draft.valuesByDbCol,
-                        dbCol
-                      );
-                      const val = draft.valuesByDbCol[dbCol] ?? null;
+                      const pinnedLeft = pinnedLeftOffsets.get(colIdx);
+                      const isPinned = pinnedLeft !== undefined;
+                      const matchedKey = findCaseInsensitiveKey(draft.valuesByDbCol, dbCol);
+                      const hasVal =
+                        matchedKey !== undefined && draft.valuesByDbCol[matchedKey] !== undefined;
+                      const val = matchedKey !== undefined ? draft.valuesByDbCol[matchedKey] ?? null : null;
                       const isEditing =
                         editingState?.kind === 'insert' &&
                         editingState.tempId === draft.tempId &&
@@ -1841,11 +1881,30 @@ export function SmartResultGrid({
                           className="flex h-full shrink-0 items-center border-r px-2.5"
                           style={{
                             width: `${colWidth}px`,
-                            borderColor: 'var(--border-hairline)',
+                            position: isPinned ? 'sticky' : 'relative',
+                            left: isPinned ? `${pinnedLeft}px` : undefined,
+                            zIndex: isPinned ? 12 : undefined,
+                            backgroundColor: isPinned ? 'var(--bg-panel)' : undefined,
+                            borderColor: isPinned
+                              ? 'var(--border-strong)'
+                              : 'var(--border-hairline)',
                           }}
                         >
                           {isEditing ? (
-                            <div className="flex w-full items-center gap-1">
+                            <div
+                              data-dbvolt-cell-editor="true"
+                              ref={(el) => {
+                                if (el && !editingState.anchorRect) {
+                                  const rect = el.getBoundingClientRect();
+                                  setEditingState((prev) =>
+                                    prev && !prev.anchorRect
+                                      ? { ...prev, anchorRect: rect }
+                                      : prev
+                                  );
+                                }
+                              }}
+                              className="flex w-full items-center gap-1"
+                            >
                               <input
                                 type="text"
                                 autoFocus
@@ -1862,7 +1921,16 @@ export function SmartResultGrid({
                                     setEditingState(null);
                                   }
                                 }}
-                                onBlur={() => commitActiveEdit()}
+                                onBlur={(e) => {
+                                  if (
+                                    (e.relatedTarget as HTMLElement | null)?.closest?.(
+                                      '[data-dbvolt-fk-popover="true"]'
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  commitActiveEdit();
+                                }}
                                 className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
                                 style={{
                                   backgroundColor: 'var(--bg-control)',
@@ -1932,7 +2000,9 @@ export function SmartResultGrid({
                   );
                   const isRowFocused = focusCell?.displayRowIdx === displayRowIdx;
                   const isZebra = displayRowIdx % 2 === 1;
-                  const isGeneratedLocked = lockedRowSet.has(origRowIdx);
+                  const isGeneratedLocked = isRowLockedGeneratedKey(
+                    resultSet.rows[origRowIdx]
+                  );
 
                   const baseRowBg = isDeleted
                     ? 'rgba(226, 108, 132, 0.12)'
@@ -2113,7 +2183,20 @@ export function SmartResultGrid({
                             }}
                           >
                             {isEditing ? (
-                              <div className="flex w-full items-center gap-1">
+                              <div
+                                data-dbvolt-cell-editor="true"
+                                ref={(el) => {
+                                  if (el && !editingState.anchorRect) {
+                                    const rect = el.getBoundingClientRect();
+                                    setEditingState((prev) =>
+                                      prev && !prev.anchorRect
+                                        ? { ...prev, anchorRect: rect }
+                                        : prev
+                                    );
+                                  }
+                                }}
+                                className="flex w-full items-center gap-1"
+                              >
                                 <input
                                   type="text"
                                   autoFocus
@@ -2133,7 +2216,16 @@ export function SmartResultGrid({
                                       setEditingState(null);
                                     }
                                   }}
-                                  onBlur={() => commitActiveEdit()}
+                                  onBlur={(e) => {
+                                    if (
+                                      (e.relatedTarget as HTMLElement | null)?.closest?.(
+                                        '[data-dbvolt-fk-popover="true"]'
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    commitActiveEdit();
+                                  }}
                                   className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
                                   style={{
                                     backgroundColor: 'var(--bg-control)',

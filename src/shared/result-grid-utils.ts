@@ -229,8 +229,9 @@ export function filterAndSortResultRows(
       const needle = colOpMatch[3].trim().toLowerCase();
       for (let i = 0; i < rows.length; i++) {
         const val = rows[i][matchedColIdx];
-        const text = val === null || val === undefined ? 'null' : String(val).toLowerCase();
-        const eqHit = needle === '' ? text === '' : text === needle || text.includes(needle);
+        const text =
+          val === null || val === undefined ? 'null' : String(val).trim().toLowerCase();
+        const eqHit = text === needle;
         if (isNot ? !eqHit : eqHit) {
           indices.push(i);
         }

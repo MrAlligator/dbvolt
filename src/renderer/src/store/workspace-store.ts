@@ -39,7 +39,10 @@ import {
 import { getTranslations } from '../i18n/translations';
 import { invalidateObjectViewCache } from '../utils/object-view-cache';
 import {
+  buildResultGridCacheKey,
   clearResultGridStatesForPrefix,
+  countStagedMutationsInState,
+  getResultGridState,
   hasDirtyResultGridForTab,
 } from '../utils/result-grid-state-cache';
 
@@ -1535,6 +1538,29 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     dismissTabResultSet(tabId: string, resultSetIndex: number): void {
+      const stateSnapshot = get();
+      const targetTab = stateSnapshot.tabs.find((t) => t.id === tabId);
+      if (!targetTab || !targetTab.result) return;
+
+      const activeRtId = targetTab.activeResultTabId ?? null;
+      const gridKeyA = buildResultGridCacheKey(tabId, activeRtId, resultSetIndex);
+      const gridKeyB = buildResultGridCacheKey(tabId, null, resultSetIndex);
+      const isGridDirty =
+        countStagedMutationsInState(getResultGridState(gridKeyA)) > 0 ||
+        countStagedMutationsInState(getResultGridState(gridKeyB)) > 0;
+      if (
+        isGridDirty &&
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function'
+      ) {
+        const ok = window.confirm(
+          getTranslations(stateSnapshot.language).resDirtyOverwriteConfirm
+        );
+        if (!ok) return;
+      }
+      clearResultGridStatesForPrefix(gridKeyA);
+      clearResultGridStatesForPrefix(gridKeyB);
+
       set((s) => ({
         tabs: s.tabs.map((t) => {
           if (t.id !== tabId || !t.result) return t;
@@ -2226,7 +2252,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         if (tab.savedQueryId || tab.filePath) {
           await get().triggerPrimarySave();
           const refreshedTab = get().tabs.find((t) => t.id === tabId);
-          if (refreshedTab && !refreshedTab.isDirty) {
+          if (refreshedTab && !refreshedTab.isDirty && !hasDirtyResultGridForTab(tabId)) {
             await get().closeTab(tabId, { forceDiscard: true });
           }
           return;
@@ -2434,7 +2460,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           },
         });
         persistDrafts(nextTabs, true);
-        if (shouldAutoClose) {
+        if (shouldAutoClose && !hasDirtyResultGridForTab(tab.id)) {
           await get().closeTab(tab.id, { forceDiscard: true });
         }
         return saved;

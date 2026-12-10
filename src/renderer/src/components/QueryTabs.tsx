@@ -19,6 +19,7 @@ import {
   markAppExitConfirmed,
   useWorkspaceStore,
 } from '../store/workspace-store';
+import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 
 const DIALECT_ICON_COLOR: Record<DbDialect, string> = {
   mssql: '#60a5fa',
@@ -272,87 +273,101 @@ export function QueryTabs(): React.JSX.Element {
       )}
 
       {/* Unsaved Tab Changes Confirmation Modal */}
-      {pendingUnsavedTab && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="unsaved-close-title"
-        >
-          <div
-            className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
-            style={{
-              backgroundColor: 'var(--bg-popover)',
-              border: '1px solid var(--border-popover)',
-            }}
-          >
-            <div className="flex items-start gap-3">
+      {pendingUnsavedTab &&
+        (() => {
+          const hasSqlTextUnsaved = Boolean(
+            (!pendingUnsavedTab.tabType || pendingUnsavedTab.tabType === 'query') &&
+              pendingUnsavedTab.isDirty &&
+              (pendingUnsavedTab.sql.trim().length > 0 ||
+                Boolean(pendingUnsavedTab.filePath) ||
+                Boolean(pendingUnsavedTab.savedQueryId))
+          );
+          const hasGridUnsaved = hasDirtyResultGridForTab(pendingUnsavedTab.id);
+          const isObjectOrGridOnly =
+            pendingUnsavedTab.tabType === 'object' || (hasGridUnsaved && !hasSqlTextUnsaved);
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="unsaved-close-title"
+            >
               <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-                style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
-              >
-                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 id="unsaved-close-title" className="truncate text-sm font-semibold">
-                  {t.unsavedTabCloseTitle} ({pendingUnsavedTab.title})
-                </h3>
-                <p
-                  className="mt-1 text-xs leading-relaxed"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {pendingUnsavedTab.tabType === 'object'
-                    ? t.unsavedObjectCloseBody
-                    : t.unsavedQueryCloseBody}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (pendingUnsavedTab.tabType === 'object') {
-                    setActiveTab(pendingUnsavedTab.id);
-                  }
-                  dismissUnsavedClose();
-                }}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                className="w-full max-w-md rounded-2xl p-5 shadow-2xl"
                 style={{
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-secondary)',
+                  backgroundColor: 'var(--bg-popover)',
+                  border: '1px solid var(--border-popover)',
                 }}
               >
-                {pendingUnsavedTab.tabType === 'object' ? t.reviewChangesBtn : t.cancel}
-              </button>
+                <div className="flex items-start gap-3">
+                  <div
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                    style={{ backgroundColor: 'rgba(251, 191, 36, 0.14)' }}
+                  >
+                    <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-warn)' }} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 id="unsaved-close-title" className="truncate text-sm font-semibold">
+                      {t.unsavedTabCloseTitle} ({pendingUnsavedTab.title})
+                    </h3>
+                    <p
+                      className="mt-1 text-xs leading-relaxed"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {isObjectOrGridOnly
+                        ? t.unsavedObjectCloseBody
+                        : t.unsavedQueryCloseBody}
+                    </p>
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  void closeTab(pendingUnsavedTab.id, {
-                    forceDiscard: true,
-                    forceRollback: true,
-                  })
-                }
-                className="dbvolt-btn-danger rounded-lg px-3 py-1.5 text-xs font-semibold"
-              >
-                {t.discardAndCloseBtn}
-              </button>
+                <div className="mt-5 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isObjectOrGridOnly || hasGridUnsaved) {
+                        setActiveTab(pendingUnsavedTab.id);
+                      }
+                      dismissUnsavedClose();
+                    }}
+                    className="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {isObjectOrGridOnly ? t.reviewChangesBtn : t.cancel}
+                  </button>
 
-              {(!pendingUnsavedTab.tabType || pendingUnsavedTab.tabType === 'query') && (
-                <button
-                  type="button"
-                  onClick={() => void saveAndCloseTab(pendingUnsavedTab.id)}
-                  className="dbvolt-btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>{t.saveAndCloseBtn}</span>
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void closeTab(pendingUnsavedTab.id, {
+                        forceDiscard: true,
+                        forceRollback: true,
+                      })
+                    }
+                    className="dbvolt-btn-danger rounded-lg px-3 py-1.5 text-xs font-semibold"
+                  >
+                    {t.discardAndCloseBtn}
+                  </button>
+
+                  {hasSqlTextUnsaved && (
+                    <button
+                      type="button"
+                      onClick={() => void saveAndCloseTab(pendingUnsavedTab.id)}
+                      className="dbvolt-btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{t.saveAndCloseBtn}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
 
       {/* Unsaved Work Before App Exit Confirmation Modal */}
       {pendingAppCloseConfirm && dirtyOrTxTabs.length > 0 && (

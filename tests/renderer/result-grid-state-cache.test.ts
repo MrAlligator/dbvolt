@@ -86,5 +86,27 @@ describe('result-grid-state-cache & store patching', () => {
     expect(
       store.getState().tabs.find((t) => t.id === tabId)?.result?.resultSets[0].rows
     ).toEqual([[1, 'Updated']]);
+
+    // Dismissing a resultSet clears its dirty grid state cache so tab is no longer marked dirty
+    const dismissGridKey = buildResultGridCacheKey(tabId, null, 0);
+    setResultGridState(dismissGridKey, {
+      columnWidths: {},
+      pinnedColIndices: [],
+      hiddenColIndices: [],
+      sort: null,
+      quickFilter: '',
+      selectedTargetId: 'dbo.users::users',
+      virtualKeyColsByTarget: {},
+      stagedUpdatesByTarget: {
+        'dbo.users::users': {
+          '1': { keyValues: { id: 1 }, changesByDbCol: { name: 'Dirty' } },
+        },
+      },
+      stagedDeletesByTarget: {},
+      stagedInserts: [],
+    });
+    expect(hasDirtyResultGridForTab(tabId)).toBe(true);
+    store.getState().dismissTabResultSet(tabId, 0);
+    expect(hasDirtyResultGridForTab(tabId)).toBe(false);
   });
 });

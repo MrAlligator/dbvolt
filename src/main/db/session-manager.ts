@@ -145,7 +145,9 @@ export class SessionManager {
     if (existing) {
       const connectionChanged = existing.connectionId !== connectionId;
       const pgDbChanged =
-        existing.dialect === 'postgres' && Boolean(requestedDb) && existing.database !== targetDb;
+        existing.dialect === 'postgres' &&
+        Boolean(requestedDb) &&
+        existing.database.toLowerCase() !== targetDb.toLowerCase();
 
       if (!connectionChanged && !pgDbChanged) {
         if (
