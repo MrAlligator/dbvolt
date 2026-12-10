@@ -37,13 +37,29 @@ import type {
   UiTheme,
 } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { useWorkspaceStore, type ObjectTabTarget } from '../store/workspace-store';
+import {
+  getWorkspaceStore,
+  useWorkspaceStore,
+  type ObjectTabTarget,
+} from '../store/workspace-store';
 import {
   applyObjectMutationsWithFallback,
   countObjectRowsWithFallback,
   fetchObjectDataWithFallback,
 } from '../utils/object-data-client';
+import {
+  buildObjectCacheKey,
+  getCachedObjectData,
+  invalidateObjectViewCache,
+  resolveSeedColumnsFromCatalog,
+  setCachedObjectData,
+} from '../utils/object-view-cache';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import {
+  DataGridSkeletonHeaderCells,
+  DataGridSkeletonRows,
+  LoadingProgressBar,
+} from './TableSkeleton';
 
 type ValueCategory = 'null' | 'date' | 'number' | 'boolean' | 'string';
 
@@ -139,21 +155,47 @@ export function ObjectDataGrid({
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
 
-  const [columns, setColumns] = useState<ColumnMeta[]>([]);
-  const [rows, setRows] = useState<CellValue[][]>([]);
-  const [executedSql, setExecutedSql] = useState('');
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const objectCacheKey = buildObjectCacheKey(
+    connection.id,
+    target.database,
+    target.schema,
+    target.name
+  );
+  const initialSnapshotRef = useRef(getCachedObjectData(objectCacheKey));
+  const initialCached = initialSnapshotRef.current;
+
+  const [columns, setColumns] = useState<ColumnMeta[]>(() => {
+    if (initialCached) return initialCached.columns;
+    const s = getWorkspaceStore().getState();
+    return resolveSeedColumnsFromCatalog({
+      connectionId: connection.id,
+      database: target.database,
+      schema: target.schema,
+      name: target.name,
+      columnsByTable: s.columnsByTable,
+      schemaBundles: s.schemaBundles,
+    });
+  });
+  const [rows, setRows] = useState<CellValue[][]>(() => initialCached?.rows ?? []);
+  const [executedSql, setExecutedSql] = useState(() => initialCached?.executedSql ?? '');
+  const [elapsedMs, setElapsedMs] = useState(() => initialCached?.elapsedMs ?? 0);
+  const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(() => Boolean(initialCached));
+  const [dataGeneration, setDataGeneration] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const [whereInput, setWhereInput] = useState('');
-  const [appliedWhere, setAppliedWhere] = useState('');
-  const [orderByInput, setOrderByInput] = useState('');
-  const [appliedOrderBy, setAppliedOrderBy] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(100);
+  const [whereInput, setWhereInput] = useState(() => initialCached?.whereInput ?? '');
+  const [appliedWhere, setAppliedWhere] = useState(() => initialCached?.appliedWhere ?? '');
+  const [orderByInput, setOrderByInput] = useState(() => initialCached?.orderByInput ?? '');
+  const [appliedOrderBy, setAppliedOrderBy] = useState(
+    () => initialCached?.appliedOrderBy ?? ''
+  );
+  const [page, setPage] = useState(() => initialCached?.page ?? 1);
+  const [pageSize, setPageSize] = useState<number>(() => initialCached?.pageSize ?? 100);
 
-  const [totalRowCount, setTotalRowCount] = useState<number | null>(null);
+  const [totalRowCount, setTotalRowCount] = useState<number | null>(
+    () => initialCached?.totalRowCount ?? null
+  );
   const [countingRows, setCountingRows] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
@@ -174,7 +216,9 @@ export function ObjectDataGrid({
   } | null>(null);
 
   // Virtual Key support for PK-less tables (like DBX's yellow Virtual Key pill)
-  const [virtualKeyCols, setVirtualKeyCols] = useState<string[]>([]);
+  const [virtualKeyCols, setVirtualKeyCols] = useState<string[]>(
+    () => initialCached?.virtualKeyCols ?? []
+  );
   const [virtualKeyOpen, setVirtualKeyOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [previewStatements, setPreviewStatements] = useState<string[] | null>(null);
@@ -263,26 +307,41 @@ export function ObjectDataGrid({
       setRows(res.rows);
       setExecutedSql(res.sql);
       setElapsedMs(res.elapsedMs);
+      setHasLoadedOnce(true);
+      setDataGeneration((g) => g + 1);
       setSelectedRowIdx(null);
       setSelectedDraftId(null);
       clearStagedEdits();
       onColumnsLoaded(res.columns);
+      setCachedObjectData(objectCacheKey, {
+        columns: res.columns,
+        rows: res.rows,
+        executedSql: res.sql,
+        elapsedMs: res.elapsedMs,
+        whereInput: opts?.nextWhere !== undefined ? opts.nextWhere : whereInput,
+        appliedWhere: targetWhere,
+        orderByInput: opts?.nextOrderBy !== undefined ? opts.nextOrderBy : orderByInput,
+        appliedOrderBy: targetOrder,
+        page: targetPage,
+        pageSize: targetPageSize,
+        totalRowCount: opts?.resetTotalCount ? null : totalRowCount,
+        virtualKeyCols,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setHasLoadedOnce(true);
     } finally {
       setLoading(false);
     }
   };
 
-  // Reset and load whenever target object changes
+  // Load on initial mount only when uncached; if cached, restore instantly with zero network flash!
   useEffect(() => {
-    setWhereInput('');
-    setAppliedWhere('');
-    setOrderByInput('');
-    setAppliedOrderBy('');
-    setPage(1);
-    setTotalRowCount(null);
-    setVirtualKeyCols([]);
+    const cached = getCachedObjectData(objectCacheKey);
+    if (cached) {
+      onColumnsLoaded(cached.columns);
+      return;
+    }
     void fetchData({
       nextPage: 1,
       nextWhere: '',
@@ -290,7 +349,7 @@ export function ObjectDataGrid({
       resetTotalCount: true,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connection.id, target.database, target.schema, target.name]);
+  }, [objectCacheKey]);
 
   const colIndexByName = useMemo(() => {
     const m = new Map<string, number>();
@@ -365,6 +424,10 @@ export function ObjectDataGrid({
         whereClause: appliedWhere,
       });
       setTotalRowCount(cnt);
+      const existing = getCachedObjectData(objectCacheKey);
+      if (existing) {
+        setCachedObjectData(objectCacheKey, { ...existing, totalRowCount: cnt });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -528,6 +591,7 @@ export function ObjectDataGrid({
       statements: previewStatements,
       transactional: true,
     });
+    invalidateObjectViewCache(connection.id, target.database, target.schema, target.name);
     await fetchData({ resetTotalCount: true });
   };
 
@@ -835,6 +899,9 @@ export function ObjectDataGrid({
         </div>
       )}
 
+      {/* Smooth Top Indeterminate Progress Bar during Refresh / Filter / Sort / Page Change */}
+      <LoadingProgressBar visible={loading} />
+
       {/* Main DBX-Style 2-Line Header Data Grid */}
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-max min-w-full border-collapse text-left text-xs">
@@ -853,7 +920,10 @@ export function ObjectDataGrid({
                 #
               </th>
 
-              {visibleColumns.map((col) => {
+              {loading && visibleColumns.length === 0 ? (
+                <DataGridSkeletonHeaderCells count={6} />
+              ) : (
+                visibleColumns.map((col) => {
                 const sortDir = detectColumnSortDir(col.name);
                 const isKey = effectiveKeyCols.includes(col.name);
 
@@ -914,11 +984,28 @@ export function ObjectDataGrid({
                     </div>
                   </th>
                 );
-              })}
+              })
+              )}
             </tr>
           </thead>
 
-          <tbody className="font-mono-tabular">
+          <tbody
+            key={dataGeneration}
+            className={`font-mono-tabular transition-opacity duration-150 ${
+              loading && rows.length > 0
+                ? 'opacity-55'
+                : !loading && rows.length > 0
+                  ? 'dbvolt-rows-enter'
+                  : ''
+            }`}
+          >
+            {loading && !hasLoadedOnce && rows.length === 0 && insertedRows.length === 0 && (
+              <DataGridSkeletonRows
+                columnCount={visibleColumns.length > 0 ? visibleColumns.length : 6}
+                rowCount={12}
+              />
+            )}
+
             {/* Newly Added Draft Rows at Top */}
             {insertedRows.map((draft) => {
               const isSelected = selectedDraftId === draft.tempId;

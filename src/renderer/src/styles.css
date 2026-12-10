@@ -390,3 +390,105 @@ html[data-theme="daylight"] .cm-dbvolt-sql-error {
 .cm-completionIcon-keyword::after {
   content: "SQL" !important;
 }
+
+/* Smooth Tab Transition, Shimmer Skeletons, and Indeterminate Progress Bar */
+@keyframes dbvolt-pane-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dbvolt-rows-fade-in {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dbvolt-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes dbvolt-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.dbvolt-pane-enter {
+  animation: dbvolt-pane-fade-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dbvolt-rows-enter {
+  animation: dbvolt-rows-fade-in 160ms ease-out both;
+}
+
+.dbvolt-skeleton-bar {
+  border-radius: 5px;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.045) 0%,
+    rgba(255, 255, 255, 0.115) 48%,
+    rgba(255, 255, 255, 0.045) 100%
+  );
+  background-size: 220% 100%;
+  animation: dbvolt-shimmer 1.35s ease-in-out infinite;
+}
+
+html[data-theme="ocean"] .dbvolt-skeleton-bar {
+  background-image: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.065) 0%,
+    rgba(148, 163, 184, 0.16) 48%,
+    rgba(148, 163, 184, 0.065) 100%
+  );
+}
+
+html[data-theme="daylight"] .dbvolt-skeleton-bar {
+  background-image: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, 0.055) 0%,
+    rgba(15, 23, 42, 0.125) 48%,
+    rgba(15, 23, 42, 0.055) 100%
+  );
+}
+
+.dbvolt-progress-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  overflow: hidden;
+  background-color: transparent;
+}
+
+.dbvolt-progress-fill {
+  height: 100%;
+  width: 34%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-hover), transparent);
+  animation: dbvolt-progress-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbvolt-pane-enter,
+  .dbvolt-rows-enter,
+  .dbvolt-skeleton-bar,
+  .dbvolt-progress-fill {
+    animation: none !important;
+  }
+}

@@ -32,6 +32,7 @@ import {
   listVaultQueriesWithFallback,
   saveVaultQueryWithFallback,
 } from '../utils/saved-queries-client';
+import { invalidateObjectViewCache } from '../utils/object-view-cache';
 
 const SYSTEM_DATABASES_BY_DIALECT: Record<
   ConnectionProfile['dialect'],
@@ -860,6 +861,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
         const nextErrors = { ...state.explorerErrors };
         delete nextErrors[`db:${id}`];
+        invalidateObjectViewCache(id);
 
         return {
           disconnectedConnectionIds: { ...state.disconnectedConnectionIds, [id]: true },

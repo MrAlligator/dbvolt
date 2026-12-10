@@ -25,6 +25,7 @@ import {
 import type { BatchResultSet, CellValue } from '../../../shared/types';
 import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
 
 function triggerDownload(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
@@ -521,13 +522,11 @@ export function StackedResultsPane(): React.JSX.Element {
         </div>
       </div>
 
+      <LoadingProgressBar visible={Boolean(activeTab.isRunning)} />
+
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {activeTab.isRunning ? (
-          <div className="flex h-full items-center justify-center p-6 text-xs">
-            <span className="font-medium" style={{ color: 'var(--accent-text)' }}>
-              {t.executingBatch}
-            </span>
-          </div>
+        {activeTab.isRunning && !result ? (
+          <FullGridSkeleton columnCount={5} rowCount={8} />
         ) : !result ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs">
             <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
@@ -539,7 +538,11 @@ export function StackedResultsPane(): React.JSX.Element {
               {t.noTabularResults}
             </div>
           ) : (
-            <div className="flex h-full flex-col">
+            <div
+              className={`dbvolt-rows-enter flex h-full flex-col transition-opacity duration-150 ${
+                activeTab.isRunning ? 'opacity-55' : ''
+              }`}
+            >
               {result.resultSets.map((rs) => (
                 <SingleStackedGrid
                   key={`${result.totalElapsedMs}-${rs.index}`}

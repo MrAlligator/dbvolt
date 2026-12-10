@@ -14,10 +14,17 @@ import { qualifyObject } from '../../../shared/sql-mutations';
 import type { ColumnMeta, SchemaObjectSummary } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import {
+  getWorkspaceStore,
   useWorkspaceStore,
   type ObjectDetailSection,
   type WorkspaceTab,
 } from '../store/workspace-store';
+import {
+  buildObjectCacheKey,
+  getCachedObjectData,
+  getCachedObjectStructure,
+  resolveSeedColumnsFromCatalog,
+} from '../utils/object-view-cache';
 import { dialectUsesSchemas } from './explorer-tree';
 import { ObjectDataGrid } from './ObjectDataGrid';
 import { ObjectDefinitionEditor } from './ObjectDefinitionEditor';
@@ -47,8 +54,26 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
   const t = getTranslations(language);
   const target = tab.objectTarget;
   const conn = connections.find((c) => c.id === target?.connectionId) ?? null;
+  const objectIdentityKey = target
+    ? buildObjectCacheKey(target.connectionId, target.database, target.schema, target.name)
+    : tab.id;
 
-  const [columns, setColumns] = useState<ColumnMeta[]>([]);
+  const [columns, setColumns] = useState<ColumnMeta[]>(() => {
+    if (!target) return [];
+    const fromData = getCachedObjectData(objectIdentityKey)?.columns;
+    if (fromData && fromData.length > 0) return fromData;
+    const fromStruct = getCachedObjectStructure(objectIdentityKey)?.originalCols;
+    if (fromStruct && fromStruct.length > 0) return fromStruct;
+    const s = getWorkspaceStore().getState();
+    return resolveSeedColumnsFromCatalog({
+      connectionId: target.connectionId,
+      database: target.database,
+      schema: target.schema,
+      name: target.name,
+      columnsByTable: s.columnsByTable,
+      schemaBundles: s.schemaBundles,
+    });
+  });
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [colSearch, setColSearch] = useState('');
@@ -378,6 +403,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {(isTable || isView) && activeSection === 'data' && (
           <ObjectDataGrid
+            key={`data:${objectIdentityKey}`}
             connection={conn}
             target={target}
             language={language}
@@ -390,6 +416,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
 
         {isTable && activeSection === 'structure' && (
           <TableStructureDesigner
+            key={`struct:${objectIdentityKey}`}
             connection={conn}
             target={target}
             language={language}
@@ -402,6 +429,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
 
         {isView && activeSection === 'columns' && (
           <TableStructureDesigner
+            key={`cols:${objectIdentityKey}`}
             connection={conn}
             target={target}
             language={language}
@@ -414,6 +442,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
 
         {isTable && activeSection === 'ddl' && (
           <ObjectDefinitionEditor
+            key={`ddl:${objectIdentityKey}`}
             connection={conn}
             target={target}
             language={language}
@@ -425,6 +454,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
 
         {(isView || isRoutine) && activeSection === 'definition' && (
           <ObjectDefinitionEditor
+            key={`def:${objectIdentityKey}`}
             connection={conn}
             target={target}
             language={language}

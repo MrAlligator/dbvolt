@@ -18,6 +18,11 @@ import type { BatchResultSet } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore, type WorkspaceTab } from '../store/workspace-store';
 import { fetchDiagnosticResultWithFallback } from '../utils/object-data-client';
+import {
+  getCachedDiagnosticView,
+  setCachedDiagnosticView,
+} from '../utils/object-view-cache';
+import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
 
 function downloadText(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime });
@@ -38,11 +43,17 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
   const t = getTranslations(language);
   const target = tab.diagnosticTarget;
   const conn = connections.find((c) => c.id === target?.connectionId) ?? null;
+  const diagCacheKey = target
+    ? `${target.connectionId}::${target.database}::${target.kind}`
+    : tab.id;
+  const initialDiag = getCachedDiagnosticView(diagCacheKey);
 
-  const [resultSet, setResultSet] = useState<BatchResultSet | null>(null);
-  const [executedSql, setExecutedSql] = useState('');
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [resultSet, setResultSet] = useState<BatchResultSet | null>(
+    () => initialDiag?.resultSet ?? null
+  );
+  const [executedSql, setExecutedSql] = useState(() => initialDiag?.executedSql ?? '');
+  const [elapsedMs, setElapsedMs] = useState(() => initialDiag?.elapsedMs ?? 0);
+  const [loading, setLoading] = useState<boolean>(() => !initialDiag);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [copiedSql, setCopiedSql] = useState(false);
@@ -60,6 +71,11 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
       setExecutedSql(res.sql);
       setResultSet(res.resultSet);
       setElapsedMs(res.elapsedMs);
+      setCachedDiagnosticView(diagCacheKey, {
+        resultSet: res.resultSet,
+        executedSql: res.sql,
+        elapsedMs: res.elapsedMs,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -69,9 +85,12 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
 
   useEffect(() => {
     setSearch('');
+    if (getCachedDiagnosticView(diagCacheKey)) {
+      return;
+    }
     void loadDiagnostics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conn?.id, target?.database, target?.kind]);
+  }, [diagCacheKey]);
 
   const columns = resultSet?.columns ?? [];
   const allRows = resultSet?.rows ?? [];
@@ -220,8 +239,12 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
         </div>
       )}
 
+      <LoadingProgressBar visible={loading} />
+
       {/* Special vertical key-value card layout when Server Properties returns 1 single row */}
-      {target.kind === 'serverProperties' && allRows.length === 1 && columns.length > 1 ? (
+      {loading && !resultSet ? (
+        <FullGridSkeleton columnCount={6} rowCount={10} />
+      ) : target.kind === 'serverProperties' && allRows.length === 1 && columns.length > 1 ? (
         <div className="min-h-0 flex-1 overflow-auto p-4">
           <div className="grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2">
             {columns.map((col, idx) => (

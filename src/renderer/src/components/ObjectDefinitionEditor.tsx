@@ -29,7 +29,14 @@ import {
   type ObjectTabTarget,
 } from '../store/workspace-store';
 import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
+import {
+  buildObjectCacheKey,
+  getCachedObjectDefinition,
+  invalidateObjectViewCache,
+  setCachedObjectDefinition,
+} from '../utils/object-view-cache';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import { CodeDefinitionSkeleton, LoadingProgressBar } from './TableSkeleton';
 
 function mapCmDialect(dialect: DbDialect) {
   switch (dialect) {
@@ -66,9 +73,18 @@ export function ObjectDefinitionEditor({
   const loadObjects = useWorkspaceStore((s) => s.loadObjects);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
 
-  const [originalDdl, setOriginalDdl] = useState('');
-  const [draftDdl, setDraftDdl] = useState('');
-  const [loading, setLoading] = useState(false);
+  const objectCacheKey = buildObjectCacheKey(
+    connection.id,
+    target.database,
+    target.schema,
+    target.name
+  );
+  const initialCachedDdlRef = useRef(getCachedObjectDefinition(objectCacheKey, readOnly));
+  const initialDdl = initialCachedDdlRef.current;
+
+  const [originalDdl, setOriginalDdl] = useState(() => initialDdl ?? '');
+  const [draftDdl, setDraftDdl] = useState(() => initialDdl ?? '');
+  const [loading, setLoading] = useState<boolean>(() => initialDdl === null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [previewPlan, setPreviewPlan] = useState<{
@@ -99,6 +115,7 @@ export function ObjectDefinitionEditor({
         : normalizeRoutineDefinitionForEdit(connection.dialect, target.objectKind, raw);
       setOriginalDdl(prepared);
       setDraftDdl(prepared);
+      setCachedObjectDefinition(objectCacheKey, readOnly, prepared);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -108,9 +125,12 @@ export function ObjectDefinitionEditor({
 
   useEffect(() => {
     void loadSchemaBundle(connection.id, target.database);
+    if (getCachedObjectDefinition(objectCacheKey, readOnly) !== null) {
+      return;
+    }
     void fetchDefinition();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connection.id, target.database, target.schema, target.name, target.objectKind, readOnly]);
+  }, [objectCacheKey, readOnly]);
 
   const isDirty = !readOnly && draftDdl.trim() !== originalDdl.trim();
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -249,6 +269,8 @@ export function ObjectDefinitionEditor({
       transactional: !previewPlan.nonTransactionalWarning,
     });
     setOriginalDdl(draftDdl);
+    invalidateObjectViewCache(connection.id, target.database, target.schema, target.name);
+    setCachedObjectDefinition(objectCacheKey, readOnly, draftDdl);
     void loadObjects(connection.id, target.database, target.schema, true);
     void loadSchemaBundle(connection.id, target.database, true);
   };
@@ -359,7 +381,16 @@ export function ObjectDefinitionEditor({
         </div>
       )}
 
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-auto pt-1" />
+      <LoadingProgressBar visible={loading} />
+
+      {loading && !draftDdl && <CodeDefinitionSkeleton />}
+
+      <div
+        ref={containerRef}
+        className={
+          loading && !draftDdl ? 'hidden' : 'min-h-0 flex-1 overflow-auto pt-1'
+        }
+      />
 
       <SqlPreviewModal
         open={previewPlan !== null}

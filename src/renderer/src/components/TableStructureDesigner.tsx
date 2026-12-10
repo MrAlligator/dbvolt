@@ -33,14 +33,26 @@ import type {
   UiTheme,
 } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { useWorkspaceStore, type ObjectTabTarget } from '../store/workspace-store';
+import {
+  getWorkspaceStore,
+  useWorkspaceStore,
+  type ObjectTabTarget,
+} from '../store/workspace-store';
 import {
   applyObjectMutationsWithFallback,
   fetchTableIndexesWithFallback,
   type TableIndexInfo,
 } from '../utils/object-data-client';
+import {
+  buildObjectCacheKey,
+  getCachedObjectStructure,
+  invalidateObjectViewCache,
+  resolveSeedColumnsFromCatalog,
+  setCachedObjectStructure,
+} from '../utils/object-view-cache';
 import { ObjectDefinitionEditor } from './ObjectDefinitionEditor';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import { LoadingProgressBar, StructureSkeletonRows } from './TableSkeleton';
 
 type StructureSubTab = 'ddl' | 'columns' | 'indexes' | 'foreignKeys';
 
@@ -207,10 +219,36 @@ export function TableStructureDesigner({
   const [compactDensity, setCompactDensity] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [originalCols, setOriginalCols] = useState<ColumnMeta[]>([]);
-  const [drafts, setDrafts] = useState<StructureColumnDraft[]>([]);
-  const [indexes, setIndexes] = useState<TableIndexInfo[]>([]);
-  const [loading, setLoading] = useState(false);
+  const objectCacheKey = buildObjectCacheKey(
+    connection.id,
+    target.database,
+    target.schema,
+    target.name
+  );
+  const initialStructRef = useRef(getCachedObjectStructure(objectCacheKey));
+  const initialStruct = initialStructRef.current;
+
+  const [originalCols, setOriginalCols] = useState<ColumnMeta[]>(() => {
+    if (initialStruct) return initialStruct.originalCols;
+    const s = getWorkspaceStore().getState();
+    return resolveSeedColumnsFromCatalog({
+      connectionId: connection.id,
+      database: target.database,
+      schema: target.schema,
+      name: target.name,
+      columnsByTable: s.columnsByTable,
+      schemaBundles: s.schemaBundles,
+    });
+  });
+  const [drafts, setDrafts] = useState<StructureColumnDraft[]>(() =>
+    initialStruct
+      ? columnsToDrafts(initialStruct.originalCols)
+      : columnsToDrafts(originalCols)
+  );
+  const [indexes, setIndexes] = useState<TableIndexInfo[]>(
+    () => initialStruct?.indexes ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(() => !initialStruct);
   const [error, setError] = useState<string | null>(null);
 
   const [previewExpanded, setPreviewExpanded] = useState(true);
@@ -240,6 +278,10 @@ export function TableStructureDesigner({
       setDrafts(columnsToDrafts(cols));
       setIndexes(idxList);
       onColumnsUpdated(cols);
+      setCachedObjectStructure(objectCacheKey, {
+        originalCols: cols,
+        indexes: idxList,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -250,9 +292,14 @@ export function TableStructureDesigner({
   useEffect(() => {
     setSubTab('columns');
     setSearchQuery('');
+    const cached = getCachedObjectStructure(objectCacheKey);
+    if (cached) {
+      onColumnsUpdated(cached.originalCols);
+      return;
+    }
     void fetchStructure(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connection.id, target.database, target.schema, target.name]);
+  }, [objectCacheKey]);
 
   useEffect(() => {
     if (!defaultPresetMenuId) return;
@@ -406,6 +453,7 @@ export function TableStructureDesigner({
       statements: compiledStatements,
       transactional: connection.dialect !== 'mysql',
     });
+    invalidateObjectViewCache(connection.id, target.database, target.schema, target.name);
     await fetchStructure(true);
     void loadSchemaBundle(connection.id, target.database, true);
   };
@@ -631,6 +679,8 @@ export function TableStructureDesigner({
           </button>
         </div>
       </div>
+
+      <LoadingProgressBar visible={loading} />
 
       {/* Sub-Tab: DDL */}
       {subTab === 'ddl' && (
@@ -877,7 +927,14 @@ export function TableStructureDesigner({
                 </tr>
               </thead>
 
-              <tbody className="font-mono-tabular">
+              <tbody
+                className={`font-mono-tabular transition-opacity duration-150 ${
+                  loading && filteredDrafts.length > 0 ? 'opacity-55' : ''
+                }`}
+              >
+                {loading && filteredDrafts.length === 0 && (
+                  <StructureSkeletonRows readOnly={readOnly} rowCount={9} />
+                )}
                 {filteredDrafts.map((col, idx) => {
                   const orig = col.originalName ? origMap.get(col.originalName) : undefined;
                   const modified = isColumnModified(col, orig);
