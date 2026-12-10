@@ -2,6 +2,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import {
+  APP_DISPLAY_NAME,
+  applyAppIdentity,
+  resolveWindowIconPath,
+} from './branding';
 import { SessionManager } from './db/session-manager';
 import { registerIpcHandlers } from './ipc';
 import { createElectronCredentialVault } from './security/credential-vault';
@@ -12,13 +17,21 @@ let store: ConfigStore | null = null;
 let sessions: SessionManager | null = null;
 let allowForceClose = false;
 
+applyAppIdentity(app);
+
 function createMainWindow(): BrowserWindow {
+  const iconPath = resolveWindowIconPath({
+    baseDir: __dirname,
+    resourcesPath: process.resourcesPath,
+  });
+
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'DBVolt',
+    title: APP_DISPLAY_NAME,
+    icon: iconPath,
     frame: false,
     backgroundColor: '#16171d',
     autoHideMenuBar: true,

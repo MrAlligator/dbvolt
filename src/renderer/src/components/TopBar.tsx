@@ -25,6 +25,7 @@ import {
 } from '../../../shared/export-formatters';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { BrandLogo } from './BrandLogo';
 
 function downloadBlob(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime });
@@ -115,8 +116,25 @@ export function TopBar(): React.JSX.Element {
         borderColor: 'var(--border-hairline)',
       }}
     >
-      {/* Left integrated menu bar (modeled on user's reference topbar) */}
-      <nav className="app-no-drag flex items-center gap-1" aria-label="Main Studio Actions">
+      {/* Left brand identity + integrated studio action bar */}
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 pr-1.5">
+          <BrandLogo size={20} className="shrink-0" />
+          <span
+            className="text-[13px] font-bold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            DB<span style={{ color: 'var(--accent-text)' }}>Volt</span>
+          </span>
+        </div>
+
+        <span
+          aria-hidden="true"
+          className="h-3.5 w-px shrink-0"
+          style={{ backgroundColor: 'var(--border-hairline)' }}
+        />
+
+        <nav className="app-no-drag flex items-center gap-1" aria-label="Main Studio Actions">
         <button
           type="button"
           onClick={() => openConnectionModal(null)}
@@ -315,6 +333,7 @@ export function TopBar(): React.JSX.Element {
           )}
         </div>
       </nav>
+      </div>
 
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full items-center">

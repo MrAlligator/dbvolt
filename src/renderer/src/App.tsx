@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DatabaseZap, FilePlus2, FolderOpen } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import { ConnectionModal } from './components/ConnectionModal';
 import { ForeignKeyPopover } from './components/ForeignKeyPopover';
 import { ObjectDetailPane } from './components/ObjectDetailPane';
@@ -278,6 +279,7 @@ export function App(): React.JSX.Element {
               className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none"
               style={{ backgroundColor: 'var(--bg-app)' }}
             >
+              <BrandLogo size={54} className="mb-3.5 drop-shadow-lg" />
               <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {t.emptyWorkspaceTitle}
               </p>

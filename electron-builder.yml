@@ -8,13 +8,21 @@ files:
   - "!src/*"
   - "!tests/*"
   - "!docs/*"
+  - "!scripts/*"
   - "!electron.vite.config.{js,ts,mjs,cjs}"
   - "!vitest.config.{js,ts,mjs,cjs}"
   - "!tsconfig*.json"
+extraResources:
+  - from: resources/icon.ico
+    to: icon.ico
+  - from: resources/icon.png
+    to: icon.png
 asarUnpack:
   - "**/*.node"
   - "**/sqlite-worker.js"
 win:
+  icon: build/icon.ico
+  executableName: DBVolt
   target:
     - target: nsis
       arch:
@@ -23,3 +31,7 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
+  shortcutName: DBVolt
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
