@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -30,7 +30,10 @@ import {
   renderObjectKindIcon,
   type ExplorerContextTarget,
 } from './explorer-menu-builder';
-import { LinkedServerModal } from './LinkedServerModal';
+
+const LinkedServerModal = lazy(() =>
+  import('./LinkedServerModal').then((m) => ({ default: m.LinkedServerModal }))
+);
 
 export interface LinkedTreeInteractiveNode extends KeyboardTreeNodeDescriptor {
   onToggle?: () => void;
@@ -125,12 +128,12 @@ export function LinkedServersTreeSection({
     [conn.dialect, conn.id, defaultDatabase, groupKey, isDisconnected, servers]
   );
 
-  // Auto-prefetch linked server count once connection is live
+  // Lazy-load linked servers only when the Linked Servers folder is expanded (avoids transient DB session spikes on cold boot)
   useEffect(() => {
-    if (isConnectedLoaded && !isDisconnected && servers === null && !loadingServers) {
+    if (isGroupOpen && isConnectedLoaded && !isDisconnected && servers === null && !loadingServers) {
       void loadServers(false);
     }
-  }, [isConnectedLoaded, isDisconnected, loadServers, loadingServers, servers]);
+  }, [isConnectedLoaded, isDisconnected, isGroupOpen, loadServers, loadingServers, servers]);
 
   // Clear cached linked servers if user explicitly disconnects
   useEffect(() => {
@@ -721,37 +724,41 @@ export function LinkedServersTreeSection({
         </div>
       )}
 
-      <LinkedServerModal
-        open={createModalOpen}
-        conn={conn}
-        defaultDatabase={defaultDatabase}
-        t={t}
-        onClose={() => setCreateModalOpen(false)}
-        onOpenInQueryTab={onOpenSqlInNewTab}
-        onCreated={(createdName, testWarning) => {
-          if (!isGroupOpen) {
-            toggleNode(groupKey);
-          }
-          void loadServers(true);
-          if (testWarning) {
-            onStatusMessage(
-              {
-                kind: 'warning',
-                text: `${t.linkedCreatedTestWarnToast} (${createdName}): ${testWarning}`,
-              },
-              6000
-            );
-          } else {
-            onStatusMessage(
-              {
-                kind: 'success',
-                text: `${t.linkedCreatedToast}: ${createdName}`,
-              },
-              3800
-            );
-          }
-        }}
-      />
+      {createModalOpen && (
+        <Suspense fallback={null}>
+          <LinkedServerModal
+            open={createModalOpen}
+            conn={conn}
+            defaultDatabase={defaultDatabase}
+            t={t}
+            onClose={() => setCreateModalOpen(false)}
+            onOpenInQueryTab={onOpenSqlInNewTab}
+            onCreated={(createdName, testWarning) => {
+              if (!isGroupOpen) {
+                toggleNode(groupKey);
+              }
+              void loadServers(true);
+              if (testWarning) {
+                onStatusMessage(
+                  {
+                    kind: 'warning',
+                    text: `${t.linkedCreatedTestWarnToast} (${createdName}): ${testWarning}`,
+                  },
+                  6000
+                );
+              } else {
+                onStatusMessage(
+                  {
+                    kind: 'success',
+                    text: `${t.linkedCreatedToast}: ${createdName}`,
+                  },
+                  3800
+                );
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

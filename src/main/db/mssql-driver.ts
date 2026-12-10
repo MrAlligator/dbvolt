@@ -131,7 +131,9 @@ export class MssqlDriver implements DatabaseDriver {
       server,
       port: instanceName ? undefined : this.profile.port || 1433,
       database: dbName,
-      pool: singleSession ? { min: 1, max: 1, idleTimeoutMillis: 300000 } : { min: 0, max: 4, idleTimeoutMillis: 60000 },
+      pool: singleSession
+        ? { min: 1, max: 1, idleTimeoutMillis: 300000 }
+        : { min: 0, max: 2, idleTimeoutMillis: 30000 },
       connectionTimeout: 15000,
       requestTimeout: 0,
       options,

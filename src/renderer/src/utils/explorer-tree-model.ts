@@ -137,9 +137,13 @@ export async function executeHydrationPlan(
       schema: string,
       table: string
     ) => Promise<unknown>;
+  },
+  options?: {
+    eagerBundleKeys?: Set<string>;
   }
 ): Promise<void> {
   const connById = new Map(connections.map((c) => [c.id, c]));
+  const eagerBundles = options?.eagerBundleKeys;
 
   await Promise.all(plan.connectionIds.map((connId) => callbacks.loadDatabases(connId)));
 
@@ -147,7 +151,9 @@ export async function executeHydrationPlan(
     plan.databases.map(async ({ connId, database }) => {
       const conn = connById.get(connId);
       if (!conn) return;
-      void callbacks.loadSchemaBundle(connId, database);
+      if (eagerBundles?.has(`${connId}::${database}`)) {
+        void callbacks.loadSchemaBundle(connId, database);
+      }
       if (dialectUsesSchemas(conn.dialect)) {
         await callbacks.loadSchemas(connId, database);
       }

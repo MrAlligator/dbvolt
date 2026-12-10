@@ -1,24 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { DatabaseZap, FilePlus2, FolderOpen } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
-import { ConnectionModal } from './components/ConnectionModal';
-import { ForeignKeyPopover } from './components/ForeignKeyPopover';
-import { ObjectDetailPane } from './components/ObjectDetailPane';
 import { ObjectExplorer } from './components/ObjectExplorer';
 import { QueryTabs } from './components/QueryTabs';
-import { RecordInspector } from './components/RecordInspector';
-import { SettingsModal } from './components/SettingsModal';
-import { SqlEditor } from './components/SqlEditor';
-import { StackedResultsPane } from './components/StackedResultsPane';
-import { SystemDiagnosticPane } from './components/SystemDiagnosticPane';
 import { TopBar } from './components/TopBar';
-import { VaultSaveModal } from './components/VaultSaveModal';
 import { getTranslations } from './i18n/translations';
 import { getWorkspaceStore, useWorkspaceStore } from './store/workspace-store';
 import {
   DBVOLT_DRAG_META_MIME,
   type DragMetaPayload,
 } from './utils/explorer-actions';
+
+const SqlEditor = lazy(() =>
+  import('./components/SqlEditor').then((m) => ({ default: m.SqlEditor }))
+);
+const StackedResultsPane = lazy(() =>
+  import('./components/StackedResultsPane').then((m) => ({ default: m.StackedResultsPane }))
+);
+const ObjectDetailPane = lazy(() =>
+  import('./components/ObjectDetailPane').then((m) => ({ default: m.ObjectDetailPane }))
+);
+const SystemDiagnosticPane = lazy(() =>
+  import('./components/SystemDiagnosticPane').then((m) => ({ default: m.SystemDiagnosticPane }))
+);
+const RecordInspector = lazy(() =>
+  import('./components/RecordInspector').then((m) => ({ default: m.RecordInspector }))
+);
+const ConnectionModal = lazy(() =>
+  import('./components/ConnectionModal').then((m) => ({ default: m.ConnectionModal }))
+);
+const VaultSaveModal = lazy(() =>
+  import('./components/VaultSaveModal').then((m) => ({ default: m.VaultSaveModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const ForeignKeyPopover = lazy(() =>
+  import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
+);
 
 const SIDEBAR_WIDTH_STORAGE_KEY = 'dbvolt:sidebar-width';
 
@@ -44,6 +63,11 @@ export function App(): React.JSX.Element {
   const hasOpenTabs = tabs.length > 0;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const language = useWorkspaceStore((s) => s.language);
+  const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
+  const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
+  const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
+  const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
+  const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openSqlFromDisk = useWorkspaceStore((s) => s.openSqlFromDisk);
@@ -222,37 +246,39 @@ export function App(): React.JSX.Element {
           <QueryTabs />
 
           {hasOpenTabs ? (
-            activeTab?.tabType === 'object' ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <ObjectDetailPane tab={activeTab} />
-              </div>
-            ) : activeTab?.tabType === 'diagnostic' ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <SystemDiagnosticPane tab={activeTab} />
-              </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div
-                  style={{ height: `${Math.round(editorRatio * 100)}%` }}
-                  className="min-h-0 shrink-0"
-                >
-                  <SqlEditor />
+            <Suspense fallback={null}>
+              {activeTab?.tabType === 'object' ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <ObjectDetailPane tab={activeTab} />
                 </div>
-
-                <div
-                  role="separator"
-                  aria-orientation="horizontal"
-                  aria-label="Resize Editor and Results Split"
-                  onMouseDown={startVerticalResize}
-                  className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-                  style={{ backgroundColor: 'var(--border-hairline)' }}
-                />
-
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  <StackedResultsPane />
+              ) : activeTab?.tabType === 'diagnostic' ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <SystemDiagnosticPane tab={activeTab} />
                 </div>
-              </div>
-            )
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <div
+                    style={{ height: `${Math.round(editorRatio * 100)}%` }}
+                    className="min-h-0 shrink-0"
+                  >
+                    <SqlEditor />
+                  </div>
+
+                  <div
+                    role="separator"
+                    aria-orientation="horizontal"
+                    aria-label="Resize Editor and Results Split"
+                    onMouseDown={startVerticalResize}
+                    className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+                    style={{ backgroundColor: 'var(--border-hairline)' }}
+                  />
+
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    <StackedResultsPane />
+                  </div>
+                </div>
+              )}
+            </Suspense>
           ) : (
             <div
               onDragOver={(e) => {
@@ -338,13 +364,19 @@ export function App(): React.JSX.Element {
           )}
         </main>
 
-        <RecordInspector />
+        {inspectorOpen && (
+          <Suspense fallback={null}>
+            <RecordInspector />
+          </Suspense>
+        )}
       </div>
 
-      <ConnectionModal />
-      <VaultSaveModal />
-      <SettingsModal />
-      <ForeignKeyPopover />
+      <Suspense fallback={null}>
+        {connectionModalOpen && <ConnectionModal />}
+        {vaultSaveModalOpen && <VaultSaveModal />}
+        {settingsOpen && <SettingsModal />}
+        {hasFkPeek && <ForeignKeyPopover />}
+      </Suspense>
     </div>
   );
 }

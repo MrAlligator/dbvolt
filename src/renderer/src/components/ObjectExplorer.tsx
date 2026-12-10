@@ -389,14 +389,31 @@ export function ObjectExplorer(): React.JSX.Element {
       expanded: expandedState,
       disconnectedIds: disconnectedState,
     });
-    await executeHydrationPlan(plan, targetConns, {
-      loadDatabases: (connId) => loadDatabases(connId),
-      loadSchemaBundle: (connId, db) => loadSchemaBundle(connId, db),
-      loadSchemas: (connId, db) => loadSchemas(connId, db),
-      loadObjects: (connId, db, sch) => loadObjects(connId, db, sch),
-      loadTriggers: (conn, db, sch) => loadSchemaTriggersForTree(conn, db, sch),
-      loadTableMeta: (conn, db, sch, tbl) => loadTableMetadataForTree(conn, db, sch, tbl),
-    });
+    const eagerBundleKeys = new Set<string>();
+    for (const tab of tabs) {
+      if ((!tab.tabType || tab.tabType === 'query') && tab.connectionId) {
+        const tabConn = connections.find((c) => c.id === tab.connectionId);
+        const db =
+          tabConn?.dialect === 'sqlite' ? 'main' : tab.database || tabConn?.database || '';
+        if (db) {
+          eagerBundleKeys.add(`${tab.connectionId}::${db}`);
+        }
+      }
+    }
+
+    await executeHydrationPlan(
+      plan,
+      targetConns,
+      {
+        loadDatabases: (connId) => loadDatabases(connId),
+        loadSchemaBundle: (connId, db) => loadSchemaBundle(connId, db),
+        loadSchemas: (connId, db) => loadSchemas(connId, db),
+        loadObjects: (connId, db, sch) => loadObjects(connId, db, sch),
+        loadTriggers: (conn, db, sch) => loadSchemaTriggersForTree(conn, db, sch),
+        loadTableMeta: (conn, db, sch, tbl) => loadTableMetadataForTree(conn, db, sch, tbl),
+      },
+      { eagerBundleKeys }
+    );
   };
 
   // Audit Fix #1: Deep startup re-hydration of persisted expanded Connections -> DBs -> Schemas -> Objects -> Table Columns/Indexes
@@ -506,7 +523,9 @@ export function ObjectExplorer(): React.JSX.Element {
       [`dbsgroup:${conn.id}`]: true,
       [`dbnode:${dbCacheKey}`]: true,
     }));
-    void loadSchemaBundle(conn.id, dbName, true);
+    if (schemaBundles[dbCacheKey]) {
+      void loadSchemaBundle(conn.id, dbName, true);
+    }
 
     if (dialectUsesSchemas(conn.dialect)) {
       const loadedSchemas = await loadSchemas(conn.id, dbName, true);
@@ -567,7 +586,9 @@ export function ObjectExplorer(): React.JSX.Element {
     conn: ConnectionProfile,
     dbName: string
   ): Promise<void> => {
-    void loadSchemaBundle(conn.id, dbName);
+    if (filterOpen && filterText.trim().length >= 2) {
+      void loadSchemaBundle(conn.id, dbName);
+    }
     if (dialectUsesSchemas(conn.dialect)) {
       const loadedSchemas = await loadSchemas(conn.id, dbName);
       if (loadedSchemas.length === 1) {
@@ -578,12 +599,17 @@ export function ObjectExplorer(): React.JSX.Element {
           [`schnode:${schCacheKey}`]: true,
         }));
         void loadObjects(conn.id, dbName, onlySchema);
-        void loadSchemaTriggersForTree(conn, dbName, onlySchema);
+        if (expanded[`catnode:${schCacheKey}::trigger`]) {
+          void loadSchemaTriggersForTree(conn, dbName, onlySchema);
+        }
       }
     } else {
       const implicitSchema = conn.dialect === 'sqlite' ? 'main' : dbName;
+      const schCacheKey = `${conn.id}::${dbName}::${implicitSchema}`;
       void loadObjects(conn.id, dbName, implicitSchema);
-      void loadSchemaTriggersForTree(conn, dbName, implicitSchema);
+      if (expanded[`catnode:${schCacheKey}::trigger`]) {
+        void loadSchemaTriggersForTree(conn, dbName, implicitSchema);
+      }
     }
   };
 
@@ -1799,7 +1825,9 @@ export function ObjectExplorer(): React.JSX.Element {
                             nonTransactionalWarning: conn.dialect === 'mysql',
                             onSuccess: async () => {
                               await loadObjects(conn.id, dbName, schemaName, true);
-                              void loadSchemaBundle(conn.id, dbName, true);
+                              if (schemaBundles[`${conn.id}::${dbName}`]) {
+                                void loadSchemaBundle(conn.id, dbName, true);
+                              }
                             },
                           }),
                       });

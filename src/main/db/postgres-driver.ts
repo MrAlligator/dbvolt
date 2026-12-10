@@ -120,7 +120,8 @@ export class PostgresDriver implements DatabaseDriver {
       user: this.profile.username || 'postgres',
       password: this.password || undefined,
       ssl: this.profile.ssl ? { rejectUnauthorized: false } : false,
-      max: 6,
+      max: 2,
+      idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 15000,
     });
     (pool as unknown as Partial<EventEmitter>).on?.('error', () => undefined);

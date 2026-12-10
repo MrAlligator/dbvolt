@@ -177,48 +177,57 @@ describe('explorer-tree-model: deep hydration, connection grouping, keyboard nav
     expect(mysqlQueryLoc.targetNodeKey).toBe('dbnode:c-mysql::shop');
   });
 
-  it('executes 4-stage deep hydration for a reconnected connection so open child databases, schemas, triggers, and table columns reload', async () => {
+  it('executes 4-stage deep hydration while deferring heavy schemaBundle column dumps to active editor databases only', async () => {
     const events: string[] = [];
     const plan = planHydrationTargets({
-      connections: [connections[0]],
+      connections: [connections[0], connections[1]],
       expanded: {
         'conn:c-prod': true,
         'dbnode:c-prod::asset_db': true,
         'schnode:c-prod::asset_db::dbo': true,
         'catnode:c-prod::asset_db::dbo::trigger': true,
         'objnode:c-prod::asset_db::dbo::assets': true,
+        'conn:c-mysql': true,
+        'dbnode:c-mysql::shop': true,
       },
       disconnectedIds: {},
     });
 
-    await executeHydrationPlan(plan, [connections[0]], {
-      loadDatabases: async (connId) => {
-        events.push(`dbs:${connId}`);
+    await executeHydrationPlan(
+      plan,
+      [connections[0], connections[1]],
+      {
+        loadDatabases: async (connId) => {
+          events.push(`dbs:${connId}`);
+        },
+        loadSchemaBundle: async (connId, db) => {
+          events.push(`bundle:${connId}:${db}`);
+        },
+        loadSchemas: async (connId, db) => {
+          events.push(`schemas:${connId}:${db}`);
+        },
+        loadObjects: async (connId, db, sch) => {
+          events.push(`objects:${connId}:${db}:${sch}`);
+        },
+        loadTriggers: async (conn, db, sch) => {
+          events.push(`triggers:${conn.id}:${db}:${sch}`);
+        },
+        loadTableMeta: async (conn, db, sch, tbl) => {
+          events.push(`tableMeta:${conn.id}:${db}:${sch}:${tbl}`);
+        },
       },
-      loadSchemaBundle: async (connId, db) => {
-        events.push(`bundle:${connId}:${db}`);
-      },
-      loadSchemas: async (connId, db) => {
-        events.push(`schemas:${connId}:${db}`);
-      },
-      loadObjects: async (connId, db, sch) => {
-        events.push(`objects:${connId}:${db}:${sch}`);
-      },
-      loadTriggers: async (conn, db, sch) => {
-        events.push(`triggers:${conn.id}:${db}:${sch}`);
-      },
-      loadTableMeta: async (conn, db, sch, tbl) => {
-        events.push(`tableMeta:${conn.id}:${db}:${sch}:${tbl}`);
-      },
-    });
+      {
+        // Only c-prod::asset_db has an open active query tab; c-mysql::shop must NOT dump all columns on boot
+        eagerBundleKeys: new Set(['c-prod::asset_db']),
+      }
+    );
 
-    expect(events).toEqual([
-      'dbs:c-prod',
-      'bundle:c-prod:asset_db',
-      'schemas:c-prod:asset_db',
-      'objects:c-prod:asset_db:dbo',
-      'triggers:c-prod:asset_db:dbo',
-      'tableMeta:c-prod:asset_db:dbo:assets',
-    ]);
+    expect(events).toContain('bundle:c-prod:asset_db');
+    expect(events).not.toContain('bundle:c-mysql:shop');
+    expect(events).toContain('schemas:c-prod:asset_db');
+    expect(events).toContain('objects:c-prod:asset_db:dbo');
+    expect(events).toContain('objects:c-mysql:shop:shop');
+    expect(events).toContain('triggers:c-prod:asset_db:dbo');
+    expect(events).toContain('tableMeta:c-prod:asset_db:dbo:assets');
   });
 });
