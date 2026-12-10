@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 export type ExplorerMenuEntry =
@@ -29,6 +29,105 @@ export interface ExplorerContextMenuProps {
   onClose: () => void;
 }
 
+export interface ContextMenuPositionInput {
+  clickX: number;
+  clickY: number;
+  menuWidth: number;
+  menuHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface ContextMenuPositionResult {
+  left: number;
+  top: number;
+  maxHeight: number;
+}
+
+const TOPBAR_SAFE_TOP = 42;
+const VIEWPORT_EDGE_PAD = 8;
+const MAX_MENU_HEIGHT = 520;
+
+export function computeContextMenuPosition({
+  clickX,
+  clickY,
+  menuWidth,
+  menuHeight,
+  viewportWidth,
+  viewportHeight,
+}: ContextMenuPositionInput): ContextMenuPositionResult {
+  const maxHeight = Math.min(
+    MAX_MENU_HEIGHT,
+    Math.max(180, viewportHeight - TOPBAR_SAFE_TOP - VIEWPORT_EDGE_PAD)
+  );
+  const effectiveHeight = Math.min(menuHeight, maxHeight);
+  const left = Math.max(
+    VIEWPORT_EDGE_PAD,
+    Math.min(clickX, viewportWidth - menuWidth - VIEWPORT_EDGE_PAD)
+  );
+  const maxTop = Math.max(TOPBAR_SAFE_TOP, viewportHeight - effectiveHeight - VIEWPORT_EDGE_PAD);
+  const top = Math.max(TOPBAR_SAFE_TOP, Math.min(clickY, maxTop));
+  return { left, top, maxHeight };
+}
+
+export interface SubmenuPositionInput {
+  parentLeft: number;
+  parentWidth: number;
+  itemTop: number;
+  itemBottom: number;
+  submenuWidth: number;
+  submenuHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface SubmenuPositionResult {
+  left: number;
+  top: number;
+  openedLeft: boolean;
+}
+
+export function computeSubmenuPosition({
+  parentLeft,
+  parentWidth,
+  itemTop,
+  submenuWidth,
+  submenuHeight,
+  viewportWidth,
+  viewportHeight,
+}: SubmenuPositionInput): SubmenuPositionResult {
+  const openedLeft = parentLeft + parentWidth + submenuWidth + VIEWPORT_EDGE_PAD > viewportWidth;
+  const left = openedLeft
+    ? Math.max(VIEWPORT_EDGE_PAD, parentLeft - submenuWidth + 2)
+    : parentLeft + parentWidth - 2;
+
+  const maxTop = Math.max(
+    TOPBAR_SAFE_TOP,
+    viewportHeight - submenuHeight - VIEWPORT_EDGE_PAD
+  );
+  // Align first submenu item (6px container top padding) directly with the hovered parent item
+  const top = Math.max(TOPBAR_SAFE_TOP, Math.min(itemTop - 6, maxTop));
+
+  return { left, top, openedLeft };
+}
+
+function estimateEntriesHeight(entries: ExplorerMenuEntry[], includeFooter: boolean): number {
+  let total = 12; // p-1.5 vertical padding
+  for (const entry of entries) {
+    total += entry.kind === 'separator' ? 9 : 30;
+  }
+  if (includeFooter) {
+    total += 37; // bottom full-menu toggle bar
+  }
+  return total;
+}
+
+interface HoveredSubmenuState {
+  id: string;
+  itemTop: number;
+  itemBottom: number;
+}
+
 export function ExplorerContextMenu({
   x,
   y,
@@ -38,7 +137,16 @@ export function ExplorerContextMenu({
   onToggleFullMenu,
   onClose,
 }: ExplorerContextMenuProps): React.JSX.Element {
-  const [hoveredSubId, setHoveredSubId] = useState<string | null>(null);
+  const [hoveredSub, setHoveredSub] = useState<HoveredSubmenuState | null>(null);
+  const [measuredMenuHeight, setMeasuredMenuHeight] = useState<number | null>(null);
+  const [measuredSubSize, setMeasuredSubSize] = useState<{ width: number; height: number } | null>(
+    null
+  );
+
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const visibleEntries = entries.filter((entry) => fullMenu || !entry.compactHidden);
   // Collapse consecutive or leading/trailing separators cleanly in compact mode
@@ -61,27 +169,86 @@ export function ExplorerContextMenu({
     cleanedEntries.pop();
   }
 
-  const menuWidth = 246;
-  const estHeight = Math.min(window.innerHeight - 24, cleanedEntries.length * 30 + 56);
-  const clampedLeft = Math.max(8, Math.min(x, window.innerWidth - menuWidth - 12));
-  const clampedTop = Math.max(8, Math.min(y, window.innerHeight - estHeight - 12));
-  const openSubmenuLeft = clampedLeft + menuWidth + 225 > window.innerWidth;
+  const menuWidth = 248;
+  const estMenuHeight = measuredMenuHeight ?? estimateEntriesHeight(cleanedEntries, true);
+
+  const menuLayout = computeContextMenuPosition({
+    clickX: x,
+    clickY: y,
+    menuWidth,
+    menuHeight: estMenuHeight,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  });
+
+  useLayoutEffect(() => {
+    if (menuRef.current) {
+      setMeasuredMenuHeight(menuRef.current.offsetHeight);
+    }
+  }, [cleanedEntries.length, fullMenu]);
+
+  useLayoutEffect(() => {
+    if (submenuRef.current) {
+      setMeasuredSubSize({
+        width: submenuRef.current.offsetWidth,
+        height: submenuRef.current.offsetHeight,
+      });
+    } else {
+      setMeasuredSubSize(null);
+    }
+  }, [hoveredSub?.id]);
+
+  const openSubmenuForItem = (id: string, btn: HTMLButtonElement | null): void => {
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    setHoveredSub({
+      id,
+      itemTop: Math.round(rect.top),
+      itemBottom: Math.round(rect.bottom),
+    });
+  };
+
+  const handleListScroll = (): void => {
+    if (!hoveredSub) return;
+    const btn = itemRefs.current[hoveredSub.id];
+    const scroller = scrollRef.current;
+    if (!btn || !scroller) {
+      setHoveredSub(null);
+      return;
+    }
+    const itemRect = btn.getBoundingClientRect();
+    const scrollRect = scroller.getBoundingClientRect();
+    if (itemRect.bottom <= scrollRect.top + 4 || itemRect.top >= scrollRect.bottom - 4) {
+      setHoveredSub(null);
+      return;
+    }
+    setHoveredSub({
+      id: hoveredSub.id,
+      itemTop: Math.round(itemRect.top),
+      itemBottom: Math.round(itemRect.bottom),
+    });
+  };
 
   return (
     <div
+      ref={menuRef}
       role="menu"
       className="fixed z-50 flex flex-col rounded-xl shadow-2xl select-none"
       style={{
-        left: clampedLeft,
-        top: clampedTop,
+        left: menuLayout.left,
+        top: menuLayout.top,
         width: menuWidth,
-        maxHeight: 'calc(100vh - 20px)',
+        maxHeight: menuLayout.maxHeight,
         backgroundColor: 'var(--bg-popover)',
         border: '1px solid var(--border-popover)',
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div
+        ref={scrollRef}
+        onScroll={handleListScroll}
+        className="min-h-0 flex-1 overflow-y-auto p-1.5"
+      >
         {cleanedEntries.map((entry, idx) => {
           if (entry.kind === 'separator') {
             return (
@@ -94,20 +261,50 @@ export function ExplorerContextMenu({
           }
 
           const hasChildren = Boolean(entry.children && entry.children.length > 0);
-          const isSubOpen = hoveredSubId === entry.id;
+          const isSubOpen = hoveredSub?.id === entry.id;
+
+          let subLayout: SubmenuPositionResult | null = null;
+          if (hasChildren && isSubOpen && hoveredSub) {
+            subLayout = computeSubmenuPosition({
+              parentLeft: menuLayout.left,
+              parentWidth: menuWidth,
+              itemTop: hoveredSub.itemTop,
+              itemBottom: hoveredSub.itemBottom,
+              submenuWidth: measuredSubSize?.width ?? 228,
+              submenuHeight:
+                measuredSubSize?.height ?? estimateEntriesHeight(entry.children!, false),
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+            });
+          }
 
           return (
             <div
               key={entry.id}
               className="relative"
-              onMouseEnter={() => setHoveredSubId(hasChildren ? entry.id : null)}
+              onMouseEnter={() => {
+                if (hasChildren) {
+                  openSubmenuForItem(entry.id, itemRefs.current[entry.id] ?? null);
+                } else {
+                  setHoveredSub(null);
+                }
+              }}
             >
               <button
+                ref={(el) => {
+                  itemRefs.current[entry.id] = el;
+                }}
                 type="button"
                 role="menuitem"
-                onClick={() => {
+                aria-haspopup={hasChildren ? 'menu' : undefined}
+                aria-expanded={hasChildren ? isSubOpen : undefined}
+                onClick={(e) => {
                   if (hasChildren) {
-                    setHoveredSubId((curr) => (curr === entry.id ? null : entry.id));
+                    if (isSubOpen) {
+                      setHoveredSub(null);
+                    } else {
+                      openSubmenuForItem(entry.id, e.currentTarget);
+                    }
                     return;
                   }
                   entry.onSelect?.();
@@ -153,22 +350,24 @@ export function ExplorerContextMenu({
                 ) : null}
               </button>
 
-              {hasChildren && isSubOpen && (
+              {hasChildren && isSubOpen && subLayout && (
                 <div
+                  ref={submenuRef}
                   role="menu"
-                  className="fixed z-50 min-w-52 rounded-xl p-1.5 shadow-2xl"
+                  className="fixed z-[60] min-w-52 rounded-xl p-1.5 shadow-2xl"
                   style={{
-                    left: openSubmenuLeft
-                      ? Math.max(8, clampedLeft - 216)
-                      : clampedLeft + menuWidth - 4,
-                    top: Math.min(
-                      window.innerHeight - (entry.children!.length * 32 + 24),
-                      Math.max(12, clampedTop + idx * 28)
-                    ),
+                    left: subLayout.left,
+                    top: subLayout.top,
                     backgroundColor: 'var(--bg-popover)',
                     border: '1px solid var(--border-popover)',
                   }}
                 >
+                  {/* Invisible 10px hover bridge so moving cursor horizontally/diagonally into submenu never drops hover */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-y-0 w-2.5"
+                    style={subLayout.openedLeft ? { right: -10 } : { left: -10 }}
+                  />
                   {entry.children!.map((sub, sIdx) => {
                     if (sub.kind === 'separator') {
                       return (
@@ -222,7 +421,7 @@ export function ExplorerContextMenu({
         })}
       </div>
 
-      {/* DBX-Style Bottom Toggle: "Gunakan menu lengkap" / "Use full menu" */}
+      {/* Bottom Toggle: "Use full menu" / "Gunakan menu lengkap" */}
       <div
         className="flex shrink-0 items-center justify-between border-t px-3 py-2 text-xs"
         style={{
@@ -235,7 +434,10 @@ export function ExplorerContextMenu({
           type="button"
           role="switch"
           aria-checked={fullMenu}
-          onClick={() => onToggleFullMenu(!fullMenu)}
+          onClick={() => {
+            setHoveredSub(null);
+            onToggleFullMenu(!fullMenu);
+          }}
           className="relative inline-flex h-4 w-8 shrink-0 cursor-pointer items-center rounded-full transition-colors"
           style={{
             backgroundColor: fullMenu ? 'var(--accent)' : 'var(--bg-hover)',
