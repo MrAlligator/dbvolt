@@ -37,6 +37,10 @@ import {
   saveVaultQueryWithFallback,
 } from '../utils/saved-queries-client';
 import { invalidateObjectViewCache } from '../utils/object-view-cache';
+import {
+  clearResultGridStatesForPrefix,
+  hasDirtyResultGridForTab,
+} from '../utils/result-grid-state-cache';
 
 const SYSTEM_DATABASES_BY_DIALECT: Record<
   ConnectionProfile['dialect'],
@@ -150,6 +154,9 @@ export function hasUnsavedTabChanges(tab: WorkspaceTab): boolean {
     return Boolean(tab.isDirty);
   }
   if (!tab.tabType || tab.tabType === 'query') {
+    if (hasDirtyResultGridForTab(tab.id)) {
+      return true;
+    }
     return Boolean(
       tab.isDirty &&
         (tab.sql.trim().length > 0 || Boolean(tab.filePath) || Boolean(tab.savedQueryId))
@@ -227,6 +234,7 @@ export interface WorkspaceState {
 
   inspectedRow: InspectedRowState | null;
   inspectorOpen: boolean;
+  resultsMaximized: boolean;
   fkPeek: ForeignKeyPeekState | null;
 
   bootstrap(): Promise<void>;
@@ -320,6 +328,13 @@ export interface WorkspaceState {
   setActiveResultTab(tabId: string, resultTabId: string): void;
   togglePinResultTab(tabId: string, resultTabId: string): void;
   closeResultTab(tabId: string, resultTabId: string): void;
+  toggleResultsMaximized(): void;
+  patchTabResultSet(
+    tabId: string,
+    resultTabId: string | null,
+    resultSetIndex: number,
+    updater: (prev: BatchResultSet) => BatchResultSet
+  ): void;
   jumpEditorToLine(tabId: string, line: number): void;
 
   runActiveQuery(opts?: {
@@ -666,6 +681,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     inspectedRow: null,
     inspectorOpen: false,
+    resultsMaximized: false,
     fkPeek: null,
 
     async bootstrap(): Promise<void> {
@@ -1573,6 +1589,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     closeResultTab(tabId: string, resultTabId: string): void {
+      clearResultGridStatesForPrefix(`${tabId}::${resultTabId}::`);
       set((s) => ({
         tabs: s.tabs.map((t) => {
           if (t.id !== tabId || !t.resultTabs) return t;
@@ -1598,6 +1615,52 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             activeResultTabId: nextActive.id,
             result: nextActive.result,
             activeSubView: nextActive.activeSubView,
+          };
+        }),
+      }));
+    },
+
+    toggleResultsMaximized(): void {
+      set((s) => ({ resultsMaximized: !s.resultsMaximized }));
+    },
+
+    patchTabResultSet(
+      tabId: string,
+      resultTabId: string | null,
+      resultSetIndex: number,
+      updater: (prev: BatchResultSet) => BatchResultSet
+    ): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const patchExecResult = (
+            execRes: QueryExecutionResult | null
+          ): QueryExecutionResult | null => {
+            if (!execRes) return execRes;
+            return {
+              ...execRes,
+              resultSets: execRes.resultSets.map((rs) =>
+                rs.index === resultSetIndex ? updater(rs) : rs
+              ),
+            };
+          };
+
+          const targetRtId = resultTabId ?? t.activeResultTabId ?? null;
+          const nextResultTabs = t.resultTabs
+            ? t.resultTabs.map((rt) =>
+                rt.id === targetRtId
+                  ? { ...rt, result: patchExecResult(rt.result) }
+                  : rt
+              )
+            : t.resultTabs;
+
+          const shouldPatchTopLevel =
+            !t.resultTabs || t.resultTabs.length === 0 || targetRtId === t.activeResultTabId;
+
+          return {
+            ...t,
+            resultTabs: nextResultTabs,
+            result: shouldPatchTopLevel ? patchExecResult(t.result) : t.result,
           };
         }),
       }));
@@ -1687,6 +1750,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         ? Math.max(tab.nextResultSeq ?? 1, existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1)
         : activeEntry.seq;
       const targetResultTabId = shouldCreateNewResultTab ? nextResultTabId() : activeEntry.id;
+      if (!shouldCreateNewResultTab) {
+        clearResultGridStatesForPrefix(`${tab.id}::${targetResultTabId}::`);
+        clearResultGridStatesForPrefix(`${tab.id}::default::`);
+      }
       const targetTitle = opts?.overrideTitle || inferResultTabTitle(nextSeq, sqlToRun);
 
       const stagedResultTabs: QueryResultTabItem[] = shouldCreateNewResultTab
@@ -2106,6 +2173,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }
 
       if (!tab.tabType || tab.tabType === 'query') {
+        clearResultGridStatesForPrefix(`${tabId}::`);
         try {
           await getApi().query.closeTabSession(tabId);
         } catch {
