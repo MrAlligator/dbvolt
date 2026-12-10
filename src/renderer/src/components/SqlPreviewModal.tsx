@@ -8,6 +8,7 @@ export interface SqlPreviewModalProps {
   statements: string[];
   language: UiLanguage;
   nonTransactionalWarning?: boolean;
+  openTransactionNotice?: boolean;
   environment?: ConnectionEnvironment;
   connectionName?: string;
   onClose: () => void;
@@ -20,6 +21,7 @@ export function SqlPreviewModal({
   statements,
   language,
   nonTransactionalWarning = false,
+  openTransactionNotice = false,
   environment,
   connectionName,
   onClose,
@@ -114,6 +116,20 @@ export function SqlPreviewModal({
               <span>
                 {t.prodSqlPreviewWarning} <strong>{connectionName || 'PRODUCTION'}</strong>.
               </span>
+            </div>
+          )}
+
+          {openTransactionNotice && (
+            <div
+              className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"
+              style={{
+                backgroundColor: 'rgba(251, 191, 36, 0.12)',
+                border: '1px solid rgba(251, 191, 36, 0.3)',
+                color: 'var(--status-warn)',
+              }}
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{t.resOpenTxApplyNotice}</span>
             </div>
           )}
 

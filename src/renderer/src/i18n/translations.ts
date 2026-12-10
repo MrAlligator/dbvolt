@@ -519,6 +519,45 @@ export interface TranslationDictionary {
   editorCtxOpenSelectionInTab: string;
   editorCtxSaveSelectionToVault: string;
   editorCtxCopiedCodeToast: string;
+
+  // Smart Result Grid, JOIN-Aware Editing, FK Lookup Picker & Cell Context Menu
+  resQuickFilterPlaceholder: string;
+  resShowingRows: string;
+  resEditTargetLabel: string;
+  resReadOnlyBadge: string;
+  resReadOnlyGroupReason: string;
+  resReadOnlyKeyMissingHint: string;
+  resReadOnlyJoinRowNullKey: string;
+  resAddRowSingleTableHint: string;
+  resOpenPatchSqlBtn: string;
+  resMaximizeBtn: string;
+  resRestoreBtn: string;
+  resPinColumn: string;
+  resUnpinColumn: string;
+  resEditCell: string;
+  resFillSelectedCells: string;
+  resFillPromptTitle: string;
+  resViewFullValue: string;
+  resPrettyJsonMode: string;
+  resRawTextMode: string;
+  resCopyCell: string;
+  resCopyColumn: string;
+  resCopyRowAsMenu: string;
+  resFilterEquals: string;
+  resFilterNotEquals: string;
+  resClearFilter: string;
+  resFkLookupPlaceholder: string;
+  resFkLoading: string;
+  resFkNoMatches: string;
+  resAggCount: string;
+  resAggNulls: string;
+  resAggSum: string;
+  resAggAvg: string;
+  resAggMin: string;
+  resAggMax: string;
+  resOpenTxApplyNotice: string;
+  resDirtyOverwriteConfirm: string;
+  resGeneratedKeyLockHint: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1051,6 +1090,47 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     editorCtxOpenSelectionInTab: 'Open Selection in New Tab',
     editorCtxSaveSelectionToVault: 'Save Selection to Query Vault...',
     editorCtxCopiedCodeToast: 'Copied to clipboard',
+
+    resQuickFilterPlaceholder: 'Search in results...',
+    resShowingRows: 'of',
+    resEditTargetLabel: 'Edit Target',
+    resReadOnlyBadge: 'Read-Only',
+    resReadOnlyGroupReason: 'Aggregate, DISTINCT, UNION, or derived queries are read-only.',
+    resReadOnlyKeyMissingHint:
+      'Include the Primary Key in SELECT or pick Virtual Key columns to enable editing.',
+    resReadOnlyJoinRowNullKey: 'Unmatched outer-join row (NULL key) is read-only.',
+    resAddRowSingleTableHint: 'Add Row is available on single-table SELECT results.',
+    resOpenPatchSqlBtn: 'Open Patch SQL',
+    resMaximizeBtn: 'Maximize Results Panel',
+    resRestoreBtn: 'Restore Split View',
+    resPinColumn: 'Pin Column Left',
+    resUnpinColumn: 'Unpin Column',
+    resEditCell: 'Edit Cell',
+    resFillSelectedCells: 'Fill Selected Cells...',
+    resFillPromptTitle: 'Enter value to fill across selected cells (type NULL for SQL NULL):',
+    resViewFullValue: 'View Full Value / JSON...',
+    resPrettyJsonMode: 'Pretty JSON',
+    resRawTextMode: 'Raw Text',
+    resCopyCell: 'Copy Cell Value',
+    resCopyColumn: 'Copy Column Values',
+    resCopyRowAsMenu: 'Copy Row As',
+    resFilterEquals: 'Filter by Value',
+    resFilterNotEquals: 'Exclude Value',
+    resClearFilter: 'Clear Quick Filter',
+    resFkLookupPlaceholder: 'Search parent rows...',
+    resFkLoading: 'Loading referenced options...',
+    resFkNoMatches: 'No matching parent rows.',
+    resAggCount: 'Selected',
+    resAggNulls: 'Nulls',
+    resAggSum: 'Sum',
+    resAggAvg: 'Avg',
+    resAggMin: 'Min',
+    resAggMax: 'Max',
+    resOpenTxApplyNotice:
+      'Active tab holds an uncommitted transaction: statements will run inside your open transaction until you COMMIT or ROLLBACK.',
+    resDirtyOverwriteConfirm:
+      'You have unapplied edits in the result grid. Discard staged result edits and continue?',
+    resGeneratedKeyLockHint: 'Applied insert (re-run F5 to refresh server-generated ID)',
   },
 
   id: {
@@ -1584,6 +1664,47 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     editorCtxOpenSelectionInTab: 'Buka Seleksi di Tab Baru',
     editorCtxSaveSelectionToVault: 'Simpan Seleksi ke Query Vault...',
     editorCtxCopiedCodeToast: 'Kode disalin ke clipboard',
+
+    resQuickFilterPlaceholder: 'Cari di hasil tabel...',
+    resShowingRows: 'dari',
+    resEditTargetLabel: 'Target Edit',
+    resReadOnlyBadge: 'Baca-Saja',
+    resReadOnlyGroupReason: 'Hasil kueri agregat, DISTINCT, UNION, atau subquery bersifat baca-saja.',
+    resReadOnlyKeyMissingHint:
+      'Sertakan Primary Key pada SELECT atau pilih Virtual Key agar sel bisa diedit.',
+    resReadOnlyJoinRowNullKey: 'Baris outer-join tanpa pasangan (kunci NULL) dikunci baca-saja.',
+    resAddRowSingleTableHint: 'Tambah Baris tersedia pada hasil SELECT 1 tabel.',
+    resOpenPatchSqlBtn: 'Buka Patch SQL',
+    resMaximizeBtn: 'Perbesar Panel Hasil',
+    resRestoreBtn: 'Kembalikan Tampilan Split',
+    resPinColumn: 'Sematkan Kolom di Kiri',
+    resUnpinColumn: 'Lepas Sematan Kolom',
+    resEditCell: 'Ubah Nilai Sel',
+    resFillSelectedCells: 'Isi Massal Sel Terpilih...',
+    resFillPromptTitle: 'Masukkan nilai baru untuk semua sel terpilih (ketik NULL untuk SQL NULL):',
+    resViewFullValue: 'Lihat Isi Lengkap / JSON...',
+    resPrettyJsonMode: 'Format JSON',
+    resRawTextMode: 'Teks Asli',
+    resCopyCell: 'Salin Nilai Sel',
+    resCopyColumn: 'Salin Seluruh Kolom',
+    resCopyRowAsMenu: 'Salin Baris Sebagai',
+    resFilterEquals: 'Saring Nilai Ini',
+    resFilterNotEquals: 'Kecualikan Nilai Ini',
+    resClearFilter: 'Hapus Filter Cepat',
+    resFkLookupPlaceholder: 'Cari data referensi...',
+    resFkLoading: 'Memuat pilihan referensi...',
+    resFkNoMatches: 'Tidak ada data referensi yang cocok.',
+    resAggCount: 'Terpilih',
+    resAggNulls: 'Null',
+    resAggSum: 'Total',
+    resAggAvg: 'Rata-rata',
+    resAggMin: 'Min',
+    resAggMax: 'Maks',
+    resOpenTxApplyNotice:
+      'Tab aktif sedang menahan transaksi terbuka: perubahan akan dijalankan di dalam transaksi tersebut hingga kamu menjalankan COMMIT atau ROLLBACK.',
+    resDirtyOverwriteConfirm:
+      'Masih ada perubahan sel di tabel hasil yang belum diterapkan. Buang perubahan dan lanjutkan?',
+    resGeneratedKeyLockHint: 'Baris baru tersimpan (jalankan ulang F5 untuk memuat ID otomatis)',
   },
 };
 
