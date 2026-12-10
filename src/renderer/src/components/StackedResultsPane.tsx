@@ -525,8 +525,15 @@ export function StackedResultsPane(): React.JSX.Element {
       <LoadingProgressBar visible={Boolean(activeTab.isRunning)} />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {activeTab.isRunning && !result ? (
-          <FullGridSkeleton columnCount={5} rowCount={8} />
+        {activeTab.isRunning ? (
+          <FullGridSkeleton
+            columnCount={
+              result?.resultSets?.[0]?.columns.length
+                ? Math.min(8, Math.max(3, result.resultSets[0].columns.length))
+                : 5
+            }
+            rowCount={8}
+          />
         ) : !result ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs">
             <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
@@ -538,11 +545,7 @@ export function StackedResultsPane(): React.JSX.Element {
               {t.noTabularResults}
             </div>
           ) : (
-            <div
-              className={`dbvolt-rows-enter flex h-full flex-col transition-opacity duration-150 ${
-                activeTab.isRunning ? 'opacity-55' : ''
-              }`}
-            >
+            <div className="dbvolt-rows-enter flex h-full flex-col">
               {result.resultSets.map((rs) => (
                 <SingleStackedGrid
                   key={`${result.totalElapsedMs}-${rs.index}`}

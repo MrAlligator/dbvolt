@@ -52,7 +52,11 @@ import {
 } from '../utils/object-view-cache';
 import { ObjectDefinitionEditor } from './ObjectDefinitionEditor';
 import { SqlPreviewModal } from './SqlPreviewModal';
-import { LoadingProgressBar, StructureSkeletonRows } from './TableSkeleton';
+import {
+  DataGridSkeletonRows,
+  LoadingProgressBar,
+  StructureSkeletonRows,
+} from './TableSkeleton';
 
 type StructureSubTab = 'ddl' | 'columns' | 'indexes' | 'foreignKeys';
 
@@ -717,7 +721,9 @@ export function TableStructureDesigner({
               </tr>
             </thead>
             <tbody className="font-mono-tabular">
-              {indexes.length === 0 ? (
+              {loading ? (
+                <DataGridSkeletonRows columnCount={4} rowCount={6} />
+              ) : indexes.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
                     {t.emptyCategory}
@@ -785,7 +791,9 @@ export function TableStructureDesigner({
               </tr>
             </thead>
             <tbody className="font-mono-tabular">
-              {foreignKeys.length === 0 ? (
+              {loading ? (
+                <DataGridSkeletonRows columnCount={4} rowCount={5} />
+              ) : foreignKeys.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
                     {t.emptyCategory}
@@ -928,14 +936,15 @@ export function TableStructureDesigner({
               </thead>
 
               <tbody
-                className={`font-mono-tabular transition-opacity duration-150 ${
-                  loading && filteredDrafts.length > 0 ? 'opacity-55' : ''
-                }`}
+                className={`font-mono-tabular ${!loading && filteredDrafts.length > 0 ? 'dbvolt-rows-enter' : ''}`}
               >
-                {loading && filteredDrafts.length === 0 && (
-                  <StructureSkeletonRows readOnly={readOnly} rowCount={9} />
-                )}
-                {filteredDrafts.map((col, idx) => {
+                {loading ? (
+                  <StructureSkeletonRows
+                    readOnly={readOnly}
+                    rowCount={Math.max(6, Math.min(12, filteredDrafts.length || 9))}
+                  />
+                ) : (
+                filteredDrafts.map((col, idx) => {
                   const orig = col.originalName ? origMap.get(col.originalName) : undefined;
                   const modified = isColumnModified(col, orig);
                   const lockExistingSqliteProps = !readOnly && isSqlite && !col.isNew;
@@ -1310,7 +1319,8 @@ export function TableStructureDesigner({
                       </td>
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>

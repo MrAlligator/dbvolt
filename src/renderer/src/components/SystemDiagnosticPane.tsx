@@ -242,8 +242,11 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
       <LoadingProgressBar visible={loading} />
 
       {/* Special vertical key-value card layout when Server Properties returns 1 single row */}
-      {loading && !resultSet ? (
-        <FullGridSkeleton columnCount={6} rowCount={10} />
+      {loading ? (
+        <FullGridSkeleton
+          columnCount={columns.length > 0 ? Math.min(8, Math.max(3, columns.length)) : 6}
+          rowCount={10}
+        />
       ) : target.kind === 'serverProperties' && allRows.length === 1 && columns.length > 1 ? (
         <div className="min-h-0 flex-1 overflow-auto p-4">
           <div className="grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2">

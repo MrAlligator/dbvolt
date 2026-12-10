@@ -990,22 +990,18 @@ export function ObjectDataGrid({
           </thead>
 
           <tbody
-            key={dataGeneration}
-            className={`font-mono-tabular transition-opacity duration-150 ${
-              loading && rows.length > 0
-                ? 'opacity-55'
-                : !loading && rows.length > 0
-                  ? 'dbvolt-rows-enter'
-                  : ''
+            key={loading ? 'loading' : `loaded-${dataGeneration}`}
+            className={`font-mono-tabular ${
+              !loading && (rows.length > 0 || hasLoadedOnce) ? 'dbvolt-rows-enter' : ''
             }`}
           >
-            {loading && !hasLoadedOnce && rows.length === 0 && insertedRows.length === 0 && (
+            {loading ? (
               <DataGridSkeletonRows
                 columnCount={visibleColumns.length > 0 ? visibleColumns.length : 6}
                 rowCount={12}
               />
-            )}
-
+            ) : (
+              <>
             {/* Newly Added Draft Rows at Top */}
             {insertedRows.map((draft) => {
               const isSelected = selectedDraftId === draft.tempId;
@@ -1314,7 +1310,7 @@ export function ObjectDataGrid({
               );
             })}
 
-            {!loading && rows.length === 0 && insertedRows.length === 0 && (
+            {rows.length === 0 && insertedRows.length === 0 && (
               <tr>
                 <td
                   colSpan={Math.max(2, visibleColumns.length + 1)}
@@ -1324,6 +1320,8 @@ export function ObjectDataGrid({
                   {t.zeroRowsReturned}
                 </td>
               </tr>
+            )}
+              </>
             )}
           </tbody>
         </table>

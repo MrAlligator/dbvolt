@@ -383,12 +383,12 @@ export function ObjectDefinitionEditor({
 
       <LoadingProgressBar visible={loading} />
 
-      {loading && !draftDdl && <CodeDefinitionSkeleton />}
+      {loading && <CodeDefinitionSkeleton />}
 
       <div
         ref={containerRef}
         className={
-          loading && !draftDdl ? 'hidden' : 'min-h-0 flex-1 overflow-auto pt-1'
+          loading ? 'hidden' : 'dbvolt-rows-enter min-h-0 flex-1 overflow-auto pt-1'
         }
       />
 
