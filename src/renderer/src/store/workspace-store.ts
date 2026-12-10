@@ -93,6 +93,16 @@ export interface DiagnosticTabTarget {
   kind: DiagnosticKind;
 }
 
+export interface QueryResultTabItem {
+  id: string;
+  seq: number;
+  title: string;
+  pinned: boolean;
+  isRunning: boolean;
+  activeSubView: 'results' | 'messages';
+  result: QueryExecutionResult | null;
+}
+
 export interface WorkspaceTab {
   id: string;
   tabType?: 'query' | 'object' | 'diagnostic';
@@ -111,6 +121,9 @@ export interface WorkspaceTab {
   isRunning: boolean;
   hasOpenTransaction: boolean;
   result: QueryExecutionResult | null;
+  resultTabs?: QueryResultTabItem[];
+  activeResultTabId?: string | null;
+  nextResultSeq?: number;
   resultsHidden?: boolean;
   activeSubView: 'results' | 'messages';
   jumpToLine: { line: number; nonce: number } | null;
@@ -272,12 +285,16 @@ export interface WorkspaceState {
   setTabSubView(tabId: string, view: 'results' | 'messages'): void;
   setTabResultsHidden(tabId: string, hidden: boolean): void;
   dismissTabResultSet(tabId: string, resultSetIndex: number): void;
+  setActiveResultTab(tabId: string, resultTabId: string): void;
+  togglePinResultTab(tabId: string, resultTabId: string): void;
+  closeResultTab(tabId: string, resultTabId: string): void;
   jumpEditorToLine(tabId: string, line: number): void;
 
   runActiveQuery(opts?: {
     mode?: 'smart' | 'all';
     explicitRange?: { from: number; to: number };
     cursorOffset?: number;
+    inNewResultTab?: boolean;
   }): Promise<void>;
   cancelActiveQuery(): Promise<void>;
   closeTab(
@@ -324,6 +341,35 @@ export interface WorkspaceState {
 let tabSeq = 1;
 function nextTabId(): string {
   return `tab-${Date.now()}-${tabSeq++}`;
+}
+
+let resultTabUniqueSeq = 1;
+function nextResultTabId(): string {
+  return `restab-${Date.now()}-${resultTabUniqueSeq++}`;
+}
+
+function inferResultTabTitle(seq: number, sqlSnippet: string): string {
+  const cleaned = sqlSnippet
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--.*$/gm, ' ')
+    .trim();
+  const match = cleaned.match(
+    /\b(?:FROM|JOIN|UPDATE|INTO)\s+((?:\[[^\]]+\]|"[^"]+"|`[^`]+`|[A-Za-z0-9_#$]+)(?:\s*\.\s*(?:\[[^\]]+\]|"[^"]+"|`[^`]+`|[A-Za-z0-9_#$]+))*)/i
+  );
+  if (match?.[1]) {
+    const parts = match[1].split('.').map((p) =>
+      p
+        .trim()
+        .replace(/^\[|\]$/g, '')
+        .replace(/^"|"$/g, '')
+        .replace(/^`|`$/g, '')
+    );
+    const bare = parts[parts.length - 1];
+    if (bare && bare.length <= 28) {
+      return `Result ${seq} · ${bare}`;
+    }
+  }
+  return `Result ${seq}`;
 }
 
 function normalizeSqlEol(sql: string): string {
@@ -1397,9 +1443,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setTabSubView(tabId: string, view: 'results' | 'messages'): void {
       set((s) => ({
-        tabs: s.tabs.map((t) =>
-          t.id === tabId ? { ...t, activeSubView: view, resultsHidden: false } : t
-        ),
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const nextResultTabs = t.resultTabs?.map((rt) =>
+            rt.id === t.activeResultTabId ? { ...rt, activeSubView: view } : rt
+          );
+          return {
+            ...t,
+            activeSubView: view,
+            resultsHidden: false,
+            ...(nextResultTabs ? { resultTabs: nextResultTabs } : {}),
+          };
+        }),
       }));
     },
 
@@ -1417,13 +1472,80 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           const shouldHide =
             remaining.length === 0 &&
             !t.result.messages.some((m) => m.level === 'error');
+          const updatedRes: QueryExecutionResult = {
+            ...t.result,
+            resultSets: remaining,
+          };
+          const nextResultTabs = t.resultTabs?.map((rt) =>
+            rt.id === t.activeResultTabId ? { ...rt, result: updatedRes } : rt
+          );
           return {
             ...t,
-            resultsHidden: shouldHide ? true : t.resultsHidden,
-            result: {
-              ...t.result,
-              resultSets: remaining,
-            },
+            resultsHidden: shouldHide && (t.resultTabs?.length ?? 1) <= 1 ? true : t.resultsHidden,
+            result: updatedRes,
+            ...(nextResultTabs ? { resultTabs: nextResultTabs } : {}),
+          };
+        }),
+      }));
+    },
+
+    setActiveResultTab(tabId: string, resultTabId: string): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId || !t.resultTabs) return t;
+          const chosen = t.resultTabs.find((rt) => rt.id === resultTabId);
+          if (!chosen) return t;
+          return {
+            ...t,
+            activeResultTabId: chosen.id,
+            result: chosen.result,
+            activeSubView: chosen.activeSubView,
+            resultsHidden: false,
+          };
+        }),
+      }));
+    },
+
+    togglePinResultTab(tabId: string, resultTabId: string): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId || !t.resultTabs) return t;
+          return {
+            ...t,
+            resultTabs: t.resultTabs.map((rt) =>
+              rt.id === resultTabId ? { ...rt, pinned: !rt.pinned } : rt
+            ),
+          };
+        }),
+      }));
+    },
+
+    closeResultTab(tabId: string, resultTabId: string): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId || !t.resultTabs) return t;
+          const idx = t.resultTabs.findIndex((rt) => rt.id === resultTabId);
+          if (idx === -1) return t;
+          const remaining = t.resultTabs.filter((rt) => rt.id !== resultTabId);
+          if (remaining.length === 0) {
+            return {
+              ...t,
+              resultTabs: [],
+              activeResultTabId: null,
+              result: null,
+              resultsHidden: true,
+            };
+          }
+          const nextActive =
+            t.activeResultTabId === resultTabId
+              ? remaining[Math.min(idx, remaining.length - 1)]
+              : remaining.find((rt) => rt.id === t.activeResultTabId) ?? remaining[remaining.length - 1];
+          return {
+            ...t,
+            resultTabs: remaining,
+            activeResultTabId: nextActive.id,
+            result: nextActive.result,
+            activeSubView: nextActive.activeSubView,
           };
         }),
       }));
@@ -1482,6 +1604,56 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return;
       }
 
+      const existingResultTabs: QueryResultTabItem[] =
+        tab.resultTabs && tab.resultTabs.length > 0
+          ? tab.resultTabs
+          : tab.result
+            ? [
+                {
+                  id: nextResultTabId(),
+                  seq: 1,
+                  title: 'Result 1',
+                  pinned: false,
+                  isRunning: false,
+                  activeSubView: tab.activeSubView,
+                  result: tab.result,
+                },
+              ]
+            : [];
+
+      const activeEntry =
+        existingResultTabs.find((rt) => rt.id === tab.activeResultTabId) ??
+        existingResultTabs[existingResultTabs.length - 1] ??
+        null;
+
+      const shouldCreateNewResultTab =
+        Boolean(opts?.inNewResultTab) || !activeEntry || activeEntry.pinned;
+
+      const nextSeq = shouldCreateNewResultTab
+        ? Math.max(tab.nextResultSeq ?? 1, existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1)
+        : activeEntry.seq;
+      const targetResultTabId = shouldCreateNewResultTab ? nextResultTabId() : activeEntry.id;
+      const targetTitle = inferResultTabTitle(nextSeq, sqlToRun);
+
+      const stagedResultTabs: QueryResultTabItem[] = shouldCreateNewResultTab
+        ? [
+            ...existingResultTabs,
+            {
+              id: targetResultTabId,
+              seq: nextSeq,
+              title: targetTitle,
+              pinned: false,
+              isRunning: true,
+              activeSubView: 'results',
+              result: null,
+            },
+          ]
+        : existingResultTabs.map((rt) =>
+            rt.id === targetResultTabId
+              ? { ...rt, title: targetTitle, isRunning: true }
+              : rt
+          );
+
       set((s) => {
         const nextDisc = { ...s.disconnectedConnectionIds };
         if (tab.connectionId) {
@@ -1491,7 +1663,19 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           disconnectedConnectionIds: nextDisc,
           fkPeek: null,
           tabs: s.tabs.map((t) =>
-            t.id === tab.id ? { ...t, isRunning: true, resultsHidden: false } : t
+            t.id === tab.id
+              ? {
+                  ...t,
+                  isRunning: true,
+                  resultsHidden: false,
+                  resultTabs: stagedResultTabs,
+                  activeResultTabId: targetResultTabId,
+                  nextResultSeq: shouldCreateNewResultTab
+                    ? nextSeq + 1
+                    : Math.max(t.nextResultSeq ?? 2, nextSeq + 1),
+                  result: shouldCreateNewResultTab ? null : t.result,
+                }
+              : t
           ),
         };
       });
@@ -1511,46 +1695,63 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           hasErrors || res.resultSets.length === 0 ? 'messages' : 'results';
 
         set((s) => ({
-          tabs: s.tabs.map((t) =>
-            t.id === tab.id
-              ? {
-                  ...t,
-                  isRunning: false,
-                  resultsHidden: false,
-                  result: res,
-                  hasOpenTransaction: res.hasOpenTransaction,
-                  database: res.activeDatabase ?? t.database,
-                  activeSubView: nextView,
-                }
-              : t
-          ),
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tab.id) return t;
+            const updatedResultTabs = (t.resultTabs ?? []).map((rt) =>
+              rt.id === targetResultTabId
+                ? { ...rt, isRunning: false, result: res, activeSubView: nextView }
+                : rt
+            );
+            const isStillActiveResultTab =
+              !t.activeResultTabId || t.activeResultTabId === targetResultTabId;
+            return {
+              ...t,
+              isRunning: false,
+              resultsHidden: false,
+              resultTabs: updatedResultTabs,
+              hasOpenTransaction: res.hasOpenTransaction,
+              database: res.activeDatabase ?? t.database,
+              ...(isStillActiveResultTab
+                ? { result: res, activeSubView: nextView }
+                : {}),
+            };
+          }),
         }));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const errResult: QueryExecutionResult = {
+          resultSets: [],
+          messages: [
+            {
+              level: 'error',
+              text: msg,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          totalAffectedRows: 0,
+          totalElapsedMs: 0,
+          hasOpenTransaction: tab.hasOpenTransaction,
+        };
         set((s) => ({
-          tabs: s.tabs.map((t) =>
-            t.id === tab.id
-              ? {
-                  ...t,
-                  isRunning: false,
-                  resultsHidden: false,
-                  activeSubView: 'messages',
-                  result: {
-                    resultSets: [],
-                    messages: [
-                      {
-                        level: 'error',
-                        text: msg,
-                        timestamp: new Date().toISOString(),
-                      },
-                    ],
-                    totalAffectedRows: 0,
-                    totalElapsedMs: 0,
-                    hasOpenTransaction: t.hasOpenTransaction,
-                  },
-                }
-              : t
-          ),
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tab.id) return t;
+            const updatedResultTabs = (t.resultTabs ?? []).map((rt) =>
+              rt.id === targetResultTabId
+                ? { ...rt, isRunning: false, result: errResult, activeSubView: 'messages' as const }
+                : rt
+            );
+            const isStillActiveResultTab =
+              !t.activeResultTabId || t.activeResultTabId === targetResultTabId;
+            return {
+              ...t,
+              isRunning: false,
+              resultsHidden: false,
+              resultTabs: updatedResultTabs,
+              ...(isStillActiveResultTab
+                ? { activeSubView: 'messages', result: errResult }
+                : {}),
+            };
+          }),
         }));
       }
     },

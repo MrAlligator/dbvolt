@@ -664,4 +664,99 @@ describe('workspace-store', () => {
 
     expect(mockGetSchemaBundle).toHaveBeenCalledWith('conn-mysql', 'shop_db');
   });
+
+  it('supports running queries into a new result tab (Ctrl+\\ / inNewResultTab), switching/pinning result tabs, and closing individual result tabs', async () => {
+    (harness.api.query.execute as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({
+        resultSets: [
+          {
+            index: 0,
+            columns: [{ name: 'user_id', dataType: 'int' }],
+            rows: [[1]],
+            truncated: false,
+            elapsedMs: 4,
+          },
+        ],
+        messages: [],
+        totalAffectedRows: 0,
+        totalElapsedMs: 4,
+        hasOpenTransaction: false,
+      })
+      .mockResolvedValueOnce({
+        resultSets: [
+          {
+            index: 0,
+            columns: [{ name: 'role_name', dataType: 'varchar' }],
+            rows: [['admin']],
+            truncated: false,
+            elapsedMs: 5,
+          },
+        ],
+        messages: [],
+        totalAffectedRows: 0,
+        totalElapsedMs: 5,
+        hasOpenTransaction: false,
+      })
+      .mockResolvedValueOnce({
+        resultSets: [
+          {
+            index: 0,
+            columns: [{ name: 'perm', dataType: 'varchar' }],
+            rows: [['read']],
+            truncated: false,
+            elapsedMs: 3,
+          },
+        ],
+        messages: [],
+        totalAffectedRows: 0,
+        totalElapsedMs: 3,
+        hasOpenTransaction: false,
+      });
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const script = 'SELECT * FROM dbo.users;\nSELECT * FROM dbo.user_role;';
+    const tabId = store.getState().openNewTab({ sql: script });
+
+    // 1. Normal F5 run -> creates Result 1 (users)
+    await store.getState().runActiveQuery({ mode: 'smart', cursorOffset: 5 });
+    let tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.resultTabs).toHaveLength(1);
+    expect(tab.resultTabs?.[0].title).toContain('users');
+    expect(tab.result?.resultSets[0].columns[0].name).toBe('user_id');
+
+    // 2. Ctrl+\ (inNewResultTab: true) -> keeps Result 1 intact and opens Result 2 (user_role)!
+    await store.getState().runActiveQuery({
+      mode: 'smart',
+      cursorOffset: script.indexOf('user_role'),
+      inNewResultTab: true,
+    });
+    tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.resultTabs).toHaveLength(2);
+    expect(tab.resultTabs?.[0].result?.resultSets[0].columns[0].name).toBe('user_id');
+    expect(tab.resultTabs?.[1].title).toContain('user_role');
+    expect(tab.result?.resultSets[0].columns[0].name).toBe('role_name');
+
+    // 3. Switch back to Result 1 -> tab.result immediately reflects Result 1
+    const res1Id = tab.resultTabs![0].id;
+    const res2Id = tab.resultTabs![1].id;
+    store.getState().setActiveResultTab(tabId, res1Id);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.result?.resultSets[0].columns[0].name).toBe(
+      'user_id'
+    );
+
+    // 4. Pin Result 1 -> running normal F5 creates Result 3 instead of overwriting pinned Result 1!
+    store.getState().togglePinResultTab(tabId, res1Id);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.resultTabs?.[0].pinned).toBe(true);
+
+    await store.getState().runActiveQuery({ mode: 'smart', cursorOffset: 5 });
+    tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.resultTabs).toHaveLength(3);
+    expect(tab.resultTabs?.[0].result?.resultSets[0].columns[0].name).toBe('user_id');
+
+    // 5. Close Result 2 -> leaves 2 result tabs open
+    store.getState().closeResultTab(tabId, res2Id);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.resultTabs).toHaveLength(2);
+  });
 });

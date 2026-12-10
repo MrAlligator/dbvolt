@@ -291,39 +291,59 @@ export function SettingsModal(): React.JSX.Element | null {
             <span>{t.shortcutsSection}</span>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutRun}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutRun}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 F5 / Ctrl+Enter
               </kbd>
             </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutNewTab}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
-                Ctrl+T
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutRunNewResult}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl+\
               </kbd>
             </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutCloseTab}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
-                Ctrl+W
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutNewTab} / {t.shortcutCloseTab}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl+T / Ctrl+W
               </kbd>
             </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutOpenSave}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutOpenSave}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl+O / Ctrl+S
               </kbd>
             </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutFormatSql}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutFormatSql}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl+Shift+F
               </kbd>
             </div>
-            <div className="flex items-center justify-between">
-              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutZoom}</span>
-              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutTogglePanels}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl+B / Ctrl+R
+              </kbd>
+            </div>
+            <div className="col-span-2 flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutZoom}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl + = / - / 0
               </kbd>
             </div>

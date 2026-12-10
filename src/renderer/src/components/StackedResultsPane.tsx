@@ -15,6 +15,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Loader2,
+  Pin,
   TerminalSquare,
   X,
 } from 'lucide-react';
@@ -419,6 +421,9 @@ export function StackedResultsPane(): React.JSX.Element {
   const setTabSubView = useWorkspaceStore((s) => s.setTabSubView);
   const setTabResultsHidden = useWorkspaceStore((s) => s.setTabResultsHidden);
   const dismissTabResultSet = useWorkspaceStore((s) => s.dismissTabResultSet);
+  const setActiveResultTab = useWorkspaceStore((s) => s.setActiveResultTab);
+  const togglePinResultTab = useWorkspaceStore((s) => s.togglePinResultTab);
+  const closeResultTab = useWorkspaceStore((s) => s.closeResultTab);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
 
@@ -429,7 +434,18 @@ export function StackedResultsPane(): React.JSX.Element {
     return <div className="flex-1" />;
   }
 
-  const result = activeTab.result;
+  const resultTabs = activeTab.resultTabs ?? [];
+  const activeResultEntry =
+    resultTabs.find((rt) => rt.id === activeTab.activeResultTabId) ??
+    resultTabs[resultTabs.length - 1] ??
+    null;
+  const result = activeResultEntry ? activeResultEntry.result : activeTab.result;
+  const effectiveSubView = activeResultEntry
+    ? activeResultEntry.activeSubView
+    : activeTab.activeSubView;
+  const isSelectedEntryRunning = activeResultEntry
+    ? activeResultEntry.isRunning
+    : Boolean(activeTab.isRunning);
   const errorCount = result?.messages.filter((m) => m.level === 'error').length ?? 0;
 
   return (
@@ -439,55 +455,131 @@ export function StackedResultsPane(): React.JSX.Element {
       aria-label="Query Results and Messages"
     >
       <div
-        className="flex items-center justify-between border-b px-3 py-1.5"
+        className="flex items-center justify-between gap-2 border-b px-2.5 py-1"
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        {/* Soft segmented pill switcher */}
-        <div
-          className="flex items-center gap-1 rounded-lg p-0.5"
-          style={{ backgroundColor: 'var(--bg-control)' }}
-          role="tablist"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab.activeSubView === 'results'}
-            onClick={() => setTabSubView(activeTab.id, 'results')}
-            className="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab.activeSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
-              color:
-                activeTab.activeSubView === 'results'
-                  ? 'var(--text-primary)'
-                  : 'var(--text-muted)',
-            }}
-          >
-            {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
-          </button>
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+          {/* Multi-Result Tab Strip (populated via F5 and Ctrl+\ "Run in New Result Tab") */}
+          {resultTabs.length > 0 && (
+            <div className="flex items-center gap-1">
+              {resultTabs.map((rt) => {
+                const isActive = activeResultEntry?.id === rt.id;
+                const rtHasError =
+                  rt.result?.messages.some((m) => m.level === 'error') ?? false;
+                return (
+                  <div
+                    key={rt.id}
+                    className="group flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs transition-colors"
+                    style={{
+                      backgroundColor: isActive ? 'var(--tab-active-bg)' : 'var(--bg-control)',
+                      border: `1px solid ${
+                        isActive ? 'var(--accent)' : 'var(--border-hairline)'
+                      }`,
+                      color: rtHasError
+                        ? 'var(--status-err)'
+                        : isActive
+                          ? 'var(--text-primary)'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveResultTab(activeTab.id, rt.id)}
+                      className="flex items-center gap-1.5 font-medium"
+                    >
+                      {rt.isRunning && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span className="max-w-36 truncate">{rt.title}</span>
+                    </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab.activeSubView === 'messages'}
-            onClick={() => setTabSubView(activeTab.id, 'messages')}
-            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab.activeSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
-              color:
-                errorCount > 0
-                  ? 'var(--status-err)'
-                  : activeTab.activeSubView === 'messages'
+                    <button
+                      type="button"
+                      aria-label={rt.pinned ? t.unpinResultTabHint : t.pinResultTabHint}
+                      title={rt.pinned ? t.unpinResultTabHint : t.pinResultTabHint}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePinResultTab(activeTab.id, rt.id);
+                      }}
+                      className={`rounded p-0.5 transition-opacity hover:bg-[var(--bg-hover)] ${
+                        rt.pinned ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+                      }`}
+                      style={{ color: rt.pinned ? '#fbbf24' : 'var(--text-muted)' }}
+                    >
+                      <Pin className="h-2.5 w-2.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={t.closeResultTabHint}
+                      title={t.closeResultTabHint}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeResultTab(activeTab.id, rt.id);
+                      }}
+                      className="rounded p-0.5 opacity-55 transition-opacity hover:bg-[var(--bg-hover)] hover:opacity-100"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {resultTabs.length > 0 && (
+            <span
+              className="h-4 w-px shrink-0"
+              style={{ backgroundColor: 'var(--border-hairline)' }}
+            />
+          )}
+
+          {/* Soft segmented pill switcher: Results | Messages */}
+          <div
+            className="flex shrink-0 items-center gap-1 rounded-lg p-0.5"
+            style={{ backgroundColor: 'var(--bg-control)' }}
+            role="tablist"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveSubView === 'results'}
+              onClick={() => setTabSubView(activeTab.id, 'results')}
+              className="rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor:
+                  effectiveSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
+                color:
+                  effectiveSubView === 'results'
                     ? 'var(--text-primary)'
                     : 'var(--text-muted)',
-            }}
-          >
-            {t.messagesTab} {result ? `(${result.messages.length})` : ''}
-          </button>
+              }}
+            >
+              {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveSubView === 'messages'}
+              onClick={() => setTabSubView(activeTab.id, 'messages')}
+              className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor:
+                  effectiveSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
+                color:
+                  errorCount > 0
+                    ? 'var(--status-err)'
+                    : effectiveSubView === 'messages'
+                      ? 'var(--text-primary)'
+                      : 'var(--text-muted)',
+              }}
+            >
+              {t.messagesTab} {result ? `(${result.messages.length})` : ''}
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-3 text-xs font-mono-tabular">
@@ -522,10 +614,10 @@ export function StackedResultsPane(): React.JSX.Element {
         </div>
       </div>
 
-      <LoadingProgressBar visible={Boolean(activeTab.isRunning)} />
+      <LoadingProgressBar visible={isSelectedEntryRunning} />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {activeTab.isRunning ? (
+        {isSelectedEntryRunning ? (
           <FullGridSkeleton
             columnCount={
               result?.resultSets?.[0]?.columns.length
@@ -539,7 +631,7 @@ export function StackedResultsPane(): React.JSX.Element {
             <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
             <span style={{ color: 'var(--text-muted)' }}>{t.emptyResultsPrompt}</span>
           </div>
-        ) : activeTab.activeSubView === 'results' ? (
+        ) : effectiveSubView === 'results' ? (
           result.resultSets.length === 0 ? (
             <div className="p-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
               {t.noTabularResults}

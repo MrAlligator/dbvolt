@@ -94,6 +94,15 @@ export function App(): React.JSX.Element {
         return;
       }
 
+      if (mod && (e.key === '\\' || e.code === 'Backslash')) {
+        e.preventDefault();
+        void store.runActiveQuery({
+          mode: e.shiftKey ? 'all' : 'smart',
+          inNewResultTab: true,
+        });
+        return;
+      }
+
       if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault();
         store.formatActiveTabSql();

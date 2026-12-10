@@ -31,6 +31,7 @@ import {
   FastForward,
   PanelBottomOpen,
   Play,
+  PlusSquare,
   RefreshCw,
   Server,
   Sparkles,
@@ -425,7 +426,11 @@ export function SqlEditor(): React.JSX.Element {
   formatRef.current = formatEditorSql;
 
   const executeFromEditor = useCallback(
-    (mode: 'smart' | 'all', explicitStmt?: SqlStatementRange) => {
+    (
+      mode: 'smart' | 'all',
+      explicitStmt?: SqlStatementRange,
+      opts?: { inNewResultTab?: boolean }
+    ) => {
       const view = viewRef.current;
       const store = getWorkspaceStore().getState();
       const tabId = activeTabIdRef.current;
@@ -433,6 +438,7 @@ export function SqlEditor(): React.JSX.Element {
       if (!tab || tab.isRunning || !tab.connectionId) {
         return;
       }
+      const inNewResultTab = Boolean(opts?.inNewResultTab);
 
       if (explicitStmt && view) {
         view.dispatch({
@@ -442,6 +448,7 @@ export function SqlEditor(): React.JSX.Element {
         void store.runActiveQuery({
           mode: 'smart',
           explicitRange: { from: explicitStmt.from, to: explicitStmt.to },
+          inNewResultTab,
         });
         return;
       }
@@ -451,7 +458,10 @@ export function SqlEditor(): React.JSX.Element {
       }
 
       if (mode === 'all') {
-        void getWorkspaceStore().getState().runActiveQuery({ mode: 'all' });
+        void getWorkspaceStore().getState().runActiveQuery({
+          mode: 'all',
+          inNewResultTab,
+        });
         return;
       }
 
@@ -462,6 +472,7 @@ export function SqlEditor(): React.JSX.Element {
           void getWorkspaceStore().getState().runActiveQuery({
             mode: 'smart',
             explicitRange: { from: sel.from, to: sel.to },
+            inNewResultTab,
           });
           return;
         }
@@ -476,13 +487,17 @@ export function SqlEditor(): React.JSX.Element {
             void getWorkspaceStore().getState().runActiveQuery({
               mode: 'smart',
               explicitRange: { from: hit.from, to: hit.to },
+              inNewResultTab,
             });
             return;
           }
         }
       }
 
-      void getWorkspaceStore().getState().runActiveQuery({ mode: 'smart' });
+      void getWorkspaceStore().getState().runActiveQuery({
+        mode: 'smart',
+        inNewResultTab,
+      });
     },
     []
   );
@@ -711,6 +726,20 @@ export function SqlEditor(): React.JSX.Element {
             key: 'Mod-Shift-Enter',
             run: () => {
               executeRef.current('all');
+              return true;
+            },
+          },
+          {
+            key: 'Mod-\\',
+            run: () => {
+              executeRef.current('smart', undefined, { inNewResultTab: true });
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Shift-\\',
+            run: () => {
+              executeRef.current('all', undefined, { inNewResultTab: true });
               return true;
             },
           },
@@ -974,6 +1003,25 @@ export function SqlEditor(): React.JSX.Element {
             <span>{primaryRunLabel}</span>
             <kbd className="ml-0.5 rounded bg-black/20 px-1 py-0.2 font-mono-tabular text-[10px] font-normal">
               F5
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            disabled={activeTab.isRunning || !activeTab.connectionId}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => executeFromEditor('smart', undefined, { inNewResultTab: true })}
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+            title={`${t.runInNewResultTab} (Ctrl+\\)`}
+          >
+            <PlusSquare className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+            <kbd className="hidden lg:inline font-mono-tabular text-[10px] opacity-75">
+              Ctrl+\
             </kbd>
           </button>
 

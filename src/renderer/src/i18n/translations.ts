@@ -40,9 +40,15 @@ export interface TranslationDictionary {
   shortcutZoom: string;
   shortcutsSection: string;
   shortcutRun: string;
+  shortcutRunNewResult: string;
   shortcutNewTab: string;
   shortcutCloseTab: string;
   shortcutOpenSave: string;
+  shortcutTogglePanels: string;
+  runInNewResultTab: string;
+  pinResultTabHint: string;
+  unpinResultTabHint: string;
+  closeResultTabHint: string;
   done: string;
 
   // Explorer
@@ -475,9 +481,15 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     shortcutZoom: 'Zoom font in / out / reset',
     shortcutsSection: 'Keyboard Shortcuts',
     shortcutRun: 'Execute query or selection',
+    shortcutRunNewResult: 'Run in new result tab',
     shortcutNewTab: 'New query tab',
     shortcutCloseTab: 'Close active query tab',
-    shortcutOpenSave: 'Open / Save .sql file',
+    shortcutOpenSave: 'Open / Save to Vault / Export .sql',
+    shortcutTogglePanels: 'Toggle Sidebar / Results panel',
+    runInNewResultTab: 'New Result Tab',
+    pinResultTabHint: 'Pin result tab (protect from F5 overwrite)',
+    unpinResultTabHint: 'Unpin result tab',
+    closeResultTabHint: 'Close result tab',
     done: 'Done',
 
     connectionsHeader: 'Connections',
@@ -916,9 +928,15 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     shortcutZoom: 'Perbesar / perkecil / reset font',
     shortcutsSection: 'Pintasan Keyboard',
     shortcutRun: 'Jalankan kueri atau blok teks',
+    shortcutRunNewResult: 'Jalankan di tab hasil baru',
     shortcutNewTab: 'Buka tab kueri baru',
     shortcutCloseTab: 'Tutup tab kueri aktif',
-    shortcutOpenSave: 'Buka / Simpan file .sql',
+    shortcutOpenSave: 'Buka / Simpan ke Vault / Simpan .sql',
+    shortcutTogglePanels: 'Sembunyikan Sidebar / Panel Hasil',
+    runInNewResultTab: 'Tab Hasil Baru',
+    pinResultTabHint: 'Sematkan tab hasil (tidak tertimpa F5)',
+    unpinResultTabHint: 'Lepas sematan tab hasil',
+    closeResultTabHint: 'Tutup tab hasil',
     done: 'Selesai',
 
     connectionsHeader: 'Koneksi',
