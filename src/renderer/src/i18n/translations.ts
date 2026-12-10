@@ -73,8 +73,36 @@ export interface TranslationDictionary {
   ctxQueryViaOpenQuery: string;
   ctxInspectLinkedServer: string;
   ctxNewLinkedServerSql: string;
+  ctxAddLinkedServerModal: string;
+  ctxDropLinkedServer: string;
   ctxCopyFourPartName: string;
   ctxSelectTop100Linked: string;
+  linkedModalTitle: string;
+  linkedModalSubtitle: string;
+  linkedAliasLabel: string;
+  linkedAliasPlaceholder: string;
+  linkedProviderLabel: string;
+  linkedProviderInstalledBadge: string;
+  linkedHostLabel: string;
+  linkedHostPlaceholder: string;
+  linkedDefaultCatalogLabel: string;
+  linkedProviderStringLabel: string;
+  linkedAuthModeLabel: string;
+  linkedAuthRemoteCreds: string;
+  linkedAuthSelfImpersonate: string;
+  linkedAuthNoSecurity: string;
+  linkedRemoteUserLabel: string;
+  linkedRemotePassLabel: string;
+  linkedEnableRpcCheck: string;
+  linkedTestAfterCreateCheck: string;
+  linkedCreateFdwExtCheck: string;
+  linkedShowSqlPreview: string;
+  linkedHideSqlPreview: string;
+  linkedOpenInEditorBtn: string;
+  linkedCreateBtn: string;
+  linkedCreatingBtn: string;
+  linkedCreatedToast: string;
+  linkedCreatedTestWarnToast: string;
   treeAdministerGroup: string;
   treeSystemInfoGroup: string;
   treeSessionManager: string;
@@ -452,8 +480,36 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxQueryViaOpenQuery: 'Query via OPENQUERY',
     ctxInspectLinkedServer: 'Inspect Server & Logins',
     ctxNewLinkedServerSql: 'New Linked Server (SQL Template)',
+    ctxAddLinkedServerModal: 'Add Linked Server...',
+    ctxDropLinkedServer: 'Drop Linked Server...',
     ctxCopyFourPartName: 'Copy 4-Part Name',
     ctxSelectTop100Linked: 'Select Top 100 Rows',
+    linkedModalTitle: 'Add Linked Server',
+    linkedModalSubtitle: 'Configure remote server link, provider, and login credentials.',
+    linkedAliasLabel: 'Linked Server Alias',
+    linkedAliasPlaceholder: 'e.g. MMMTRIAL or ERP_REMOTE',
+    linkedProviderLabel: 'Provider / Driver',
+    linkedProviderInstalledBadge: 'Installed',
+    linkedHostLabel: 'Remote Host / Data Source',
+    linkedHostPlaceholder: 'e.g. 192.168.1.50 or SERVER\\INSTANCE',
+    linkedDefaultCatalogLabel: 'Default Catalog / Database',
+    linkedProviderStringLabel: 'Provider String (Optional)',
+    linkedAuthModeLabel: 'Remote Login Mapping',
+    linkedAuthRemoteCreds: 'Use Remote Username & Password',
+    linkedAuthSelfImpersonate: 'Use Current Login Security Context (Impersonate)',
+    linkedAuthNoSecurity: 'Connect Without Security Context',
+    linkedRemoteUserLabel: 'Remote Username',
+    linkedRemotePassLabel: 'Remote Password',
+    linkedEnableRpcCheck: 'Enable RPC & RPC Out (allow remote stored procedures)',
+    linkedTestAfterCreateCheck: 'Verify connection immediately after creating',
+    linkedCreateFdwExtCheck: 'Ensure postgres_fdw extension exists (CREATE EXTENSION IF NOT EXISTS)',
+    linkedShowSqlPreview: 'Preview Generated SQL',
+    linkedHideSqlPreview: 'Hide SQL Preview',
+    linkedOpenInEditorBtn: 'Open in Query Tab',
+    linkedCreateBtn: 'Create Linked Server',
+    linkedCreatingBtn: 'Creating...',
+    linkedCreatedToast: 'Linked server created',
+    linkedCreatedTestWarnToast: 'Created, but test returned warning',
     treeAdministerGroup: 'Administer',
     treeSystemInfoGroup: 'System Info',
     treeSessionManager: 'Session Manager',
@@ -838,8 +894,36 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     ctxQueryViaOpenQuery: 'Kueri via OPENQUERY',
     ctxInspectLinkedServer: 'Lihat Properti & Login Tertaut',
     ctxNewLinkedServerSql: 'Tambah Server Tertaut (Templat SQL)',
+    ctxAddLinkedServerModal: 'Tambah Server Tertaut...',
+    ctxDropLinkedServer: 'Hapus Server Tertaut...',
     ctxCopyFourPartName: 'Salin Nama 4-Bagian',
     ctxSelectTop100Linked: 'Pilih 100 Baris Teratas',
+    linkedModalTitle: 'Tambah Server Tertaut',
+    linkedModalSubtitle: 'Atur koneksi server remote, provider, dan kredensial login.',
+    linkedAliasLabel: 'Nama Alias Server Tertaut',
+    linkedAliasPlaceholder: 'mis. MMMTRIAL atau ERP_REMOTE',
+    linkedProviderLabel: 'Provider / Driver',
+    linkedProviderInstalledBadge: 'Terpasang',
+    linkedHostLabel: 'Host Remote / Data Source',
+    linkedHostPlaceholder: 'mis. 192.168.1.50 atau SERVER\\INSTANCE',
+    linkedDefaultCatalogLabel: 'Database / Katalog Bawaan',
+    linkedProviderStringLabel: 'Provider String (Opsional)',
+    linkedAuthModeLabel: 'Pemetaan Login Remote',
+    linkedAuthRemoteCreds: 'Gunakan Username & Password Remote',
+    linkedAuthSelfImpersonate: 'Gunakan Konteks Login Saat Ini (Impersonasi)',
+    linkedAuthNoSecurity: 'Tanpa Konteks Keamanan',
+    linkedRemoteUserLabel: 'Username Remote',
+    linkedRemotePassLabel: 'Password Remote',
+    linkedEnableRpcCheck: 'Aktifkan RPC & RPC Out (izinkan eksekusi stored procedure remote)',
+    linkedTestAfterCreateCheck: 'Uji koneksi otomatis setelah dibuat',
+    linkedCreateFdwExtCheck: 'Pastikan ekstensi postgres_fdw aktif (CREATE EXTENSION IF NOT EXISTS)',
+    linkedShowSqlPreview: 'Pratinjau SQL',
+    linkedHideSqlPreview: 'Sembunyikan Pratinjau SQL',
+    linkedOpenInEditorBtn: 'Buka di Tab Kueri',
+    linkedCreateBtn: 'Simpan Server Tertaut',
+    linkedCreatingBtn: 'Menyimpan...',
+    linkedCreatedToast: 'Server tertaut berhasil ditambahkan',
+    linkedCreatedTestWarnToast: 'Server dibuat, namun uji koneksi memberi peringatan',
     treeAdministerGroup: 'Administrasi',
     treeSystemInfoGroup: 'Info Sistem',
     treeSessionManager: 'Manajer Sesi',

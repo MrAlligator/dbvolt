@@ -2612,6 +2612,14 @@ export function ObjectExplorer(): React.JSX.Element {
               registerVisibleNode={registerVisibleNode}
               setMenu={setMenu}
               attachSqlDragData={attachSqlDragData}
+              onOpenSqlInNewTab={(title, sql) => {
+                openNewTab({
+                  title,
+                  connectionId: conn.id,
+                  database: (conn.dialect === 'mssql' ? 'master' : defaultDiagnosticDb) || null,
+                  sql,
+                });
+              }}
               onRunLinkedSql={(title, sql) => {
                 openNewTab({
                   title,

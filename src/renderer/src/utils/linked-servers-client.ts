@@ -7,6 +7,7 @@ import {
   parseLinkedCatalogsRows,
   parseLinkedObjectsRows,
   parseLinkedServersRows,
+  parseOleDbProvidersRows,
   type LinkedObjectSummary,
   type LinkedServerInfo,
 } from '../../../shared/linked-servers';
@@ -98,4 +99,50 @@ export async function testLinkedServerReachability(
 ): Promise<void> {
   const sql = buildTestLinkedServerQuery(serverName);
   await runTransientLinkedQuery(api, connectionId, database, sql);
+}
+
+export async function fetchInstalledOleDbProviders(
+  api: DbVoltApi,
+  connectionId: string,
+  database: string
+): Promise<string[]> {
+  try {
+    const firstSet = await runTransientLinkedQuery(
+      api,
+      connectionId,
+      database || 'master',
+      'EXEC master.dbo.sp_enum_oledb_providers;'
+    );
+    if (!firstSet) return [];
+    return parseOleDbProvidersRows(firstSet.columns, firstSet.rows);
+  } catch {
+    return [];
+  }
+}
+
+export async function executeLinkedServerStatements(
+  api: DbVoltApi,
+  connectionId: string,
+  database: string,
+  statements: string[]
+): Promise<void> {
+  const tempTabId = nextLinkedTransientTabId();
+  try {
+    for (const stmt of statements) {
+      if (!stmt.trim()) continue;
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId,
+        database: database || undefined,
+        sql: stmt,
+        rowLimit: null,
+      });
+      const errMsg = out.messages.find((m) => m.level === 'error');
+      if (errMsg) {
+        throw new Error(errMsg.text);
+      }
+    }
+  } finally {
+    await api.query.closeTabSession(tempTabId).catch(() => undefined);
+  }
 }

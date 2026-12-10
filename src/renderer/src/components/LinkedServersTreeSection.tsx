@@ -5,6 +5,7 @@ import {
   Database,
   Loader2,
   Network,
+  Plus,
   Server,
 } from 'lucide-react';
 import {
@@ -29,6 +30,7 @@ import {
   renderObjectKindIcon,
   type ExplorerContextTarget,
 } from './explorer-menu-builder';
+import { LinkedServerModal } from './LinkedServerModal';
 
 export interface LinkedTreeInteractiveNode extends KeyboardTreeNodeDescriptor {
   onToggle?: () => void;
@@ -49,6 +51,7 @@ export interface LinkedServersTreeSectionProps {
   registerVisibleNode: (node: LinkedTreeInteractiveNode) => void;
   setMenu: (target: ExplorerContextTarget) => void;
   attachSqlDragData: (e: React.DragEvent, payload: DragMetaPayload) => void;
+  onOpenSqlInNewTab: (title: string, sql: string) => void;
   onRunLinkedSql: (title: string, sql: string) => void;
   onStatusMessage: (
     banner: { kind: 'progress' | 'success' | 'warning' | 'error'; text: string },
@@ -71,6 +74,7 @@ export function LinkedServersTreeSection({
   registerVisibleNode,
   setMenu,
   attachSqlDragData,
+  onOpenSqlInNewTab,
   onRunLinkedSql,
   onStatusMessage,
   t,
@@ -78,6 +82,7 @@ export function LinkedServersTreeSection({
   const groupKey = `linkedgroup:${conn.id}`;
   const isGroupOpen = Boolean(expanded[groupKey]);
 
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [servers, setServers] = useState<LinkedServerInfo[] | null>(null);
   const [loadingServers, setLoadingServers] = useState(false);
 
@@ -329,13 +334,8 @@ export function LinkedServersTreeSection({
 
   return (
     <div>
-      <button
-        type="button"
+      <div
         data-tree-key={groupKey}
-        onClick={() => {
-          setSelectedNodeKey(groupKey);
-          toggleNode(groupKey, () => void loadServers(false));
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -347,13 +347,21 @@ export function LinkedServersTreeSection({
             connection: conn,
             database: defaultDatabase,
             groupKey,
+            onOpenCreateModal: () => setCreateModalOpen(true),
             onRefresh: () => void loadServers(true),
           });
         }}
         style={rowSelectionStyle(groupKey)}
-        className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+        className="group/linked flex w-full items-center justify-between gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-[var(--bg-hover)]"
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedNodeKey(groupKey);
+            toggleNode(groupKey, () => void loadServers(false));
+          }}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium"
+        >
           {isGroupOpen ? (
             <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
           ) : (
@@ -363,22 +371,43 @@ export function LinkedServersTreeSection({
           <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
             {t.treeLinkedServersGroup}
           </span>
-        </span>
+        </button>
 
-        {loadingServers ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin" style={{ color: 'var(--text-muted)' }} />
-        ) : serverList.length > 0 ? (
-          <span
-            className="rounded-full px-1.5 font-mono-tabular text-[10px]"
-            style={{
-              backgroundColor: 'var(--bg-hover)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            {serverList.length}
-          </span>
-        ) : null}
-      </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {!isDisconnected && (
+            <button
+              type="button"
+              title={t.ctxAddLinkedServerModal}
+              aria-label={t.ctxAddLinkedServerModal}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCreateModalOpen(true);
+              }}
+              className="rounded p-0.5 opacity-0 transition-opacity group-hover/linked:opacity-100 hover:bg-[var(--bg-active)] focus:opacity-100"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          )}
+
+          {loadingServers ? (
+            <Loader2
+              className="h-3 w-3 shrink-0 animate-spin"
+              style={{ color: 'var(--text-muted)' }}
+            />
+          ) : serverList.length > 0 ? (
+            <span
+              className="rounded-full px-1.5 font-mono-tabular text-[10px]"
+              style={{
+                backgroundColor: 'var(--bg-hover)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {serverList.length}
+            </span>
+          ) : null}
+        </div>
+      </div>
 
       {isGroupOpen && (
         <div
@@ -451,6 +480,14 @@ export function LinkedServersTreeSection({
                           ? () => void handleTestLinkedServer(srv.name)
                           : undefined,
                       onRefresh: () => void loadServerChildren(srv.name, true),
+                      onAfterDrop: () => {
+                        setCatalogsByServer((prev) => {
+                          const next = { ...prev };
+                          delete next[srv.name];
+                          return next;
+                        });
+                        void loadServers(true);
+                      },
                     });
                   }}
                   style={rowSelectionStyle(srvKey)}
@@ -683,6 +720,38 @@ export function LinkedServersTreeSection({
           })}
         </div>
       )}
+
+      <LinkedServerModal
+        open={createModalOpen}
+        conn={conn}
+        defaultDatabase={defaultDatabase}
+        t={t}
+        onClose={() => setCreateModalOpen(false)}
+        onOpenInQueryTab={onOpenSqlInNewTab}
+        onCreated={(createdName, testWarning) => {
+          if (!isGroupOpen) {
+            toggleNode(groupKey);
+          }
+          void loadServers(true);
+          if (testWarning) {
+            onStatusMessage(
+              {
+                kind: 'warning',
+                text: `${t.linkedCreatedTestWarnToast} (${createdName}): ${testWarning}`,
+              },
+              6000
+            );
+          } else {
+            onStatusMessage(
+              {
+                kind: 'success',
+                text: `${t.linkedCreatedToast}: ${createdName}`,
+              },
+              3800
+            );
+          }
+        }}
+      />
     </div>
   );
 }

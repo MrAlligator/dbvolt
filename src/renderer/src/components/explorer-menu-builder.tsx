@@ -52,6 +52,7 @@ import {
   type DiagnosticKind,
 } from '../../../shared/db-diagnostics';
 import {
+  buildDropLinkedServerStatement,
   buildInspectLinkedServerPropertiesSql,
   buildLinkedObjectFourPartName,
   buildLinkedObjectOpenQuerySql,
@@ -215,6 +216,7 @@ export type ExplorerContextTarget =
       connection: ConnectionProfile;
       database: string;
       groupKey: string;
+      onOpenCreateModal?: () => void;
       onRefresh?: () => void;
     }
   | {
@@ -227,6 +229,7 @@ export type ExplorerContextTarget =
       nodeKey: string;
       onTestServer?: () => void;
       onRefresh?: () => void;
+      onAfterDrop?: () => void;
     }
   | {
       nodeType: 'linkedCatalog';
@@ -2225,11 +2228,20 @@ export function buildExplorerMenuEntries(
     return [
       {
         kind: 'item',
+        id: 'add-linked-server-modal',
+        label: t.ctxAddLinkedServerModal,
+        icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
+        bold: true,
+        onSelect: () => ctx.onOpenCreateModal?.(),
+      },
+      {
+        kind: 'item',
         id: 'toggle-linked-group',
         label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
         icon: <Network className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
         onSelect: () => deps.toggleNode(groupKey),
       },
+      { kind: 'separator' },
       {
         kind: 'item',
         id: 'inspect-all-linked',
@@ -2247,7 +2259,8 @@ export function buildExplorerMenuEntries(
         kind: 'item',
         id: 'new-linked-server-sql',
         label: t.ctxNewLinkedServerSql,
-        icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
+        icon: <FileCode2 className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />,
+        compactHidden: true,
         onSelect: () =>
           deps.openNewTab({
             title: 'add_linked_server.sql',
@@ -2333,6 +2346,32 @@ export function buildExplorerMenuEntries(
         icon: <RefreshCw className="h-3.5 w-3.5" />,
         shortcut: 'F5',
         onSelect: () => ctx.onRefresh?.(),
+      },
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        id: 'more-linked-srv',
+        label: t.moreActions,
+        icon: <AlertTriangle className="h-3.5 w-3.5" />,
+        danger: true,
+        children: [
+          {
+            kind: 'item',
+            id: 'drop-linked-server',
+            label: `${t.ctxDropLinkedServer} (${serverName})`,
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () =>
+              deps.setPendingPreview({
+                connection: c,
+                database: db || (c.dialect === 'mssql' ? 'master' : ''),
+                statements: [buildDropLinkedServerStatement(c.dialect, serverName)],
+                transactional: false,
+                nonTransactionalWarning: true,
+                onSuccess: () => ctx.onAfterDrop?.(),
+              }),
+          },
+        ],
       }
     );
     return items;

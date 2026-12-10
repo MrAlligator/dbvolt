@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildCreateLinkedServerStatements,
+  buildDropLinkedServerStatement,
   buildLinkedObjectFourPartName,
   buildLinkedObjectOpenQuerySql,
   buildLinkedObjectSelectSql,
@@ -11,6 +13,8 @@ import {
   parseLinkedCatalogsRows,
   parseLinkedObjectsRows,
   parseLinkedServersRows,
+  parseOleDbProvidersRows,
+  pickBestMssqlOleDbProvider,
 } from '../../src/shared/linked-servers';
 import {
   fetchLinkedCatalogs,
@@ -254,5 +258,95 @@ describe('Linked Servers SQL builders & parsers', () => {
       },
     ]);
     expect(closeTabSession).toHaveBeenCalledTimes(3);
+  });
+
+  it('builds non-transactional MSSQL sp_addlinkedserver, sp_addlinkedsrvlogin, sp_serveroption, and sp_dropserver statements', () => {
+    const stmts = buildCreateLinkedServerStatements('mssql', {
+      serverName: 'MMMTRIAL',
+      provider: 'MSOLEDBSQL',
+      product: '',
+      host: '192.168.10.25',
+      port: '1433',
+      defaultCatalog: 'orion2602',
+      providerString: '',
+      authMode: 'remote_credentials',
+      remoteUser: 'sa',
+      remotePassword: "P@ss'123",
+      enableRpc: true,
+    });
+
+    expect(stmts[0]).toContain("EXEC master.dbo.sp_addlinkedserver");
+    expect(stmts[0]).toContain("@server = N'MMMTRIAL'");
+    expect(stmts[0]).toContain("@srvproduct = N''");
+    expect(stmts[0]).toContain("@provider = N'MSOLEDBSQL'");
+    expect(stmts[0]).toContain("@datasrc = N'192.168.10.25,1433'");
+    expect(stmts[0]).toContain("@catalog = N'orion2602'");
+
+    expect(stmts[1]).toContain('EXEC master.dbo.sp_addlinkedsrvlogin');
+    expect(stmts[1]).toContain("@useself = N'False'");
+    expect(stmts[1]).toContain("@rmtuser = N'sa'");
+    expect(stmts[1]).toContain("@rmtpassword = N'P@ss''123'");
+
+    // Includes RPC & Data Access server options
+    expect(stmts.some((s) => s.includes("@optname = N'rpc out'") && s.includes("N'true'"))).toBe(
+      true
+    );
+
+    // Preserves named instance host\SQLEXPRESS without appending ,1433
+    const namedInstStmts = buildCreateLinkedServerStatements('mssql', {
+      serverName: 'BRANCH_SRV',
+      provider: 'SQLOLEDB',
+      host: '10.0.0.8\\SQLEXPRESS',
+      port: '1433',
+      authMode: 'self_impersonate',
+      enableRpc: false,
+    });
+    expect(namedInstStmts[0]).toContain("@datasrc = N'10.0.0.8\\SQLEXPRESS'");
+    expect(namedInstStmts[1]).toContain("@useself = N'True'");
+
+    expect(buildDropLinkedServerStatement('mssql', 'MMMTRIAL')).toBe(
+      "EXEC master.dbo.sp_dropserver @server = N'MMMTRIAL', @droplogins = 'droplogins';"
+    );
+  });
+
+  it('builds PostgreSQL FDW, SQLite ATTACH, and MySQL CREATE SERVER + DROP statements and detects best OLE DB provider', () => {
+    const pgStmts = buildCreateLinkedServerStatements('postgres', {
+      serverName: 'analytics_fdw',
+      host: '10.20.0.5',
+      port: '5432',
+      defaultCatalog: 'warehouse',
+      authMode: 'remote_credentials',
+      remoteUser: 'readonly',
+      remotePassword: 'secret',
+      createFdwExtension: true,
+    });
+    expect(pgStmts[0]).toBe('CREATE EXTENSION IF NOT EXISTS postgres_fdw;');
+    expect(pgStmts[1]).toContain('CREATE SERVER "analytics_fdw"');
+    expect(pgStmts[1]).toContain("host '10.20.0.5'");
+    expect(pgStmts[2]).toContain('CREATE USER MAPPING FOR CURRENT_USER');
+    expect(buildDropLinkedServerStatement('postgres', 'analytics_fdw')).toBe(
+      'DROP SERVER IF EXISTS "analytics_fdw" CASCADE;'
+    );
+
+    const sqliteStmts = buildCreateLinkedServerStatements('sqlite', {
+      serverName: 'archive_db',
+      sqliteFilePath: 'D:\\data\\archive.sqlite',
+    });
+    expect(sqliteStmts).toEqual(['ATTACH DATABASE \'D:\\data\\archive.sqlite\' AS "archive_db";']);
+    expect(buildDropLinkedServerStatement('sqlite', 'archive_db')).toBe(
+      'DETACH DATABASE "archive_db";'
+    );
+
+    const providers = parseOleDbProvidersRows(
+      [{ name: 'Provider Name', dataType: 'nvarchar' }, { name: 'Provider Description', dataType: 'nvarchar' }],
+      [
+        ['SQLOLEDB', 'Microsoft OLE DB Provider for SQL Server'],
+        ['SQLNCLI11', 'SQL Server Native Client 11.0'],
+        ['MSDASQL', 'Microsoft OLE DB Provider for ODBC Drivers'],
+      ]
+    );
+    expect(providers).toEqual(['SQLOLEDB', 'SQLNCLI11', 'MSDASQL']);
+    expect(pickBestMssqlOleDbProvider(providers)).toBe('SQLNCLI11');
+    expect(pickBestMssqlOleDbProvider(['SQLOLEDB', 'MSOLEDBSQL'])).toBe('MSOLEDBSQL');
   });
 });

@@ -247,6 +247,44 @@ describe('explorer-menu-builder: pure multi-level context menus across all 15 tr
     testItem.onSelect?.();
     expect(onTestServer).toHaveBeenCalledTimes(1);
 
+    const moreSrv = serverEntries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'more-linked-srv'
+    )!;
+    const dropSrv = moreSrv.children?.find(
+      (c): c is Extract<typeof c, { kind: 'item' }> =>
+        c.kind === 'item' && c.id === 'drop-linked-server'
+    )!;
+    dropSrv.onSelect?.();
+    expect(deps.setPendingPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transactional: false,
+        statements: [
+          "EXEC master.dbo.sp_dropserver @server = N'MMMTRIAL', @droplogins = 'droplogins';",
+        ],
+      })
+    );
+
+    const onOpenCreateModal = vi.fn();
+    const groupEntries = buildExplorerMenuEntries(
+      {
+        nodeType: 'linkedServersGroup',
+        x: 0,
+        y: 0,
+        connection: mssqlConn,
+        database: 'master',
+        groupKey: 'linkedgroup:ms-1',
+        onOpenCreateModal,
+      },
+      deps
+    );
+    const addModalItem = groupEntries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'add-linked-server-modal'
+    )!;
+    addModalItem.onSelect?.();
+    expect(onOpenCreateModal).toHaveBeenCalledTimes(1);
+
     const objEntries = buildExplorerMenuEntries(
       {
         nodeType: 'linkedObject',

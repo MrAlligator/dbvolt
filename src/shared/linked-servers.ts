@@ -375,3 +375,207 @@ SHOW ENGINES;
 `;
   }
 }
+
+export type LinkedServerAuthMode = 'remote_credentials' | 'self_impersonate' | 'no_security';
+
+export interface CreateLinkedServerInput {
+  serverName: string;
+  provider?: string;
+  product?: string;
+  host?: string;
+  port?: string;
+  defaultCatalog?: string;
+  providerString?: string;
+  authMode?: LinkedServerAuthMode;
+  remoteUser?: string;
+  remotePassword?: string;
+  enableRpc?: boolean;
+  createFdwExtension?: boolean;
+  sqliteFilePath?: string;
+}
+
+const MSSQL_SQL_PROVIDERS = new Set([
+  'MSOLEDBSQL',
+  'MSOLEDBSQL19',
+  'SQLNCLI11',
+  'SQLNCLI10',
+  'SQLNCLI',
+  'SQLOLEDB',
+]);
+
+export function parseOleDbProvidersRows(
+  columns: ColumnMeta[],
+  rows: CellValue[][]
+): string[] {
+  const nameIdx = findColIdx(columns, ['Provider Name', 'provider_name', 'ParseName', 'name']);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const name = asStr(nameIdx >= 0 ? row[nameIdx] : row[0]);
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+export function pickBestMssqlOleDbProvider(installedProviders: string[]): string {
+  const upperMap = new Map<string, string>();
+  for (const p of installedProviders) {
+    upperMap.set(p.toUpperCase(), p);
+  }
+  const preferredOrder = ['MSOLEDBSQL', 'MSOLEDBSQL19', 'SQLNCLI11', 'SQLOLEDB'];
+  for (const candidate of preferredOrder) {
+    const found = upperMap.get(candidate);
+    if (found) return found;
+  }
+  return 'SQLOLEDB';
+}
+
+export function buildCreateLinkedServerStatements(
+  dialect: DbDialect,
+  input: CreateLinkedServerInput
+): string[] {
+  const name = input.serverName.trim();
+  const host = (input.host ?? '').trim();
+  const port = (input.port ?? '').trim();
+  const catalog = (input.defaultCatalog ?? '').trim();
+  const authMode: LinkedServerAuthMode = input.authMode ?? 'remote_credentials';
+  const remoteUser = (input.remoteUser ?? '').trim();
+  const remotePass = input.remotePassword ?? '';
+
+  if (dialect === 'mssql') {
+    const provider = (input.provider || 'SQLOLEDB').trim();
+    const isSqlProvider = MSSQL_SQL_PROVIDERS.has(provider.toUpperCase());
+    // When using an OLE DB provider with custom alias, @srvproduct MUST be empty string N'' for SQL Server providers
+    const srvProduct = isSqlProvider ? '' : (input.product ?? '').trim();
+
+    let dataSource = host;
+    if (
+      isSqlProvider &&
+      host &&
+      port &&
+      !host.includes('\\') &&
+      !host.includes(',')
+    ) {
+      dataSource = `${host},${port}`;
+    }
+
+    let provStr = (input.providerString ?? '').trim();
+    if (!provStr && provider.toUpperCase() === 'MSOLEDBSQL19') {
+      // Driver 19 enforces certificate validation by default unless TrustServerCertificate=yes
+      provStr = 'TrustServerCertificate=yes;';
+    }
+
+    const addParams: string[] = [
+      `  @server = N'${escapeSqlLiteral(name)}'`,
+      `  @srvproduct = N'${escapeSqlLiteral(srvProduct)}'`,
+      `  @provider = N'${escapeSqlLiteral(provider)}'`,
+    ];
+    if (dataSource) {
+      addParams.push(`  @datasrc = N'${escapeSqlLiteral(dataSource)}'`);
+    }
+    if (provStr) {
+      addParams.push(`  @provstr = N'${escapeSqlLiteral(provStr)}'`);
+    }
+    if (catalog) {
+      addParams.push(`  @catalog = N'${escapeSqlLiteral(catalog)}'`);
+    }
+
+    const stmts: string[] = [
+      `EXEC master.dbo.sp_addlinkedserver\n${addParams.join(',\n')};`,
+    ];
+
+    if (authMode === 'remote_credentials') {
+      stmts.push(
+        `EXEC master.dbo.sp_addlinkedsrvlogin\n` +
+          `  @rmtsrvname = N'${escapeSqlLiteral(name)}',\n` +
+          `  @useself = N'False',\n` +
+          `  @locallogin = NULL,\n` +
+          `  @rmtuser = N'${escapeSqlLiteral(remoteUser)}',\n` +
+          `  @rmtpassword = N'${escapeSqlLiteral(remotePass)}';`
+      );
+    } else if (authMode === 'self_impersonate') {
+      stmts.push(
+        `EXEC master.dbo.sp_addlinkedsrvlogin\n` +
+          `  @rmtsrvname = N'${escapeSqlLiteral(name)}',\n` +
+          `  @useself = N'True',\n` +
+          `  @locallogin = NULL;`
+      );
+    }
+
+    stmts.push(
+      `EXEC master.dbo.sp_serveroption @server = N'${escapeSqlLiteral(name)}', @optname = N'data access', @optvalue = N'true';`
+    );
+    if (input.enableRpc) {
+      stmts.push(
+        `EXEC master.dbo.sp_serveroption @server = N'${escapeSqlLiteral(name)}', @optname = N'rpc', @optvalue = N'true';`,
+        `EXEC master.dbo.sp_serveroption @server = N'${escapeSqlLiteral(name)}', @optname = N'rpc out', @optvalue = N'true';`
+      );
+    }
+
+    return stmts;
+  }
+
+  if (dialect === 'postgres') {
+    const stmts: string[] = [];
+    if (input.createFdwExtension !== false) {
+      stmts.push('CREATE EXTENSION IF NOT EXISTS postgres_fdw;');
+    }
+    const opts: string[] = [];
+    if (host) opts.push(`host '${escapeSqlLiteral(host)}'`);
+    if (port) opts.push(`port '${escapeSqlLiteral(port)}'`);
+    if (catalog) opts.push(`dbname '${escapeSqlLiteral(catalog)}'`);
+    const qSrv = quoteIdent('postgres', name);
+    stmts.push(
+      `CREATE SERVER ${qSrv} FOREIGN DATA WRAPPER postgres_fdw${
+        opts.length > 0 ? ` OPTIONS (${opts.join(', ')})` : ''
+      };`
+    );
+    if (authMode === 'remote_credentials' && remoteUser) {
+      stmts.push(
+        `CREATE USER MAPPING FOR CURRENT_USER SERVER ${qSrv} OPTIONS (user '${escapeSqlLiteral(
+          remoteUser
+        )}', password '${escapeSqlLiteral(remotePass)}');`
+      );
+    }
+    return stmts;
+  }
+
+  if (dialect === 'sqlite') {
+    const filePath = (input.sqliteFilePath || host || '').trim();
+    const qAlias = quoteIdent('sqlite', name);
+    return [`ATTACH DATABASE '${escapeSqlLiteral(filePath)}' AS ${qAlias};`];
+  }
+
+  // MySQL / MariaDB CREATE SERVER
+  const qMysqlSrv = quoteIdent('mysql', name);
+  const parsedPort = Number.parseInt(port || '3306', 10) || 3306;
+  return [
+    `CREATE SERVER ${qMysqlSrv} FOREIGN DATA WRAPPER mysql OPTIONS (` +
+      `HOST '${escapeSqlLiteral(host || 'localhost')}', ` +
+      `DATABASE '${escapeSqlLiteral(catalog)}', ` +
+      `USER '${escapeSqlLiteral(remoteUser)}', ` +
+      `PASSWORD '${escapeSqlLiteral(remotePass)}', ` +
+      `PORT ${parsedPort});`,
+  ];
+}
+
+export function buildDropLinkedServerStatement(
+  dialect: DbDialect,
+  serverName: string
+): string {
+  switch (dialect) {
+    case 'mssql':
+      return `EXEC master.dbo.sp_dropserver @server = N'${escapeSqlLiteral(
+        serverName
+      )}', @droplogins = 'droplogins';`;
+    case 'postgres':
+      return `DROP SERVER IF EXISTS ${quoteIdent('postgres', serverName)} CASCADE;`;
+    case 'mysql':
+      return `DROP SERVER IF EXISTS ${quoteIdent('mysql', serverName)};`;
+    case 'sqlite':
+      return `DETACH DATABASE ${quoteIdent('sqlite', serverName)};`;
+  }
+}
