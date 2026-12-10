@@ -5,7 +5,7 @@ import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
 import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { EditorView, highlightActiveLine, keymap, lineNumbers, tooltips } from '@codemirror/view';
 import { Check, Copy, ExternalLink, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import {
   buildRoutineSaveStatements,
@@ -21,6 +21,7 @@ import type {
 import { getTranslations } from '../i18n/translations';
 import {
   createSmartSqlCompletionSource,
+  createSqlCompletionSoftSpaceExtension,
   type SmartSqlCompletionConfig,
 } from '../sql/sql-completion';
 import {
@@ -151,6 +152,11 @@ export function ObjectDefinitionEditor({
       doc: draftDdl,
       extensions: [
         lineNumbers(),
+        tooltips({
+          position: 'fixed',
+          parent: typeof document !== 'undefined' ? document.body : undefined,
+        }),
+        createSqlCompletionSoftSpaceExtension(),
         highlightActiveLine(),
         history(),
         bracketMatching(),

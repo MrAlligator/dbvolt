@@ -20,6 +20,7 @@ import {
   hoverTooltip,
   keymap,
   lineNumbers,
+  tooltips,
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
@@ -52,6 +53,7 @@ import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../s
 import { getTranslations } from '../i18n/translations';
 import {
   createSmartSqlCompletionSource,
+  createSqlCompletionSoftSpaceExtension,
   type SmartSqlCompletionConfig,
 } from '../sql/sql-completion';
 import {
@@ -621,6 +623,10 @@ export function SqlEditor(): React.JSX.Element {
       extensions: [
         indentUnit.of('  '),
         lineNumbers(),
+        tooltips({
+          position: 'fixed',
+          parent: typeof document !== 'undefined' ? document.body : undefined,
+        }),
         gutterCompartment.current.of(buildPlayGutterExtension()),
         buildActiveStatementBoxPlugin(() => activeDialectRef.current),
         diagCompartment.current.of(buildLiveDiagExtension()),
@@ -776,6 +782,7 @@ export function SqlEditor(): React.JSX.Element {
           }
           return false;
         }),
+        createSqlCompletionSoftSpaceExtension(),
         EditorView.domEventHandlers({
           paste(event, view) {
             const store = getWorkspaceStore().getState();

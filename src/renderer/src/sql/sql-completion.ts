@@ -1,9 +1,18 @@
-import type {
-  Completion,
-  CompletionContext,
-  CompletionResult,
-  CompletionSource,
+import {
+  pickedCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+  type CompletionSource,
 } from '@codemirror/autocomplete';
+import {
+  Annotation,
+  StateField,
+  type EditorState,
+  type Extension,
+  type TransactionSpec,
+} from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
@@ -204,6 +213,106 @@ function shouldAttachTableAlias(
     return false;
   }
   return true;
+}
+
+const FUNCTION_LIKE_KEYWORDS = new Set([
+  'COUNT',
+  'SUM',
+  'AVG',
+  'MIN',
+  'MAX',
+  'COALESCE',
+  'CAST',
+]);
+
+export const sqlCompletionSoftSpaceAnnotation = Annotation.define<number | null>();
+
+export const sqlCompletionSoftSpaceField = StateField.define<number | null>({
+  create() {
+    return null;
+  },
+  update(value, tr) {
+    const explicit = tr.annotation(sqlCompletionSoftSpaceAnnotation);
+    if (explicit !== undefined) {
+      return explicit;
+    }
+    if (tr.docChanged || tr.selection) {
+      return null;
+    }
+    return value;
+  },
+});
+
+export function applySqlCompletionWithSoftSpace(
+  state: EditorState,
+  insertBase: string,
+  from: number,
+  to: number,
+  appendSoftSpace: boolean,
+  completion?: Completion
+): TransactionSpec {
+  const nextChar = to < state.doc.length ? state.doc.sliceString(to, to + 1) : '';
+  const alreadyHasSpaceOrPunct =
+    nextChar === ' ' ||
+    nextChar === '\t' ||
+    nextChar === ';' ||
+    nextChar === ',' ||
+    nextChar === ')' ||
+    nextChar === '.';
+  const shouldAddSpace = appendSoftSpace && !alreadyHasSpaceOrPunct;
+  const finalInsert = shouldAddSpace ? `${insertBase} ` : insertBase;
+  const endCursor = from + finalInsert.length;
+
+  const annotations = [
+    sqlCompletionSoftSpaceAnnotation.of(shouldAddSpace ? endCursor : null),
+    ...(completion ? [pickedCompletion.of(completion)] : []),
+  ];
+
+  return {
+    changes: { from, to, insert: finalInsert },
+    selection: { anchor: endCursor },
+    annotations,
+  };
+}
+
+export function handleSoftSpaceBeforeInput(
+  state: EditorState,
+  from: number,
+  to: number,
+  text: string
+): TransactionSpec | null {
+  if (from !== to || from <= 0) {
+    return null;
+  }
+  const softPos = state.field(sqlCompletionSoftSpaceField, false);
+  if (softPos === null || softPos === undefined || softPos !== from) {
+    return null;
+  }
+  if (state.doc.sliceString(from - 1, from) !== ' ') {
+    return null;
+  }
+  if (text === ' ' || text === ';' || text === ',' || text === ')' || text === '.') {
+    return {
+      changes: { from: from - 1, to: from, insert: text },
+      selection: { anchor: from - 1 + text.length },
+      annotations: sqlCompletionSoftSpaceAnnotation.of(null),
+    };
+  }
+  return null;
+}
+
+export function createSqlCompletionSoftSpaceExtension(): Extension {
+  return [
+    sqlCompletionSoftSpaceField,
+    EditorView.inputHandler.of((view, from, to, text) => {
+      const spec = handleSoftSpaceBeforeInput(view.state, from, to, text);
+      if (!spec) {
+        return false;
+      }
+      view.dispatch(spec);
+      return true;
+    }),
+  ];
 }
 
 const CORE_SQL_KEYWORDS = [
@@ -921,13 +1030,34 @@ export function createSmartSqlCompletionSource(
       return null;
     }
 
-    const options: Completion[] = suggestions.map((s) => ({
-      label: s.label,
-      ...(s.apply ? { apply: s.apply } : {}),
-      type: TYPE_TO_CM_CLASS[s.type],
-      detail: s.detail,
-      boost: s.boost,
-    }));
+    const options: Completion[] = suggestions.map((s) => {
+      const baseText = s.apply ?? s.label;
+      const shouldAppendSoftSpace =
+        s.type === 'table' ||
+        s.type === 'view' ||
+        s.type === 'column' ||
+        (s.type === 'keyword' && !FUNCTION_LIKE_KEYWORDS.has(s.label.toUpperCase()));
+
+      const comp: Completion = {
+        label: s.label,
+        type: TYPE_TO_CM_CLASS[s.type],
+        detail: s.detail,
+        boost: s.boost,
+        apply(view, completion, from, to) {
+          view.dispatch(
+            applySqlCompletionWithSoftSpace(
+              view.state,
+              baseText,
+              from,
+              to,
+              shouldAppendSoftSpace,
+              completion
+            )
+          );
+        },
+      };
+      return comp;
+    });
 
     return {
       from: token.from,

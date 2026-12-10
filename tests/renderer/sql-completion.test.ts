@@ -2,9 +2,12 @@ import { EditorState } from '@codemirror/state';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  applySqlCompletionWithSoftSpace,
   computeSqlCompletions,
   createSmartSqlCompletionSource,
   generateTableAlias,
+  handleSoftSpaceBeforeInput,
+  sqlCompletionSoftSpaceField,
 } from '../../src/renderer/src/sql/sql-completion';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
@@ -286,5 +289,58 @@ describe('cross-database SQL autocomplete (e.g. SELECT * FROM asset_db.)', () =>
       autoAlias: false,
     });
     expect(disabledItems.find((i) => i.label === 'meeting_rooms')?.apply).toBeUndefined();
+  });
+
+  it('appends 1 soft trailing space when accepting SQL keyword/table completions and replaces it cleanly if the user presses Space or semicolon', () => {
+    let state = EditorState.create({
+      doc: 'sel',
+      selection: { anchor: 3 },
+      extensions: [sqlCompletionSoftSpaceField],
+    });
+
+    // 1. Accept "SELECT" on "sel" -> produces "SELECT " with soft space tracked at pos 7
+    const acceptTr = applySqlCompletionWithSoftSpace(state, 'SELECT', 0, 3, true);
+    state = state.update(acceptTr).state;
+    expect(state.doc.toString()).toBe('SELECT ');
+    expect(state.selection.main.head).toBe(7);
+    expect(state.field(sqlCompletionSoftSpaceField)).toBe(7);
+
+    // 2. User presses Space right after -> initial soft space is replaced by user's space (still 1 space "SELECT ", NOT "SELECT  ")!
+    const spaceSpec = handleSoftSpaceBeforeInput(state, 7, 7, ' ');
+    expect(spaceSpec).not.toBeNull();
+    state = state.update(spaceSpec!).state;
+    expect(state.doc.toString()).toBe('SELECT ');
+    expect(state.selection.main.head).toBe(7);
+    expect(state.field(sqlCompletionSoftSpaceField)).toBeNull();
+
+    // 3. Pressing Space a second time intentionally now behaves normally -> "SELECT  "
+    expect(handleSoftSpaceBeforeInput(state, 7, 7, ' ')).toBeNull();
+
+    // 4. Accepting table completion "assetuser a" then typing ";" replaces soft space cleanly -> "SELECT * FROM assetuser a;"
+    let tblState = EditorState.create({
+      doc: 'SELECT * FROM assetu',
+      selection: { anchor: 20 },
+      extensions: [sqlCompletionSoftSpaceField],
+    });
+    tblState = tblState.update(
+      applySqlCompletionWithSoftSpace(tblState, 'assetuser a', 14, 20, true)
+    ).state;
+    expect(tblState.doc.toString()).toBe('SELECT * FROM assetuser a ');
+    const semiPos = tblState.selection.main.head;
+    const semiSpec = handleSoftSpaceBeforeInput(tblState, semiPos, semiPos, ';');
+    expect(semiSpec).not.toBeNull();
+    tblState = tblState.update(semiSpec!).state;
+    expect(tblState.doc.toString()).toBe('SELECT * FROM assetuser a;');
+
+    // 5. Does NOT append duplicate trailing space if a space already exists at `to`
+    let midState = EditorState.create({
+      doc: 'sel * FROM users',
+      selection: { anchor: 3 },
+      extensions: [sqlCompletionSoftSpaceField],
+    });
+    midState = midState.update(
+      applySqlCompletionWithSoftSpace(midState, 'SELECT', 0, 3, true)
+    ).state;
+    expect(midState.doc.toString()).toBe('SELECT * FROM users');
   });
 });
