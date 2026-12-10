@@ -65,6 +65,16 @@ export interface TranslationDictionary {
   categoryTriggers: string;
   emptyCategory: string;
   treeDatabasesGroup: string;
+  treeLinkedServersGroup: string;
+  treeNoLinkedServers: string;
+  treeDefaultCatalogLabel: string;
+  ctxTestLinkedServer: string;
+  ctxTestLinkedServerOk: string;
+  ctxQueryViaOpenQuery: string;
+  ctxInspectLinkedServer: string;
+  ctxNewLinkedServerSql: string;
+  ctxCopyFourPartName: string;
+  ctxSelectTop100Linked: string;
   treeAdministerGroup: string;
   treeSystemInfoGroup: string;
   treeSessionManager: string;
@@ -434,6 +444,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     categoryTriggers: 'Triggers',
     emptyCategory: 'No objects',
     treeDatabasesGroup: 'Databases',
+    treeLinkedServersGroup: 'Linked Servers',
+    treeNoLinkedServers: 'No linked servers',
+    treeDefaultCatalogLabel: 'Default Catalog',
+    ctxTestLinkedServer: 'Test Linked Server',
+    ctxTestLinkedServerOk: 'Linked server connection verified',
+    ctxQueryViaOpenQuery: 'Query via OPENQUERY',
+    ctxInspectLinkedServer: 'Inspect Server & Logins',
+    ctxNewLinkedServerSql: 'New Linked Server (SQL Template)',
+    ctxCopyFourPartName: 'Copy 4-Part Name',
+    ctxSelectTop100Linked: 'Select Top 100 Rows',
     treeAdministerGroup: 'Administer',
     treeSystemInfoGroup: 'System Info',
     treeSessionManager: 'Session Manager',
@@ -810,6 +830,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     categoryTriggers: 'Trigger',
     emptyCategory: 'Kosong',
     treeDatabasesGroup: 'Database',
+    treeLinkedServersGroup: 'Server Tertaut',
+    treeNoLinkedServers: 'Tidak ada server tertaut',
+    treeDefaultCatalogLabel: 'Katalog Bawaan',
+    ctxTestLinkedServer: 'Uji Koneksi Server Tertaut',
+    ctxTestLinkedServerOk: 'Koneksi server tertaut berhasil diverifikasi',
+    ctxQueryViaOpenQuery: 'Kueri via OPENQUERY',
+    ctxInspectLinkedServer: 'Lihat Properti & Login Tertaut',
+    ctxNewLinkedServerSql: 'Tambah Server Tertaut (Templat SQL)',
+    ctxCopyFourPartName: 'Salin Nama 4-Bagian',
+    ctxSelectTop100Linked: 'Pilih 100 Baris Teratas',
     treeAdministerGroup: 'Administrasi',
     treeSystemInfoGroup: 'Info Sistem',
     treeSessionManager: 'Manajer Sesi',

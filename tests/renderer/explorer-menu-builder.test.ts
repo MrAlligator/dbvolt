@@ -207,4 +207,82 @@ describe('explorer-menu-builder: pure multi-level context menus across all 15 tr
       })
     );
   });
+
+  it('builds Linked Server and Linked Object context menu actions including Test Linked Server, 4-part SELECT, and OPENQUERY', () => {
+    const mssqlConn: ConnectionProfile = {
+      id: 'ms-1',
+      name: 'Local SQL Server',
+      dialect: 'mssql',
+      host: 'localhost',
+      port: 1433,
+      database: 'master',
+      hasPassword: true,
+      updatedAt: '2026-12-09T00:00:00.000Z',
+    };
+    const deps = createMenuDeps();
+    const onTestServer = vi.fn();
+    const onRefresh = vi.fn();
+    const onRunSql = vi.fn();
+
+    const serverEntries = buildExplorerMenuEntries(
+      {
+        nodeType: 'linkedServer',
+        x: 0,
+        y: 0,
+        connection: mssqlConn,
+        database: 'master',
+        serverName: 'MMMTRIAL',
+        nodeKey: 'linked:ms-1:MMMTRIAL',
+        onTestServer,
+        onRefresh,
+      },
+      deps
+    );
+
+    const testItem = serverEntries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'test-linked-server'
+    )!;
+    expect(testItem).toBeDefined();
+    testItem.onSelect?.();
+    expect(onTestServer).toHaveBeenCalledTimes(1);
+
+    const objEntries = buildExplorerMenuEntries(
+      {
+        nodeType: 'linkedObject',
+        x: 0,
+        y: 0,
+        connection: mssqlConn,
+        database: 'master',
+        serverName: 'MMMTRIAL',
+        catalog: 'orion2602',
+        schema: 'dbo',
+        objectName: 'tbvSalesDetail',
+        objectKind: 'view',
+        onRunSql,
+      },
+      deps
+    );
+
+    const selectTop = objEntries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'select-linked-top100'
+    )!;
+    selectTop.onSelect?.();
+    expect(onRunSql).toHaveBeenCalledWith(
+      'MMMTRIAL.tbvSalesDetail.sql',
+      'SELECT TOP (100) * FROM [MMMTRIAL].[orion2602].[dbo].[tbvSalesDetail];'
+    );
+
+    const openQueryItem = objEntries.find(
+      (e): e is Extract<typeof e, { kind: 'item' }> =>
+        e.kind === 'item' && e.id === 'select-linked-openquery'
+    )!;
+    openQueryItem.onSelect?.();
+    expect(deps.openNewTab).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sql: "SELECT * FROM OPENQUERY([MMMTRIAL], 'SELECT TOP (100) * FROM [orion2602].[dbo].[tbvSalesDetail]');",
+      })
+    );
+  });
 });

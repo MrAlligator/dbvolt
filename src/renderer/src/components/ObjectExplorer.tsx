@@ -91,6 +91,7 @@ import {
   type TableIndexInfo,
 } from '../utils/object-data-client';
 import { ExplorerContextMenu } from './ExplorerContextMenu';
+import { LinkedServersTreeSection } from './LinkedServersTreeSection';
 import { QueryVaultPane } from './QueryVaultPane';
 import {
   buildExplorerMenuEntries,
@@ -2595,6 +2596,34 @@ export function ObjectExplorer(): React.JSX.Element {
                 </div>
               );
             })()}
+
+            {/* GROUP 1.5: Linked Servers / Server Tertaut */}
+            <LinkedServersTreeSection
+              conn={conn}
+              connKey={connKey}
+              defaultDatabase={defaultDiagnosticDb}
+              isConnectedLoaded={isConnectedLoaded}
+              isDisconnected={Boolean(disconnectedConnectionIds[conn.id])}
+              lowerFilter={lowerFilter}
+              expanded={expanded}
+              toggleNode={toggleNode}
+              setSelectedNodeKey={setSelectedNodeKey}
+              rowSelectionStyle={rowSelectionStyle}
+              registerVisibleNode={registerVisibleNode}
+              setMenu={setMenu}
+              attachSqlDragData={attachSqlDragData}
+              onRunLinkedSql={(title, sql) => {
+                openNewTab({
+                  title,
+                  connectionId: conn.id,
+                  database: defaultDiagnosticDb || null,
+                  sql,
+                });
+                void runActiveQuery();
+              }}
+              onStatusMessage={showStatus}
+              t={t}
+            />
 
             {/* GROUP 2: Administer */}
             {(() => {

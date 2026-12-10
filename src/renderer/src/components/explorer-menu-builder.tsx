@@ -26,6 +26,7 @@ import {
   Layers,
   Link2,
   Lock,
+  Network,
   Pin,
   PinOff,
   Plus,
@@ -50,6 +51,14 @@ import {
   getSystemInfoItemsForDialect,
   type DiagnosticKind,
 } from '../../../shared/db-diagnostics';
+import {
+  buildInspectLinkedServerPropertiesSql,
+  buildLinkedObjectFourPartName,
+  buildLinkedObjectOpenQuerySql,
+  buildLinkedObjectSelectSql,
+  buildNewLinkedServerTemplateSql,
+  LINKED_DEFAULT_CATALOG_SENTINEL,
+} from '../../../shared/linked-servers';
 import { qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
 import type {
   ColumnMeta,
@@ -198,6 +207,50 @@ export type ExplorerContextTarget =
       connection: ConnectionProfile;
       database: string;
       diagKind: DiagnosticKind;
+    }
+  | {
+      nodeType: 'linkedServersGroup';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      groupKey: string;
+      onRefresh?: () => void;
+    }
+  | {
+      nodeType: 'linkedServer';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      serverName: string;
+      nodeKey: string;
+      onTestServer?: () => void;
+      onRefresh?: () => void;
+    }
+  | {
+      nodeType: 'linkedCatalog';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      serverName: string;
+      catalog: string;
+      nodeKey: string;
+      onRefresh?: () => void;
+    }
+  | {
+      nodeType: 'linkedObject';
+      x: number;
+      y: number;
+      connection: ConnectionProfile;
+      database: string;
+      serverName: string;
+      catalog: string;
+      schema: string;
+      objectName: string;
+      objectKind: 'table' | 'view';
+      onRunSql?: (title: string, sql: string) => void;
     };
 
 export interface ExplorerPromptConfig {
@@ -2164,6 +2217,250 @@ export function buildExplorerMenuEntries(
         onSelect: () => deps.openDiagnosticView(c, db, kind),
       })),
     ];
+  }
+
+  if (ctx.nodeType === 'linkedServersGroup') {
+    const { connection: c, database: db, groupKey } = ctx;
+    const isOpen = Boolean(deps.expanded[groupKey]);
+    return [
+      {
+        kind: 'item',
+        id: 'toggle-linked-group',
+        label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
+        icon: <Network className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
+        onSelect: () => deps.toggleNode(groupKey),
+      },
+      {
+        kind: 'item',
+        id: 'inspect-all-linked',
+        label: t.ctxInspectLinkedServer,
+        icon: <Info className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: 'linked_servers.sql',
+            connectionId: c.id,
+            database: db || null,
+            sql: buildInspectLinkedServerPropertiesSql(c.dialect),
+          }),
+      },
+      {
+        kind: 'item',
+        id: 'new-linked-server-sql',
+        label: t.ctxNewLinkedServerSql,
+        icon: <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: 'add_linked_server.sql',
+            connectionId: c.id,
+            database: db || null,
+            sql: buildNewLinkedServerTemplateSql(c.dialect),
+          }),
+      },
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        id: 'refresh-linked-group',
+        label: t.ctxRefreshNode,
+        icon: <RefreshCw className="h-3.5 w-3.5" />,
+        shortcut: 'F5',
+        onSelect: () => ctx.onRefresh?.(),
+      },
+    ];
+  }
+
+  if (ctx.nodeType === 'linkedServer') {
+    const { connection: c, database: db, serverName, nodeKey } = ctx;
+    const isOpen = Boolean(deps.expanded[nodeKey]);
+    const srvQuoted = quoteIdent(c.dialect, serverName);
+    const items: ExplorerMenuEntry[] = [
+      {
+        kind: 'item',
+        id: 'toggle-linked-srv',
+        label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
+        icon: <Server className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
+        bold: true,
+        onSelect: () => deps.toggleNode(nodeKey),
+      },
+    ];
+    if (c.dialect === 'mssql' && ctx.onTestServer) {
+      items.push({
+        kind: 'item',
+        id: 'test-linked-server',
+        label: t.ctxTestLinkedServer,
+        icon: <Activity className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
+        onSelect: () => ctx.onTestServer?.(),
+      });
+      items.push({
+        kind: 'item',
+        id: 'openquery-linked-srv',
+        label: t.ctxQueryViaOpenQuery,
+        icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: `${serverName}_openquery.sql`,
+            connectionId: c.id,
+            database: db || null,
+            sql: `SELECT * FROM OPENQUERY(${srvQuoted}, 'SELECT 1 AS [Ping]');`,
+          }),
+      });
+    }
+    items.push(
+      {
+        kind: 'item',
+        id: 'inspect-linked-srv',
+        label: t.ctxInspectLinkedServer,
+        icon: <Info className="h-3.5 w-3.5" />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: `${serverName}_info.sql`,
+            connectionId: c.id,
+            database: db || null,
+            sql: buildInspectLinkedServerPropertiesSql(c.dialect, serverName),
+          }),
+      },
+      {
+        kind: 'item',
+        id: 'copy-linked-srv-name',
+        label: t.ctxCopyName,
+        icon: <Copy className="h-3.5 w-3.5" />,
+        onSelect: () => deps.copyText(srvQuoted),
+      },
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        id: 'refresh-linked-srv',
+        label: t.ctxRefreshNode,
+        icon: <RefreshCw className="h-3.5 w-3.5" />,
+        shortcut: 'F5',
+        onSelect: () => ctx.onRefresh?.(),
+      }
+    );
+    return items;
+  }
+
+  if (ctx.nodeType === 'linkedCatalog') {
+    const { connection: c, database: db, serverName, catalog, nodeKey } = ctx;
+    const isOpen = Boolean(deps.expanded[nodeKey]);
+    const prefix =
+      catalog && catalog !== LINKED_DEFAULT_CATALOG_SENTINEL
+        ? `${quoteIdent(c.dialect, serverName)}.${quoteIdent(c.dialect, catalog)}`
+        : quoteIdent(c.dialect, serverName);
+    return [
+      {
+        kind: 'item',
+        id: 'toggle-linked-cat',
+        label: isOpen ? t.ctxCollapseFolder : t.ctxExpandFolder,
+        icon: <Database className="h-3.5 w-3.5" style={{ color: '#60a5fa' }} />,
+        bold: true,
+        onSelect: () => deps.toggleNode(nodeKey),
+      },
+      {
+        kind: 'item',
+        id: 'new-query-linked-cat',
+        label: t.ctxNewQueryHere,
+        icon: <FilePlus2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: `${serverName}.${catalog}.sql`,
+            connectionId: c.id,
+            database: db || null,
+            sql: `-- Linked catalog ${prefix}\nSELECT TOP (100) * FROM ${prefix}.[dbo].[table_name];\n`,
+          }),
+      },
+      {
+        kind: 'item',
+        id: 'copy-linked-cat',
+        label: t.ctxCopyName,
+        icon: <Copy className="h-3.5 w-3.5" />,
+        onSelect: () => deps.copyText(prefix),
+      },
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        id: 'refresh-linked-cat',
+        label: t.ctxRefreshNode,
+        icon: <RefreshCw className="h-3.5 w-3.5" />,
+        shortcut: 'F5',
+        onSelect: () => ctx.onRefresh?.(),
+      },
+    ];
+  }
+
+  if (ctx.nodeType === 'linkedObject') {
+    const {
+      connection: c,
+      database: db,
+      serverName,
+      catalog,
+      schema,
+      objectName,
+      objectKind,
+    } = ctx;
+    const fourPart = buildLinkedObjectFourPartName(
+      c.dialect,
+      serverName,
+      catalog,
+      schema,
+      objectName
+    );
+    const selectSql = buildLinkedObjectSelectSql(
+      c.dialect,
+      serverName,
+      catalog,
+      schema,
+      objectName
+    );
+    const title = `${serverName}.${objectName}.sql`;
+
+    const entries: ExplorerMenuEntry[] = [
+      {
+        kind: 'item',
+        id: 'select-linked-top100',
+        label: t.ctxSelectTop100Linked,
+        icon: renderObjectKindIcon(objectKind),
+        bold: true,
+        onSelect: () => {
+          if (ctx.onRunSql) {
+            ctx.onRunSql(title, selectSql);
+          } else {
+            deps.openNewTab({
+              title,
+              connectionId: c.id,
+              database: db || null,
+              sql: selectSql,
+            });
+          }
+        },
+      },
+    ];
+
+    if (c.dialect === 'mssql') {
+      entries.push({
+        kind: 'item',
+        id: 'select-linked-openquery',
+        label: t.ctxQueryViaOpenQuery,
+        icon: <FileCode2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />,
+        onSelect: () =>
+          deps.openNewTab({
+            title: `${serverName}_${objectName}_openquery.sql`,
+            connectionId: c.id,
+            database: db || null,
+            sql: buildLinkedObjectOpenQuerySql(serverName, catalog, schema, objectName),
+          }),
+      });
+    }
+
+    entries.push(
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        id: 'copy-linked-4part',
+        label: c.dialect === 'mssql' ? t.ctxCopyFourPartName : t.ctxCopyName,
+        icon: <Copy className="h-3.5 w-3.5" />,
+        onSelect: () => deps.copyText(fourPart),
+      }
+    );
+    return entries;
   }
 
   const { connection: c, database: db, diagKind } = ctx;
