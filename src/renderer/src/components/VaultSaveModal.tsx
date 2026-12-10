@@ -229,11 +229,7 @@ export function VaultSaveModal(): React.JSX.Element | null {
           <button
             type="submit"
             disabled={!title.trim() || saving}
-            className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
+            className="dbvolt-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-40"
           >
             {t.saveToVaultBtn}
           </button>

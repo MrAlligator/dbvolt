@@ -807,4 +807,55 @@ describe('workspace-store', () => {
     // With 0 dirty tabs remaining, requestAppClose returns true immediately
     expect(store.getState().requestAppClose()).toBe(true);
   });
+
+  it('executes SQL across multiple databases in parallel (runMultiTargetQuery) and opens per-DB result tabs plus a Compare tab', async () => {
+    (harness.api.query.execute as ReturnType<typeof vi.fn>).mockImplementation(
+      async (req: QueryExecutionRequest) => ({
+        resultSets: [
+          {
+            index: 0,
+            columns: [
+              { name: 'id', dataType: 'int', isPrimaryKey: true },
+              { name: 'env_val', dataType: 'varchar' },
+            ],
+            rows: req.database === 'emeeting_trial' ? [[1, 'trial']] : [[1, 'live']],
+            truncated: false,
+            elapsedMs: 5,
+          },
+        ],
+        messages: [],
+        totalAffectedRows: 0,
+        totalElapsedMs: 5,
+        hasOpenTransaction: false,
+      })
+    );
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'emeeting_trial',
+      sql: 'SELECT * FROM dbo.system_settings;',
+    });
+
+    await store.getState().runMultiTargetQuery({
+      targets: [
+        { connectionId: 'conn-1', database: 'emeeting_trial' },
+        { connectionId: 'conn-1', database: 'emeeting_live' },
+      ],
+    });
+
+    const tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    // Creates 2 individual DB result tabs + 1 active Compare result tab = 3 tabs
+    expect(tab.resultTabs).toHaveLength(3);
+    const compareEntry = tab.resultTabs!.find((rt) => rt.id === tab.activeResultTabId)!;
+    expect(compareEntry.multiDbComparison?.outcomes).toHaveLength(2);
+    expect(compareEntry.multiDbComparison?.outcomes.map((o) => o.database)).toEqual([
+      'emeeting_trial',
+      'emeeting_live',
+    ]);
+    // Ephemeral multi-DB sessions are cleaned up automatically
+    expect(harness.closedSessionTabs.length).toBeGreaterThanOrEqual(2);
+  });
 });

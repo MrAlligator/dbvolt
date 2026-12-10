@@ -1452,11 +1452,7 @@ export function TableStructureDesigner({
                   type="button"
                   disabled={!isDirty || Boolean(compileError)}
                   onClick={() => setConfirmModalOpen(true)}
-                  className="flex h-7 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="dbvolt-btn-primary flex h-7 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold disabled:opacity-40"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>{t.objApplyChangesBtn}</span>
@@ -1514,11 +1510,7 @@ export function TableStructureDesigner({
               <button
                 type="button"
                 onClick={() => setCommentModalDraftId(null)}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
+                className="dbvolt-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {t.done}
               </button>

@@ -453,6 +453,52 @@ export interface TranslationDictionary {
   discardAndSwitchBtn: string;
   discardAndExitBtn: string;
   reviewChangesBtn: string;
+
+  // Multi-Database Execution, Trial vs Live Comparator & Multi-Format Export
+  multiDbRunBtn: string;
+  shortcutMultiDbRun: string;
+  multiDbPopoverTitle: string;
+  multiDbPopoverSubtitle: string;
+  multiDbSearchPlaceholder: string;
+  multiDbMatchActiveDbBtn: string;
+  multiDbClearSelectionBtn: string;
+  multiDbSelectedCount: string;
+  multiDbExecuteCompareBtn: string;
+  multiDbExecuteSingleBtn: string;
+  multiDbProdWriteWarning: string;
+  multiDbWriteWarning: string;
+  multiDbNoDbsLoaded: string;
+  compareBaselineLabel: string;
+  compareTargetLabel: string;
+  compareSwapBtn: string;
+  compareKeyColLabel: string;
+  compareKeyAuto: string;
+  compareFilterAllDiffs: string;
+  compareFilterModified: string;
+  compareFilterOnlyLeft: string;
+  compareFilterOnlyRight: string;
+  compareFilterIdentical: string;
+  compareFilterAllRows: string;
+  compareSchemaMismatchTitle: string;
+  compareColOnlyIn: string;
+  compareColTypeMismatch: string;
+  compareNoDiffsFound: string;
+  compareSyncInsertAToB: string;
+  compareSyncInsertBToA: string;
+  compareStatusHeader: string;
+  compareStatusModified: string;
+  compareStatusOnlyA: string;
+  compareStatusOnlyB: string;
+  compareStatusIdentical: string;
+  exportMenuBtn: string;
+  copyMenuBtn: string;
+  copiedToast: string;
+  exportFormatCsv: string;
+  exportFormatExcel: string;
+  exportFormatJson: string;
+  exportFormatSqlInsert: string;
+  exportFormatMarkdown: string;
+  openSqlInsertInTab: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -918,6 +964,54 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     discardAndSwitchBtn: 'Discard & Switch',
     discardAndExitBtn: 'Discard & Exit',
     reviewChangesBtn: 'Review Changes',
+
+    multiDbRunBtn: 'Run Across Databases (Compare)',
+    shortcutMultiDbRun: 'Run & compare across multiple databases',
+    multiDbPopoverTitle: 'Multi-Database Execution & Compare',
+    multiDbPopoverSubtitle:
+      'Select 2 or more databases (e.g. Trial & Live) to execute in parallel and compare results.',
+    multiDbSearchPlaceholder: 'Filter connections or databases...',
+    multiDbMatchActiveDbBtn: 'Match active DB name across servers',
+    multiDbClearSelectionBtn: 'Reset',
+    multiDbSelectedCount: 'targets selected',
+    multiDbExecuteCompareBtn: 'Run & Compare',
+    multiDbExecuteSingleBtn: 'Run Target',
+    multiDbProdWriteWarning:
+      'Write/DDL statement detected with a PRODUCTION database selected. Verify targets carefully before running.',
+    multiDbWriteWarning:
+      'Write/DDL statement detected: this query will execute on every checked database.',
+    multiDbNoDbsLoaded: 'Loading databases...',
+    compareBaselineLabel: 'Baseline (A)',
+    compareTargetLabel: 'Compare To (B)',
+    compareSwapBtn: 'Swap A ↔ B',
+    compareKeyColLabel: 'Row Key',
+    compareKeyAuto: 'Auto',
+    compareFilterAllDiffs: 'Differences',
+    compareFilterModified: 'Modified',
+    compareFilterOnlyLeft: 'Only in A',
+    compareFilterOnlyRight: 'Only in B',
+    compareFilterIdentical: 'Identical',
+    compareFilterAllRows: 'All Rows',
+    compareSchemaMismatchTitle: 'Schema / Column Differences',
+    compareColOnlyIn: 'Only in',
+    compareColTypeMismatch: 'Type differs',
+    compareNoDiffsFound: 'Both databases returned identical rows and column structure.',
+    compareSyncInsertAToB: 'SQL INSERT Missing → B',
+    compareSyncInsertBToA: 'SQL INSERT Missing → A',
+    compareStatusHeader: 'Diff',
+    compareStatusModified: 'MODIFIED',
+    compareStatusOnlyA: 'ONLY A',
+    compareStatusOnlyB: 'ONLY B',
+    compareStatusIdentical: 'SAME',
+    exportMenuBtn: 'Export',
+    copyMenuBtn: 'Copy',
+    copiedToast: 'Copied',
+    exportFormatCsv: 'CSV (UTF-8 Excel) (.csv)',
+    exportFormatExcel: 'Excel Workbook (.xls)',
+    exportFormatJson: 'JSON Array (.json)',
+    exportFormatSqlInsert: 'SQL INSERT Script (.sql)',
+    exportFormatMarkdown: 'Markdown Table (.md)',
+    openSqlInsertInTab: 'Open SQL INSERT in Query Tab',
   },
 
   id: {
@@ -1384,6 +1478,54 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     discardAndSwitchBtn: 'Buang & Pindah',
     discardAndExitBtn: 'Buang & Keluar',
     reviewChangesBtn: 'Tinjau Perubahan',
+
+    multiDbRunBtn: 'Jalankan Multi-Database (Bandingkan)',
+    shortcutMultiDbRun: 'Jalankan & bandingkan di beberapa database',
+    multiDbPopoverTitle: 'Eksekusi & Pembanding Multi-Database',
+    multiDbPopoverSubtitle:
+      'Pilih 2 atau lebih database (mis. Trial & Live) untuk dieksekusi paralel sekaligus dibandingkan.',
+    multiDbSearchPlaceholder: 'Cari koneksi atau nama database...',
+    multiDbMatchActiveDbBtn: 'Pilih nama DB sama di semua koneksi',
+    multiDbClearSelectionBtn: 'Reset',
+    multiDbSelectedCount: 'target dipilih',
+    multiDbExecuteCompareBtn: 'Jalankan & Bandingkan',
+    multiDbExecuteSingleBtn: 'Jalankan Target',
+    multiDbProdWriteWarning:
+      'Perintah ubah data/DDL terdeteksi dengan target PRODUCTION terpilih. Periksa kembali sebelum dijalankan.',
+    multiDbWriteWarning:
+      'Perintah ubah data/DDL terdeteksi: kueri ini akan dijalankan di semua database yang dicentang.',
+    multiDbNoDbsLoaded: 'Memuat daftar database...',
+    compareBaselineLabel: 'Acuan / Trial (A)',
+    compareTargetLabel: 'Pembanding / Live (B)',
+    compareSwapBtn: 'Tukar A ↔ B',
+    compareKeyColLabel: 'Kunci Baris',
+    compareKeyAuto: 'Otomatis',
+    compareFilterAllDiffs: 'Perbedaan',
+    compareFilterModified: 'Berubah',
+    compareFilterOnlyLeft: 'Hanya di A',
+    compareFilterOnlyRight: 'Hanya di B',
+    compareFilterIdentical: 'Sama Persis',
+    compareFilterAllRows: 'Semua Baris',
+    compareSchemaMismatchTitle: 'Perbedaan Struktur Kolom',
+    compareColOnlyIn: 'Hanya ada di',
+    compareColTypeMismatch: 'Tipe berbeda',
+    compareNoDiffsFound: 'Kedua database menghasilkan baris dan struktur kolom yang sama persis.',
+    compareSyncInsertAToB: 'SQL INSERT Kurang → B',
+    compareSyncInsertBToA: 'SQL INSERT Kurang → A',
+    compareStatusHeader: 'Status',
+    compareStatusModified: 'BERUBAH',
+    compareStatusOnlyA: 'HANYA A',
+    compareStatusOnlyB: 'HANYA B',
+    compareStatusIdentical: 'SAMA',
+    exportMenuBtn: 'Ekspor',
+    copyMenuBtn: 'Salin',
+    copiedToast: 'Tersalin',
+    exportFormatCsv: 'CSV (UTF-8 Excel) (.csv)',
+    exportFormatExcel: 'Excel Workbook (.xls)',
+    exportFormatJson: 'JSON Array (.json)',
+    exportFormatSqlInsert: 'Skrip SQL INSERT (.sql)',
+    exportFormatMarkdown: 'Tabel Markdown (.md)',
+    openSqlInsertInTab: 'Buka SQL INSERT di Tab Kueri',
   },
 };
 

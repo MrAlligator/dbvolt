@@ -215,11 +215,7 @@ export function QueryVaultPane(): React.JSX.Element {
               onClick={() => openSaveToVaultModal(activeQueryTab.id)}
               title={`${t.vaultSaveActiveBtn} (Ctrl+S)`}
               aria-label={t.vaultSaveActiveBtn}
-              className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-primary flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold"
             >
               <BookmarkPlus className="h-3.5 w-3.5" />
             </button>
@@ -308,11 +304,7 @@ export function QueryVaultPane(): React.JSX.Element {
               <button
                 type="button"
                 onClick={() => openSaveToVaultModal(activeQueryTab.id)}
-                className="mt-4 flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
+                className="dbvolt-btn-primary mt-4 flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
                 <span>{t.vaultSaveActiveBtn}</span>

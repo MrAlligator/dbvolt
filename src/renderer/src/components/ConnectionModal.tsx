@@ -1109,11 +1109,7 @@ export function ConnectionModal(): React.JSX.Element | null {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="dbvolt-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
                 >
                   {saving ? t.savingConnection : t.saveAndConnectBtn}
                 </button>

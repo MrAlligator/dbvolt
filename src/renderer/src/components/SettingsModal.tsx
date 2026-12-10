@@ -307,6 +307,14 @@ export function SettingsModal(): React.JSX.Element | null {
                 Ctrl+\
               </kbd>
             </div>
+            <div className="col-span-2 flex items-center justify-between gap-2">
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                {t.shortcutMultiDbRun}
+              </span>
+              <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl+Alt+Enter
+              </kbd>
+            </div>
             <div className="flex items-center justify-between gap-2">
               <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
                 {t.shortcutNewTab} / {t.shortcutCloseTab}
@@ -354,11 +362,7 @@ export function SettingsModal(): React.JSX.Element | null {
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
+            className="dbvolt-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold"
           >
             {t.done}
           </button>

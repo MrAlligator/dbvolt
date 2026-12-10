@@ -218,11 +218,7 @@ export function SqlPreviewModal({
               type="button"
               disabled={executing || statements.length === 0}
               onClick={() => void handleExecute()}
-              className="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-45"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-run flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-45"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>{executing ? t.objExecutingChanges : t.objExecuteChanges}</span>

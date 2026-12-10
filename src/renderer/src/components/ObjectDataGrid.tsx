@@ -9,7 +9,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Copy,
-  Download,
   Filter,
   Info,
   KeyRound,
@@ -20,10 +19,6 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import {
-  formatResultSetCsv,
-  formatResultSetJson,
-} from '../../../shared/export-formatters';
 import {
   buildDataMutationStatements,
   quoteIdent,
@@ -54,6 +49,7 @@ import {
   resolveSeedColumnsFromCatalog,
   setCachedObjectData,
 } from '../utils/object-view-cache';
+import { ResultExportMenu } from './ResultExportMenu';
 import { SqlPreviewModal } from './SqlPreviewModal';
 import {
   DataGridSkeletonHeaderCells,
@@ -112,16 +108,6 @@ function parseEditedInputValue(rawText: string, dataType: string): CellValue {
     }
   }
   return rawText;
-}
-
-function triggerBrowserDownload(filename: string, content: string, mime: string): void {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 interface DraftInsertRow {
@@ -220,19 +206,14 @@ export function ObjectDataGrid({
     () => initialCached?.virtualKeyCols ?? []
   );
   const [virtualKeyOpen, setVirtualKeyOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   const [previewStatements, setPreviewStatements] = useState<string[] | null>(null);
 
   const vkMenuRef = useRef<HTMLDivElement | null>(null);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent): void => {
       if (vkMenuRef.current && !vkMenuRef.current.contains(e.target as Node)) {
         setVirtualKeyOpen(false);
-      }
-      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
-        setExportOpen(false);
       }
     };
     window.addEventListener('mousedown', onDocClick);
@@ -595,30 +576,17 @@ export function ObjectDataGrid({
     await fetchData({ resetTotalCount: true });
   };
 
-  const handleExport = (format: 'csv' | 'json'): void => {
-    setExportOpen(false);
+  const exportableSliceResult = useMemo((): BatchResultSet => {
     const visIndices = visibleColumns.map((c) => colIndexByName.get(c.name) ?? 0);
-    const sliceResult: BatchResultSet = {
+    return {
       index: 0,
       columns: visibleColumns,
       rows: rows.map((r) => visIndices.map((i) => r[i] ?? null)),
+      sourceTable: { schema: target.schema, table: target.name },
       truncated: false,
       elapsedMs,
     };
-    if (format === 'csv') {
-      triggerBrowserDownload(
-        `${target.name}_p${page}.csv`,
-        formatResultSetCsv(sliceResult),
-        'text/csv;charset=utf-8'
-      );
-    } else {
-      triggerBrowserDownload(
-        `${target.name}_p${page}.json`,
-        formatResultSetJson(sliceResult),
-        'application/json;charset=utf-8'
-      );
-    }
-  };
+  }, [colIndexByName, elapsedMs, rows, target.name, target.schema, visibleColumns]);
 
   const handleCopySql = async (): Promise<void> => {
     if (!executedSql) return;
@@ -841,11 +809,7 @@ export function ObjectDataGrid({
               <button
                 type="button"
                 onClick={handleOpenPreview}
-                className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-opacity hover:opacity-90"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
+                className="dbvolt-btn-primary flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
@@ -1471,46 +1435,28 @@ export function ObjectDataGrid({
             </button>
           </div>
 
-          {/* Export Dropdown */}
-          <div ref={exportMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setExportOpen((v) => !v)}
-              className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-              style={{
-                border: '1px solid var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <Download className="h-3 w-3" />
-              <span>{t.objExportBtn}</span>
-            </button>
-
-            {exportOpen && (
-              <div
-                className="absolute bottom-full right-0 z-40 mb-1.5 min-w-52 rounded-xl p-1.5 shadow-2xl"
-                style={{
-                  backgroundColor: 'var(--bg-popover)',
-                  border: '1px solid var(--border-popover)',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleExport('csv')}
-                  className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  {t.objExportCsv}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport('json')}
-                  className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  {t.objExportJson}
-                </button>
-              </div>
-            )}
-          </div>
+          {/* 5-Format Copy & Export Menus */}
+          <ResultExportMenu
+            resultSet={exportableSliceResult}
+            baseFilename={`${target.name}_p${page}`}
+            dialect={connection.dialect}
+            tableName={
+              connection.dialect === 'sqlite'
+                ? target.name
+                : `${target.schema}.${target.name}`
+            }
+            sheetName={target.name}
+            openUpward
+            t={t}
+            onOpenSqlInTab={(sqlText) =>
+              openNewTab({
+                title: `insert_${target.name}.sql`,
+                connectionId: connection.id,
+                database: target.database,
+                sql: sqlText,
+              })
+            }
+          />
         </div>
       </div>
 

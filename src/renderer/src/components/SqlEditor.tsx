@@ -31,6 +31,7 @@ import {
   ChevronDown,
   Database,
   FastForward,
+  GitCompareArrows,
   PanelBottomOpen,
   Play,
   PlusSquare,
@@ -39,6 +40,7 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
+import type { MultiDbTargetSpec } from '../../../shared/result-diff';
 import {
   analyzeSqlDiagnostics,
   extractReferencedSqlDatabases,
@@ -65,6 +67,7 @@ import {
 } from '../store/workspace-store';
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
+import { MultiDbRunPopover } from './MultiDbRunPopover';
 
 const DIALECT_DOT: Record<DbDialect, string> = {
   mssql: '#60a5fa',
@@ -333,6 +336,7 @@ export function SqlEditor(): React.JSX.Element {
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const schemaBundleLoading = useWorkspaceStore((s) => s.schemaBundleLoading);
+  const explorerLoading = useWorkspaceStore((s) => s.explorerLoading);
   const explorerErrors = useWorkspaceStore((s) => s.explorerErrors);
   const disconnectedConnectionIds = useWorkspaceStore((s) => s.disconnectedConnectionIds);
   const theme = useWorkspaceStore((s) => s.theme);
@@ -353,9 +357,15 @@ export function SqlEditor(): React.JSX.Element {
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [multiDbOpen, setMultiDbOpen] = useState(false);
+  const [multiDbAnchor, setMultiDbAnchor] = useState<DOMRect | null>(null);
+  const [multiTargetsByTab, setMultiTargetsByTab] = useState<Record<string, MultiDbTargetSpec[]>>(
+    {}
+  );
   const [liveDiagnostics, setLiveDiagnostics] = useState<SqlDiagnostic[]>([]);
   const [diagCycleIdx, setDiagCycleIdx] = useState(0);
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
+  const multiDbBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
@@ -576,6 +586,76 @@ export function SqlEditor(): React.JSX.Element {
 
   const executeRef = useRef(executeFromEditor);
   executeRef.current = executeFromEditor;
+
+  const toggleMultiDbPopover = useCallback(() => {
+    setMultiDbOpen((prev) => {
+      if (prev) return false;
+      if (multiDbBtnRef.current) {
+        setMultiDbAnchor(multiDbBtnRef.current.getBoundingClientRect());
+      }
+      return true;
+    });
+  }, []);
+
+  const toggleMultiDbRef = useRef(toggleMultiDbPopover);
+  toggleMultiDbRef.current = toggleMultiDbPopover;
+
+  useEffect(() => {
+    const onWindowKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'Enter') {
+        e.preventDefault();
+        toggleMultiDbRef.current();
+      }
+    };
+    window.addEventListener('keydown', onWindowKey);
+    return () => window.removeEventListener('keydown', onWindowKey);
+  }, []);
+
+  const executeMultiDbTargets = useCallback((targets: MultiDbTargetSpec[]) => {
+    const view = viewRef.current;
+    const store = getWorkspaceStore().getState();
+    const tabId = activeTabIdRef.current;
+    const tab = store.tabs.find((item) => item.id === tabId);
+    if (!tab || tab.isRunning || targets.length === 0) {
+      return;
+    }
+
+    setMultiTargetsByTab((prev) => ({ ...prev, [tab.id]: targets }));
+
+    if (view) {
+      const sel = view.state.selection.main;
+      const docText = view.state.doc.toString();
+      if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
+        void store.runMultiTargetQuery({
+          targets,
+          mode: 'smart',
+          explicitRange: { from: sel.from, to: sel.to },
+        });
+        return;
+      }
+
+      const stmts = extractSqlStatementsWithRanges(docText, activeDialectRef.current);
+      if (stmts.length > 1) {
+        const hit = findStatementAtOffset(stmts, sel.head, docText);
+        if (hit) {
+          view.dispatch({
+            selection: { anchor: hit.from, head: hit.to },
+          });
+          void store.runMultiTargetQuery({
+            targets,
+            mode: 'smart',
+            explicitRange: { from: hit.from, to: hit.to },
+          });
+          return;
+        }
+      }
+    }
+
+    void store.runMultiTargetQuery({
+      targets,
+      mode: 'smart',
+    });
+  }, []);
 
   const buildPlayGutterExtension = useCallback(() => {
     return gutter({
@@ -816,6 +896,13 @@ export function SqlEditor(): React.JSX.Element {
             key: 'Mod-Shift-\\',
             run: () => {
               executeRef.current('all', undefined, { inNewResultTab: true });
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Alt-Enter',
+            run: () => {
+              toggleMultiDbRef.current();
               return true;
             },
           },
@@ -1071,11 +1158,7 @@ export function SqlEditor(): React.JSX.Element {
               disabled={activeTab.isRunning || !activeTab.connectionId}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => executeFromEditor('smart')}
-              className="flex h-7 w-8 items-center justify-center rounded-md transition-all hover:opacity-95 disabled:opacity-40"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-run flex h-7 w-8 items-center justify-center rounded-md disabled:opacity-40"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -1114,6 +1197,28 @@ export function SqlEditor(): React.JSX.Element {
               }}
             >
               <FastForward className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+            </button>
+          </ToolbarHoverTip>
+
+          <ToolbarHoverTip label={t.multiDbRunBtn} shortcut="Ctrl+Alt+Enter">
+            <button
+              ref={multiDbBtnRef}
+              type="button"
+              aria-label={t.multiDbRunBtn}
+              aria-expanded={multiDbOpen}
+              disabled={activeTab.isRunning || connections.length === 0}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={toggleMultiDbPopover}
+              className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              style={{
+                backgroundColor: multiDbOpen ? 'var(--accent-soft)' : 'var(--bg-control)',
+                border: `1px solid ${
+                  multiDbOpen ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                }`,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <GitCompareArrows className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
             </button>
           </ToolbarHoverTip>
 
@@ -1495,6 +1600,27 @@ export function SqlEditor(): React.JSX.Element {
       </div>
 
       <div ref={containerRef} className="min-h-0 flex-1 overflow-auto pt-1" />
+
+      <MultiDbRunPopover
+        open={multiDbOpen}
+        anchorRect={multiDbAnchor}
+        connections={connections}
+        databasesByConn={databasesByConn}
+        explorerLoading={explorerLoading}
+        disconnectedConnectionIds={disconnectedConnectionIds}
+        activeConnectionId={activeTab.connectionId}
+        activeDatabase={effectiveDb || activeTab.database || ''}
+        sqlToInspect={
+          hasSelection && activeTab.selection
+            ? activeTab.sql.slice(activeTab.selection.from, activeTab.selection.to)
+            : activeTab.sql
+        }
+        initialTargets={multiTargetsByTab[activeTab.id] ?? []}
+        t={t}
+        onLoadDatabases={(connId) => void loadDatabases(connId, true)}
+        onClose={() => setMultiDbOpen(false)}
+        onExecuteTargets={executeMultiDbTargets}
+      />
     </section>
   );
 }

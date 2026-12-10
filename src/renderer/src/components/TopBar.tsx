@@ -8,6 +8,7 @@ import {
   ChevronsRight,
   Copy,
   DatabaseZap,
+  Download,
   FilePlus2,
   FolderOpen,
   Minus,
@@ -21,7 +22,10 @@ import {
 } from 'lucide-react';
 import {
   formatResultSetCsv,
+  formatResultSetExcelXml,
   formatResultSetJson,
+  formatResultSetMarkdown,
+  formatResultSetSqlInsert,
 } from '../../../shared/export-formatters';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -47,6 +51,7 @@ export function TopBar(): React.JSX.Element {
   const lastVaultSaveFlash = useWorkspaceStore((s) => s.lastVaultSaveFlash);
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const connections = useWorkspaceStore((s) => s.connections);
 
   const openConnectionModal = useWorkspaceStore((s) => s.openConnectionModal);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -63,7 +68,13 @@ export function TopBar(): React.JSX.Element {
 
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
-  const firstGrid = activeTab?.result?.resultSets[0] ?? null;
+  const activeConn = connections.find((c) => c.id === activeTab?.connectionId) ?? null;
+  const activeResultEntry =
+    activeTab?.resultTabs?.find((rt) => rt.id === activeTab.activeResultTabId) ??
+    activeTab?.resultTabs?.[activeTab.resultTabs.length - 1] ??
+    null;
+  const firstGrid =
+    activeResultEntry?.result?.resultSets[0] ?? activeTab?.result?.resultSets[0] ?? null;
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -282,15 +293,35 @@ export function TopBar(): React.JSX.Element {
                   if (firstGrid) {
                     downloadBlob(
                       'dbvolt-export.csv',
-                      formatResultSetCsv(firstGrid),
+                      formatResultSetCsv(firstGrid, { includeBom: true }),
                       'text/csv;charset=utf-8'
                     );
                   }
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
               >
-                <Copy className="h-3.5 w-3.5" />
-                <span>{t.exportFirstCsv}</span>
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.exportFormatCsv}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!firstGrid}
+                onClick={() => {
+                  setMoreOpen(false);
+                  if (firstGrid) {
+                    downloadBlob(
+                      'dbvolt-export.xls',
+                      formatResultSetExcelXml(firstGrid, 'Results'),
+                      'application/vnd.ms-excel;charset=utf-8'
+                    );
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.exportFormatExcel}</span>
               </button>
 
               <button
@@ -309,8 +340,50 @@ export function TopBar(): React.JSX.Element {
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
               >
-                <Copy className="h-3.5 w-3.5" />
-                <span>{t.exportFirstJson}</span>
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.exportFormatJson}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!firstGrid}
+                onClick={() => {
+                  setMoreOpen(false);
+                  if (firstGrid) {
+                    downloadBlob(
+                      'dbvolt-export.sql',
+                      formatResultSetSqlInsert(firstGrid, {
+                        dialect: activeConn?.dialect ?? 'mssql',
+                      }),
+                      'application/sql;charset=utf-8'
+                    );
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.exportFormatSqlInsert}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!firstGrid}
+                onClick={() => {
+                  setMoreOpen(false);
+                  if (firstGrid) {
+                    downloadBlob(
+                      'dbvolt-export.md',
+                      formatResultSetMarkdown(firstGrid),
+                      'text/markdown;charset=utf-8'
+                    );
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{t.exportFormatMarkdown}</span>
               </button>
 
               <div

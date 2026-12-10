@@ -1,6 +1,10 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
+import type {
+  MultiDbTargetOutcome,
+  MultiDbTargetSpec,
+} from '../../../shared/result-diff';
 import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
 import {
   extractSqlStatementsWithRanges,
@@ -101,6 +105,10 @@ export interface QueryResultTabItem {
   isRunning: boolean;
   activeSubView: 'results' | 'messages';
   result: QueryExecutionResult | null;
+  multiDbComparison?: {
+    outcomes: MultiDbTargetOutcome[];
+    sqlSnippet: string;
+  };
 }
 
 export interface WorkspaceTab {
@@ -319,6 +327,12 @@ export interface WorkspaceState {
     explicitRange?: { from: number; to: number };
     cursorOffset?: number;
     inNewResultTab?: boolean;
+  }): Promise<void>;
+  runMultiTargetQuery(opts: {
+    targets: MultiDbTargetSpec[];
+    mode?: 'smart' | 'all';
+    explicitRange?: { from: number; to: number };
+    cursorOffset?: number;
   }): Promise<void>;
   cancelActiveQuery(): Promise<void>;
   closeTab(
@@ -1789,6 +1803,272 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           }),
         }));
       }
+    },
+
+    async runMultiTargetQuery(opts): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      if (!tab || tab.isRunning || opts.targets.length === 0) {
+        return;
+      }
+
+      const mode = opts.mode ?? 'smart';
+      const primaryConn =
+        state.connections.find((c) => c.id === (tab.connectionId ?? opts.targets[0].connectionId)) ??
+        null;
+      let sqlToRun = tab.sql;
+      let selectionStartLine = 1;
+
+      const explicitRange =
+        opts.explicitRange && opts.explicitRange.to > opts.explicitRange.from
+          ? opts.explicitRange
+          : mode !== 'all' && tab.selection && tab.selection.to > tab.selection.from
+            ? tab.selection
+            : null;
+
+      if (explicitRange) {
+        const slice = tab.sql.slice(explicitRange.from, explicitRange.to);
+        if (slice.trim().length > 0) {
+          sqlToRun = slice;
+          selectionStartLine = tab.sql.slice(0, explicitRange.from).split('\n').length;
+        }
+      } else if (mode === 'smart') {
+        const effectiveCursor = opts.cursorOffset ?? tab.cursorOffset;
+        if (effectiveCursor !== undefined) {
+          const stmts = extractSqlStatementsWithRanges(
+            tab.sql,
+            primaryConn?.dialect ?? 'mssql'
+          );
+          if (stmts.length > 1) {
+            const hit = findStatementAtOffset(stmts, effectiveCursor, tab.sql);
+            if (hit && hit.sql.trim().length > 0) {
+              sqlToRun = hit.sql;
+              selectionStartLine = hit.startLine;
+            }
+          }
+        }
+      }
+
+      if (!sqlToRun.trim()) {
+        return;
+      }
+
+      const uniqueTargets: MultiDbTargetSpec[] = [];
+      const seenKeys = new Set<string>();
+      for (const item of opts.targets) {
+        const k = `${item.connectionId}::${item.database}`;
+        if (!seenKeys.has(k)) {
+          seenKeys.add(k);
+          uniqueTargets.push(item);
+        }
+      }
+
+      const existingResultTabs = tab.resultTabs ?? [];
+      let seqCursor = Math.max(
+        tab.nextResultSeq ?? 1,
+        existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1
+      );
+
+      const distinctConnCount = new Set(uniqueTargets.map((u) => u.connectionId)).size;
+      const targetTabSpecs = uniqueTargets.map((u) => {
+        const conn = state.connections.find((c) => c.id === u.connectionId);
+        const label =
+          distinctConnCount > 1
+            ? `${conn?.name ?? u.connectionId} / ${u.database}`
+            : u.database || conn?.name || 'DB';
+        return {
+          spec: u,
+          conn,
+          label,
+          resultTabId: nextResultTabId(),
+          seq: seqCursor++,
+        };
+      });
+
+      const compareTabId = uniqueTargets.length >= 2 ? nextResultTabId() : null;
+      const compareSeq = compareTabId ? seqCursor++ : seqCursor;
+
+      const placeholderTabs: QueryResultTabItem[] = [
+        ...existingResultTabs,
+        ...targetTabSpecs.map((ts) => ({
+          id: ts.resultTabId,
+          seq: ts.seq,
+          title: ts.label,
+          pinned: false,
+          isRunning: true,
+          activeSubView: 'results' as const,
+          result: null,
+        })),
+        ...(compareTabId
+          ? [
+              {
+                id: compareTabId,
+                seq: compareSeq,
+                title: `Compare (${uniqueTargets.length} DB)`,
+                pinned: false,
+                isRunning: true,
+                activeSubView: 'results' as const,
+                result: null,
+              },
+            ]
+          : []),
+      ];
+
+      const activeFocusResultId = compareTabId ?? targetTabSpecs[0].resultTabId;
+
+      set((s) => {
+        const nextDisc = { ...s.disconnectedConnectionIds };
+        for (const u of uniqueTargets) {
+          delete nextDisc[u.connectionId];
+        }
+        return {
+          disconnectedConnectionIds: nextDisc,
+          fkPeek: null,
+          tabs: s.tabs.map((t) =>
+            t.id === tab.id
+              ? {
+                  ...t,
+                  isRunning: true,
+                  resultsHidden: false,
+                  resultTabs: placeholderTabs,
+                  activeResultTabId: activeFocusResultId,
+                  nextResultSeq: seqCursor,
+                }
+              : t
+          ),
+        };
+      });
+
+      const api = getApi();
+      const outcomes: MultiDbTargetOutcome[] = await Promise.all(
+        targetTabSpecs.map(async (ts, idx): Promise<MultiDbTargetOutcome> => {
+          const ephemeralTabId = `${tab.id}::multidb::${idx}::${Date.now()}`;
+          try {
+            const res = await api.query.execute({
+              tabId: ephemeralTabId,
+              connectionId: ts.spec.connectionId,
+              database: ts.spec.database || undefined,
+              sql: sqlToRun,
+              selectionStartLine,
+              rowLimit: tab.rowLimit,
+            });
+            const errMsg = res.messages.find((m) => m.level === 'error');
+            const hasErrors = Boolean(errMsg);
+            const subView: 'results' | 'messages' =
+              hasErrors || res.resultSets.length === 0 ? 'messages' : 'results';
+
+            set((s) => ({
+              tabs: s.tabs.map((t) => {
+                if (t.id !== tab.id) return t;
+                return {
+                  ...t,
+                  resultTabs: (t.resultTabs ?? []).map((rt) =>
+                    rt.id === ts.resultTabId
+                      ? { ...rt, isRunning: false, result: res, activeSubView: subView }
+                      : rt
+                  ),
+                };
+              }),
+            }));
+
+            return {
+              targetKey: `${ts.spec.connectionId}::${ts.spec.database}`,
+              label: ts.label,
+              connectionId: ts.spec.connectionId,
+              connectionName: ts.conn?.name ?? ts.spec.connectionId,
+              database: ts.spec.database,
+              dialect: ts.conn?.dialect ?? 'mssql',
+              environment: ts.conn?.environment,
+              elapsedMs: res.totalElapsedMs,
+              affectedRows: res.totalAffectedRows,
+              resultSet: res.resultSets[0] ?? null,
+              error: errMsg?.text,
+            };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const errResult: QueryExecutionResult = {
+              resultSets: [],
+              messages: [
+                {
+                  level: 'error',
+                  text: msg,
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+              totalAffectedRows: 0,
+              totalElapsedMs: 0,
+              hasOpenTransaction: false,
+            };
+
+            set((s) => ({
+              tabs: s.tabs.map((t) => {
+                if (t.id !== tab.id) return t;
+                return {
+                  ...t,
+                  resultTabs: (t.resultTabs ?? []).map((rt) =>
+                    rt.id === ts.resultTabId
+                      ? {
+                          ...rt,
+                          isRunning: false,
+                          result: errResult,
+                          activeSubView: 'messages' as const,
+                        }
+                      : rt
+                  ),
+                };
+              }),
+            }));
+
+            return {
+              targetKey: `${ts.spec.connectionId}::${ts.spec.database}`,
+              label: ts.label,
+              connectionId: ts.spec.connectionId,
+              connectionName: ts.conn?.name ?? ts.spec.connectionId,
+              database: ts.spec.database,
+              dialect: ts.conn?.dialect ?? 'mssql',
+              environment: ts.conn?.environment,
+              elapsedMs: 0,
+              affectedRows: 0,
+              resultSet: null,
+              error: msg,
+            };
+          } finally {
+            try {
+              await api.query.closeTabSession(ephemeralTabId);
+            } catch {
+              // Ignore teardown error
+            }
+          }
+        })
+      );
+
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tab.id) return t;
+          const nextResultTabs = (t.resultTabs ?? []).map((rt) =>
+            rt.id === compareTabId
+              ? {
+                  ...rt,
+                  isRunning: false,
+                  multiDbComparison: {
+                    outcomes,
+                    sqlSnippet: sqlToRun,
+                  },
+                }
+              : rt
+          );
+          const firstFinished =
+            nextResultTabs.find((rt) => rt.id === targetTabSpecs[0].resultTabId)?.result ??
+            t.result;
+          return {
+            ...t,
+            isRunning: false,
+            resultsHidden: false,
+            resultTabs: nextResultTabs,
+            result: firstFinished,
+          };
+        }),
+      }));
     },
 
     async cancelActiveQuery(): Promise<void> {

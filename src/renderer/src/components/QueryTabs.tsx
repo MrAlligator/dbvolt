@@ -262,8 +262,7 @@ export function QueryTabs(): React.JSX.Element {
                     ? confirmPendingTxTargetChange()
                     : closeTab(activeDialogTab.id, { forceRollback: true }))
                 }
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                style={{ backgroundColor: '#e11d48' }}
+                className="dbvolt-btn-danger rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {isRetarget ? t.rollbackAndSwitch : t.rollbackAndClose}
               </button>
@@ -335,8 +334,7 @@ export function QueryTabs(): React.JSX.Element {
                     forceRollback: true,
                   })
                 }
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                style={{ backgroundColor: '#e11d48' }}
+                className="dbvolt-btn-danger rounded-lg px-3 py-1.5 text-xs font-semibold"
               >
                 {t.discardAndCloseBtn}
               </button>
@@ -345,11 +343,7 @@ export function QueryTabs(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => void saveAndCloseTab(pendingUnsavedTab.id)}
-                  className="flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-95"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="dbvolt-btn-primary flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>{t.saveAndCloseBtn}</span>
@@ -446,8 +440,7 @@ export function QueryTabs(): React.JSX.Element {
                   dismissAppCloseConfirm();
                   void window.dbvolt?.windowControls?.close();
                 }}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                style={{ backgroundColor: '#e11d48' }}
+                className="dbvolt-btn-danger rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {t.discardAndExitBtn}
               </button>

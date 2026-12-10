@@ -3552,11 +3552,7 @@ export function ObjectExplorer(): React.JSX.Element {
             <button
               type="button"
               onClick={() => openConnectionModal(null)}
-              className="mt-4 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-primary mt-4 rounded-lg px-3.5 py-1.5 text-xs font-semibold"
             >
               {t.addConnectionBtn}
             </button>
@@ -3761,11 +3757,7 @@ export function ObjectExplorer(): React.JSX.Element {
               <button
                 type="submit"
                 disabled={!promptInput.trim()}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
+                className="dbvolt-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
               >
                 {promptModal.submitLabel || t.objPreviewAndApply}
               </button>

@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatResultSetCsv,
+  formatResultSetExcelXml,
   formatResultSetJson,
+  formatResultSetMarkdown,
+  formatResultSetSqlInsert,
 } from '../../src/shared/export-formatters';
+import { isMutatingSqlStatement } from '../../src/renderer/src/components/MultiDbRunPopover';
+import { buildFormattedExportPayload } from '../../src/renderer/src/components/ResultExportMenu';
 import type { BatchResultSet } from '../../src/shared/types';
 
 const sampleResult: BatchResultSet = {
@@ -49,5 +54,59 @@ describe('export-formatters', () => {
         snowflake: '42',
       },
     ]);
+  });
+
+  it('formats Excel SpreadsheetML (.xls), SQL INSERT INTO statements, and Markdown tables cleanly', () => {
+    const simpleSet: BatchResultSet = {
+      index: 0,
+      columns: [
+        { name: 'id', dataType: 'int' },
+        { name: 'name', dataType: 'nvarchar' },
+        { name: 'active', dataType: 'bit' },
+      ],
+      rows: [
+        [1, "O'Reilly", true],
+        [2, null, false],
+      ],
+      truncated: false,
+      elapsedMs: 3,
+    };
+
+    const excelXml = formatResultSetExcelXml(simpleSet, 'UsersSheet');
+    expect(excelXml).toContain('<Worksheet ss:Name="UsersSheet">');
+    expect(excelXml).toContain('<Data ss:Type="Number">1</Data>');
+    expect(excelXml).toContain('<Data ss:Type="String">O&apos;Reilly</Data>');
+
+    const sqlMssql = formatResultSetSqlInsert(simpleSet, {
+      dialect: 'mssql',
+      tableName: 'dbo.users',
+    });
+    expect(sqlMssql).toContain('INSERT INTO [dbo].[users] ([id], [name], [active]) VALUES');
+    expect(sqlMssql).toContain("(1, 'O''Reilly', 1)");
+    expect(sqlMssql).toContain('(2, NULL, 0);');
+
+    const md = formatResultSetMarkdown(simpleSet);
+    expect(md).toContain('| id | name | active |');
+    expect(md).toContain("| 1 | O'Reilly | true |");
+    expect(md).toContain('| 2 | NULL | false |');
+  });
+
+  it('builds 5-format export payloads and detects mutating SQL statements ignoring comments/literals', () => {
+    const csvDownload = buildFormattedExportPayload(sampleResult, 'csv', {
+      baseFilename: 'users report',
+    });
+    expect(csvDownload.filename).toBe('users_report.csv');
+    expect(csvDownload.content.startsWith('\uFEFF')).toBe(true);
+
+    const csvClipboard = buildFormattedExportPayload(sampleResult, 'csv', {
+      baseFilename: 'users report',
+      forClipboard: true,
+    });
+    expect(csvClipboard.content.startsWith('\uFEFF')).toBe(false);
+
+    expect(isMutatingSqlStatement('SELECT * FROM users -- DELETE FROM users')).toBe(false);
+    expect(isMutatingSqlStatement("SELECT 'DROP TABLE users' AS note")).toBe(false);
+    expect(isMutatingSqlStatement('UPDATE users SET active = 1 WHERE id = 5')).toBe(true);
+    expect(isMutatingSqlStatement('ALTER TABLE users ADD phone VARCHAR(20)')).toBe(true);
   });
 });

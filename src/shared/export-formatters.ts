@@ -1,4 +1,4 @@
-import type { BatchResultSet, CellValue, ColumnMeta } from './types';
+import type { BatchResultSet, CellValue, ColumnMeta, DbDialect } from './types';
 
 function escapeCsvField(raw: string): string {
   if (/[",\r\n]/.test(raw)) {
@@ -14,12 +14,16 @@ function cellToCsvString(val: CellValue): string {
   return escapeCsvField(String(val));
 }
 
-export function formatResultSetCsv(result: BatchResultSet): string {
+export function formatResultSetCsv(
+  result: BatchResultSet,
+  opts?: { includeBom?: boolean }
+): string {
   const header = result.columns.map((c) => escapeCsvField(c.name)).join(',');
   const lines = result.rows.map((row) =>
     result.columns.map((_, idx) => cellToCsvString(row[idx] ?? null)).join(',')
   );
-  return [header, ...lines].join('\n');
+  const body = [header, ...lines].join('\n');
+  return opts?.includeBom ? `\uFEFF${body}` : body;
 }
 
 export function disambiguateColumnKeys(columns: ColumnMeta[]): string[] {
@@ -42,4 +46,170 @@ export function formatResultSetJson(result: BatchResultSet): string {
     return record;
   });
   return JSON.stringify(objects, null, 2);
+}
+
+function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function sanitizeExcelSheetName(name: string): string {
+  const cleaned = name.replace(/[\\/?*[\]:]/g, '_').trim();
+  return (cleaned || 'Results').slice(0, 31);
+}
+
+export function formatResultSetExcelXml(
+  result: BatchResultSet,
+  sheetName = 'Results'
+): string {
+  const safeSheet = escapeXml(sanitizeExcelSheetName(sheetName));
+  const headerCells = result.columns
+    .map(
+      (col) =>
+        `<Cell ss:StyleID="sHeader"><Data ss:Type="String">${escapeXml(col.name)}</Data></Cell>`
+    )
+    .join('');
+
+  const dataRows = result.rows
+    .map((row) => {
+      const cells = result.columns
+        .map((col, idx) => {
+          const val = row[idx] ?? null;
+          if (val === null || val === undefined) {
+            return '<Cell ss:StyleID="sNull"><Data ss:Type="String"></Data></Cell>';
+          }
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            return `<Cell><Data ss:Type="Number">${val}</Data></Cell>`;
+          }
+          if (typeof val === 'boolean') {
+            return `<Cell><Data ss:Type="Boolean">${val ? 1 : 0}</Data></Cell>`;
+          }
+          const lowerType = (col.dataType || '').toLowerCase();
+          if (
+            typeof val === 'string' &&
+            /^-?\d+(?:\.\d+)?$/.test(val) &&
+            val.length <= 15 &&
+            /^(int|smallint|tinyint|decimal|numeric|float|double|real|money)/.test(lowerType)
+          ) {
+            return `<Cell><Data ss:Type="Number">${val}</Data></Cell>`;
+          }
+          return `<Cell><Data ss:Type="String">${escapeXml(String(val))}</Data></Cell>`;
+        })
+        .join('');
+      return `<Row>${cells}</Row>`;
+    })
+    .join('\n      ');
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<?mso-application progid="Excel.Sheet"?>',
+    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"',
+    ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">',
+    '  <Styles>',
+    '    <Style ss:ID="sHeader"><Font ss:Bold="1"/></Style>',
+    '    <Style ss:ID="sNull"><Font ss:Italic="1" ss:Color="#888888"/></Style>',
+    '  </Styles>',
+    `  <Worksheet ss:Name="${safeSheet}">`,
+    '    <Table>',
+    `      <Row>${headerCells}</Row>`,
+    dataRows ? `      ${dataRows}` : '',
+    '    </Table>',
+    '  </Worksheet>',
+    '</Workbook>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function quoteSqlIdent(dialect: DbDialect, ident: string): string {
+  const clean = ident.trim();
+  if (dialect === 'mssql') {
+    return `[${clean.replace(/\]/g, ']]')}]`;
+  }
+  if (dialect === 'mysql') {
+    return `\`${clean.replace(/`/g, '``')}\``;
+  }
+  return `"${clean.replace(/"/g, '""')}"`;
+}
+
+function quoteTablePath(dialect: DbDialect, rawPath: string): string {
+  const parts = rawPath
+    .split('.')
+    .map((p) => p.trim().replace(/^\[|\]$/g, '').replace(/^"|"$/g, '').replace(/^`|`$/g, ''))
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return quoteSqlIdent(dialect, 'export_table');
+  }
+  return parts.map((p) => quoteSqlIdent(dialect, p)).join('.');
+}
+
+function formatSqlValueLiteral(val: CellValue, dialect: DbDialect): string {
+  if (val === null || val === undefined) {
+    return 'NULL';
+  }
+  if (typeof val === 'boolean') {
+    if (dialect === 'postgres') return val ? 'TRUE' : 'FALSE';
+    return val ? '1' : '0';
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return String(val);
+  }
+  const str = String(val);
+  return `'${str.replace(/'/g, "''")}'`;
+}
+
+export function formatResultSetSqlInsert(
+  result: BatchResultSet,
+  opts?: { dialect?: DbDialect; tableName?: string; batchSize?: number }
+): string {
+  const dialect: DbDialect = opts?.dialect ?? 'mssql';
+  const rawTable =
+    opts?.tableName ||
+    (result.sourceTable
+      ? `${result.sourceTable.schema}.${result.sourceTable.table}`
+      : 'exported_rows');
+  const targetTable = quoteTablePath(dialect, rawTable);
+  const colList = result.columns.map((c) => quoteSqlIdent(dialect, c.name)).join(', ');
+
+  if (result.rows.length === 0) {
+    return `-- 0 rows to insert into ${targetTable}`;
+  }
+
+  const batchSize = Math.max(1, opts?.batchSize ?? 250);
+  const blocks: string[] = [];
+
+  for (let offset = 0; offset < result.rows.length; offset += batchSize) {
+    const chunk = result.rows.slice(offset, offset + batchSize);
+    const tupleLines = chunk.map((row) => {
+      const vals = result.columns
+        .map((_, idx) => formatSqlValueLiteral(row[idx] ?? null, dialect))
+        .join(', ');
+      return `  (${vals})`;
+    });
+    blocks.push(
+      `INSERT INTO ${targetTable} (${colList}) VALUES\n${tupleLines.join(',\n')};`
+    );
+  }
+
+  return blocks.join('\n\n');
+}
+
+function escapeMdCell(val: CellValue): string {
+  if (val === null || val === undefined) return 'NULL';
+  return String(val).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+export function formatResultSetMarkdown(result: BatchResultSet): string {
+  if (result.columns.length === 0) return '';
+  const headers = `| ${result.columns.map((c) => escapeMdCell(c.name)).join(' | ')} |`;
+  const divider = `| ${result.columns.map(() => '---').join(' | ')} |`;
+  const lines = result.rows.map(
+    (row) =>
+      `| ${result.columns.map((_, idx) => escapeMdCell(row[idx] ?? null)).join(' | ')} |`
+  );
+  return [headers, divider, ...lines].join('\n');
 }

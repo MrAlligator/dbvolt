@@ -361,11 +361,7 @@ export function ObjectDefinitionEditor({
               type="button"
               disabled={!draftDdl.trim()}
               onClick={handlePreviewSave}
-              className="flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-primary flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>{t.objPreviewAndApply}</span>

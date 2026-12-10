@@ -61,11 +61,7 @@ export function ForeignKeyPopover(): React.JSX.Element | null {
           <button
             type="button"
             onClick={() => void openForeignKeyInNewTab()}
-            className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-opacity hover:opacity-90"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
+            className="dbvolt-btn-primary flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
           >
             <ExternalLink className="h-3 w-3" />
             {t.openInTab}

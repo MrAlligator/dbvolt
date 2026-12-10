@@ -785,11 +785,7 @@ export function LinkedServerModal({
             <button
               type="submit"
               disabled={!canSubmit}
-              className="flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+              className="dbvolt-btn-primary flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold disabled:opacity-40"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{submitting ? t.linkedCreatingBtn : t.linkedCreateBtn}</span>

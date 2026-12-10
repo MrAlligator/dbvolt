@@ -9,40 +9,27 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
   BookOpen,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Download,
   ExternalLink,
+  GitCompareArrows,
   Loader2,
   Pin,
   TerminalSquare,
   X,
 } from 'lucide-react';
-import {
-  formatResultSetCsv,
-  formatResultSetJson,
-} from '../../../shared/export-formatters';
-import type { BatchResultSet, CellValue } from '../../../shared/types';
+import type { BatchResultSet, CellValue, DbDialect } from '../../../shared/types';
 import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { MultiDbCompareView } from './MultiDbCompareView';
+import { ResultExportMenu } from './ResultExportMenu';
 import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
-
-function triggerDownload(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 interface SingleStackedGridProps {
   resultSet: BatchResultSet;
   connectionId: string | null;
   database: string | null;
+  dialect: DbDialect;
   totalGrids: number;
   onDismiss: () => void;
   t: TranslationDictionary;
@@ -54,17 +41,18 @@ function SingleStackedGrid({
   resultSet,
   connectionId,
   database,
+  dialect,
   totalGrids,
   onDismiss,
   t,
 }: SingleStackedGridProps): React.JSX.Element {
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const fontScale = useWorkspaceStore((s) => s.fontScale);
 
   const [collapsed, setCollapsed] = useState(false);
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
-  const [copiedKind, setCopiedKind] = useState<'csv' | 'json' | null>(null);
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
 
@@ -157,17 +145,13 @@ function SingleStackedGrid({
     rowVirtualizer.measure();
   }, [rowHeight, rowVirtualizer]);
 
-  const handleCopy = async (kind: 'csv' | 'json'): Promise<void> => {
-    const content =
-      kind === 'csv' ? formatResultSetCsv(resultSet) : formatResultSetJson(resultSet);
-    await navigator.clipboard.writeText(content);
-    setCopiedKind(kind);
-    setTimeout(() => setCopiedKind(null), 1500);
-  };
-
   const labelTable = resultSet.sourceTable
     ? `${resultSet.sourceTable.schema}.${resultSet.sourceTable.table}`
     : `${t.resultsTab} #${resultSet.index + 1}`;
+
+  const exportBaseName = resultSet.sourceTable
+    ? resultSet.sourceTable.table
+    : `result_${resultSet.index + 1}`;
 
   const gridMaxHeight = totalGrids > 1 ? '280px' : '100%';
   const totalMinWidth = Math.max(resultSet.columns.length * 176 + 56, 480);
@@ -219,64 +203,26 @@ function SingleStackedGrid({
         </button>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => void handleCopy('csv')}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {copiedKind === 'csv' ? (
-              <Check className="h-3 w-3" style={{ color: 'var(--status-ok)' }} />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleCopy('json')}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {copiedKind === 'json' ? (
-              <Check className="h-3 w-3" style={{ color: 'var(--status-ok)' }} />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-            JSON
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              triggerDownload(
-                `result-${resultSet.index + 1}.csv`,
-                formatResultSetCsv(resultSet),
-                'text/csv;charset=utf-8'
-              )
+          <ResultExportMenu
+            resultSet={resultSet}
+            baseFilename={exportBaseName}
+            dialect={dialect}
+            tableName={
+              resultSet.sourceTable
+                ? `${resultSet.sourceTable.schema}.${resultSet.sourceTable.table}`
+                : undefined
             }
-            aria-label={`Export ${labelTable} as CSV`}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Download className="h-3 w-3" />
-            .csv
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              triggerDownload(
-                `result-${resultSet.index + 1}.json`,
-                formatResultSetJson(resultSet),
-                'application/json;charset=utf-8'
-              )
+            sheetName={exportBaseName}
+            t={t}
+            onOpenSqlInTab={(sqlText) =>
+              openNewTab({
+                title: `insert_${exportBaseName}.sql`,
+                connectionId,
+                database,
+                sql: sqlText,
+              })
             }
-            aria-label={`Export ${labelTable} as JSON`}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Download className="h-3 w-3" />
-            .json
-          </button>
+          />
 
           {totalGrids > 1 && (
             <button
@@ -415,6 +361,7 @@ function SingleStackedGrid({
 export function StackedResultsPane(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const connections = useWorkspaceStore((s) => s.connections);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
   const language = useWorkspaceStore((s) => s.language);
 
@@ -434,11 +381,14 @@ export function StackedResultsPane(): React.JSX.Element {
     return <div className="flex-1" />;
   }
 
+  const activeConn = connections.find((c) => c.id === activeTab.connectionId) ?? null;
+  const activeDialect: DbDialect = activeConn?.dialect ?? 'mssql';
   const resultTabs = activeTab.resultTabs ?? [];
   const activeResultEntry =
     resultTabs.find((rt) => rt.id === activeTab.activeResultTabId) ??
     resultTabs[resultTabs.length - 1] ??
     null;
+  const multiDbComparison = activeResultEntry?.multiDbComparison ?? null;
   const result = activeResultEntry ? activeResultEntry.result : activeTab.result;
   const effectiveSubView = activeResultEntry
     ? activeResultEntry.activeSubView
@@ -490,7 +440,14 @@ export function StackedResultsPane(): React.JSX.Element {
                       onClick={() => setActiveResultTab(activeTab.id, rt.id)}
                       className="flex items-center gap-1.5 font-medium"
                     >
-                      {rt.isRunning && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {rt.isRunning ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : rt.multiDbComparison ? (
+                        <GitCompareArrows
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: 'var(--accent-text)' }}
+                        />
+                      ) : null}
                       <span className="max-w-36 truncate">{rt.title}</span>
                     </button>
 
@@ -529,7 +486,7 @@ export function StackedResultsPane(): React.JSX.Element {
             </div>
           )}
 
-          {resultTabs.length > 0 && (
+          {resultTabs.length > 0 && !multiDbComparison && (
             <span
               className="h-4 w-px shrink-0"
               style={{ backgroundColor: 'var(--border-hairline)' }}
@@ -537,49 +494,51 @@ export function StackedResultsPane(): React.JSX.Element {
           )}
 
           {/* Soft segmented pill switcher: Results | Messages */}
-          <div
-            className="flex shrink-0 items-center gap-1 rounded-lg p-0.5"
-            style={{ backgroundColor: 'var(--bg-control)' }}
-            role="tablist"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveSubView === 'results'}
-              onClick={() => setTabSubView(activeTab.id, 'results')}
-              className="rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor:
-                  effectiveSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
-                color:
-                  effectiveSubView === 'results'
-                    ? 'var(--text-primary)'
-                    : 'var(--text-muted)',
-              }}
+          {!multiDbComparison && (
+            <div
+              className="flex shrink-0 items-center gap-1 rounded-lg p-0.5"
+              style={{ backgroundColor: 'var(--bg-control)' }}
+              role="tablist"
             >
-              {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveSubView === 'messages'}
-              onClick={() => setTabSubView(activeTab.id, 'messages')}
-              className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor:
-                  effectiveSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
-                color:
-                  errorCount > 0
-                    ? 'var(--status-err)'
-                    : effectiveSubView === 'messages'
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveSubView === 'results'}
+                onClick={() => setTabSubView(activeTab.id, 'results')}
+                className="rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
+                style={{
+                  backgroundColor:
+                    effectiveSubView === 'results' ? 'var(--bg-popover)' : 'transparent',
+                  color:
+                    effectiveSubView === 'results'
                       ? 'var(--text-primary)'
                       : 'var(--text-muted)',
-              }}
-            >
-              {t.messagesTab} {result ? `(${result.messages.length})` : ''}
-            </button>
-          </div>
+                }}
+              >
+                {t.resultsTab} {result ? `(${result.resultSets.length})` : ''}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveSubView === 'messages'}
+                onClick={() => setTabSubView(activeTab.id, 'messages')}
+                className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium transition-colors"
+                style={{
+                  backgroundColor:
+                    effectiveSubView === 'messages' ? 'var(--bg-popover)' : 'transparent',
+                  color:
+                    errorCount > 0
+                      ? 'var(--status-err)'
+                      : effectiveSubView === 'messages'
+                        ? 'var(--text-primary)'
+                        : 'var(--text-muted)',
+                }}
+              >
+                {t.messagesTab} {result ? `(${result.messages.length})` : ''}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3 text-xs font-mono-tabular">
@@ -626,6 +585,8 @@ export function StackedResultsPane(): React.JSX.Element {
             }
             rowCount={8}
           />
+        ) : multiDbComparison ? (
+          <MultiDbCompareView outcomes={multiDbComparison.outcomes} t={t} />
         ) : !result ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs">
             <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
@@ -644,6 +605,7 @@ export function StackedResultsPane(): React.JSX.Element {
                   resultSet={rs}
                   connectionId={activeTab.connectionId}
                   database={activeTab.database}
+                  dialect={activeDialect}
                   totalGrids={result.resultSets.length}
                   onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                   t={t}

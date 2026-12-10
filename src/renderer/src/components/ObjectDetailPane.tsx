@@ -539,8 +539,7 @@ export function ObjectDetailPane({ tab }: { tab: WorkspaceTab }): React.JSX.Elem
                   setObjectTabDirty(tab.id, false);
                   setObjectTabSection(tab.id, dest);
                 }}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                style={{ backgroundColor: '#e11d48' }}
+                className="dbvolt-btn-danger rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {t.discardAndSwitchBtn}
               </button>
