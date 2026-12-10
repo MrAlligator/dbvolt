@@ -327,12 +327,15 @@ export interface WorkspaceState {
     explicitRange?: { from: number; to: number };
     cursorOffset?: number;
     inNewResultTab?: boolean;
+    overrideSql?: string;
+    overrideTitle?: string;
   }): Promise<void>;
   runMultiTargetQuery(opts: {
     targets: MultiDbTargetSpec[];
     mode?: 'smart' | 'all';
     explicitRange?: { from: number; to: number };
     cursorOffset?: number;
+    overrideSql?: string;
   }): Promise<void>;
   cancelActiveQuery(): Promise<void>;
   closeTab(
@@ -1629,7 +1632,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             ? tab.selection
             : null;
 
-      if (explicitRange) {
+      if (opts?.overrideSql && opts.overrideSql.trim().length > 0) {
+        sqlToRun = opts.overrideSql;
+      } else if (explicitRange) {
         const slice = tab.sql.slice(explicitRange.from, explicitRange.to);
         if (slice.trim().length > 0) {
           sqlToRun = slice;
@@ -1682,7 +1687,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         ? Math.max(tab.nextResultSeq ?? 1, existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1)
         : activeEntry.seq;
       const targetResultTabId = shouldCreateNewResultTab ? nextResultTabId() : activeEntry.id;
-      const targetTitle = inferResultTabTitle(nextSeq, sqlToRun);
+      const targetTitle = opts?.overrideTitle || inferResultTabTitle(nextSeq, sqlToRun);
 
       const stagedResultTabs: QueryResultTabItem[] = shouldCreateNewResultTab
         ? [
@@ -1826,7 +1831,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             ? tab.selection
             : null;
 
-      if (explicitRange) {
+      if (opts?.overrideSql && opts.overrideSql.trim().length > 0) {
+        sqlToRun = opts.overrideSql;
+      } else if (explicitRange) {
         const slice = tab.sql.slice(explicitRange.from, explicitRange.to);
         if (slice.trim().length > 0) {
           sqlToRun = slice;

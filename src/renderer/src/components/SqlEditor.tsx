@@ -52,6 +52,11 @@ import {
   findStatementAtOffset,
   type SqlStatementRange,
 } from '../../../shared/sql-statements';
+import {
+  toggleSqlLineComments,
+  uppercaseSqlKeywords,
+  wrapSqlAsCountQuery,
+} from '../../../shared/sql-to-code';
 import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import {
@@ -68,6 +73,7 @@ import {
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { MultiDbRunPopover } from './MultiDbRunPopover';
+import { SqlEditorContextMenu } from './SqlEditorContextMenu';
 
 const DIALECT_DOT: Record<DbDialect, string> = {
   mssql: '#60a5fa',
@@ -354,6 +360,8 @@ export function SqlEditor(): React.JSX.Element {
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const triggerPrimarySave = useWorkspaceStore((s) => s.triggerPrimarySave);
+  const openNewTab = useWorkspaceStore((s) => s.openNewTab);
+  const openSaveToVaultModal = useWorkspaceStore((s) => s.openSaveToVaultModal);
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
@@ -362,6 +370,24 @@ export function SqlEditor(): React.JSX.Element {
   const [multiTargetsByTab, setMultiTargetsByTab] = useState<Record<string, MultiDbTargetSpec[]>>(
     {}
   );
+  const [ctxMenu, setCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    from: number;
+    to: number;
+    hasSelection: boolean;
+    targetSql: string;
+  }>({
+    open: false,
+    x: 0,
+    y: 0,
+    from: 0,
+    to: 0,
+    hasSelection: false,
+    targetSql: '',
+  });
+  const [copiedCodeToast, setCopiedCodeToast] = useState<string | null>(null);
   const [liveDiagnostics, setLiveDiagnostics] = useState<SqlDiagnostic[]>([]);
   const [diagCycleIdx, setDiagCycleIdx] = useState(0);
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
@@ -506,6 +532,53 @@ export function SqlEditor(): React.JSX.Element {
 
   const formatRef = useRef(formatEditorSql);
   formatRef.current = formatEditorSql;
+
+  const toggleEditorLineComments = useCallback((explicitRange?: { from: number; to: number }) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const doc = view.state.doc;
+    const sel = explicitRange ?? view.state.selection.main;
+    const startLine = doc.lineAt(sel.from);
+    const endLine = doc.lineAt(sel.to > sel.from ? Math.max(sel.from, sel.to - 1) : sel.to);
+    const blockFrom = startLine.from;
+    const blockTo = endLine.to;
+    const original = doc.sliceString(blockFrom, blockTo);
+    const toggled = toggleSqlLineComments(original);
+    if (toggled !== original) {
+      view.dispatch({
+        changes: { from: blockFrom, to: blockTo, insert: toggled },
+        selection:
+          sel.to > sel.from
+            ? { anchor: blockFrom, head: blockFrom + toggled.length }
+            : { anchor: Math.min(blockFrom + toggled.length, sel.from + (toggled.length - original.length)) },
+      });
+    }
+    view.focus();
+  }, []);
+
+  const toggleCommentRef = useRef(toggleEditorLineComments);
+  toggleCommentRef.current = toggleEditorLineComments;
+
+  const transformRangeWith = useCallback(
+    (range: { from: number; to: number }, fn: (sqlText: string) => string) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const docLen = view.state.doc.length;
+      const from = Math.max(0, Math.min(range.from, docLen));
+      const to = Math.max(from, Math.min(range.to, docLen));
+      if (to <= from) return;
+      const original = view.state.doc.sliceString(from, to);
+      const next = fn(original);
+      if (next !== original) {
+        view.dispatch({
+          changes: { from, to, insert: next },
+          selection: { anchor: from, head: from + next.length },
+        });
+      }
+      view.focus();
+    },
+    []
+  );
 
   const executeFromEditor = useCallback(
     (
@@ -906,6 +979,13 @@ export function SqlEditor(): React.JSX.Element {
               return true;
             },
           },
+          {
+            key: 'Mod-/',
+            run: () => {
+              toggleCommentRef.current();
+              return true;
+            },
+          },
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -939,6 +1019,43 @@ export function SqlEditor(): React.JSX.Element {
         }),
         createSqlCompletionSoftSpaceExtension(),
         EditorView.domEventHandlers({
+          contextmenu(event, view) {
+            event.preventDefault();
+            const docText = view.state.doc.toString();
+            const sel = view.state.selection.main;
+            if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
+              setCtxMenu({
+                open: true,
+                x: event.clientX,
+                y: event.clientY,
+                from: sel.from,
+                to: sel.to,
+                hasSelection: true,
+                targetSql: docText.slice(sel.from, sel.to),
+              });
+              return true;
+            }
+
+            const clickedPos =
+              view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? sel.head;
+            if (clickedPos !== sel.head) {
+              view.dispatch({ selection: { anchor: clickedPos } });
+            }
+            const stmts = extractSqlStatementsWithRanges(docText, activeDialectRef.current);
+            const hit = findStatementAtOffset(stmts, clickedPos, docText);
+            const from = hit ? hit.from : 0;
+            const to = hit ? hit.to : docText.length;
+            setCtxMenu({
+              open: true,
+              x: event.clientX,
+              y: event.clientY,
+              from,
+              to,
+              hasSelection: false,
+              targetSql: docText.slice(from, to),
+            });
+            return true;
+          },
           paste(event, view) {
             const store = getWorkspaceStore().getState();
             if (!store.autoFormatSql) return false;
@@ -1600,6 +1717,117 @@ export function SqlEditor(): React.JSX.Element {
       </div>
 
       <div ref={containerRef} className="min-h-0 flex-1 overflow-auto pt-1" />
+
+      {copiedCodeToast && (
+        <div
+          role="status"
+          className="dbvolt-pane-enter pointer-events-none fixed right-5 bottom-5 z-[120] flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium shadow-xl"
+          style={{
+            backgroundColor: 'var(--bg-popover)',
+            border: '1px solid var(--btn-run-border)',
+            color: 'var(--btn-run-fg)',
+          }}
+        >
+          <Check className="h-3.5 w-3.5" />
+          <span>{copiedCodeToast}</span>
+        </div>
+      )}
+
+      <SqlEditorContextMenu
+        open={ctxMenu.open}
+        x={ctxMenu.x}
+        y={ctxMenu.y}
+        hasSelection={ctxMenu.hasSelection}
+        canRun={!activeTab.isRunning && Boolean(activeTab.connectionId)}
+        targetSql={ctxMenu.targetSql}
+        t={t}
+        onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
+        onRunSmart={() => executeFromEditor('smart')}
+        onRunInNewResultTab={() => executeFromEditor('smart', undefined, { inNewResultTab: true })}
+        onRunMultiDb={toggleMultiDbPopover}
+        onRunRowCount={() => {
+          const countSql = wrapSqlAsCountQuery(ctxMenu.targetSql);
+          if (!countSql) return;
+          void getWorkspaceStore().getState().runActiveQuery({
+            inNewResultTab: true,
+            overrideSql: countSql,
+            overrideTitle: 'COUNT(*)',
+          });
+        }}
+        onCut={() => {
+          const view = viewRef.current;
+          if (!view || !ctxMenu.hasSelection) return;
+          void navigator.clipboard.writeText(ctxMenu.targetSql).catch(() => undefined);
+          view.dispatch({
+            changes: { from: ctxMenu.from, to: ctxMenu.to, insert: '' },
+            selection: { anchor: ctxMenu.from },
+          });
+          view.focus();
+        }}
+        onCopyRaw={() => {
+          void navigator.clipboard.writeText(ctxMenu.targetSql).catch(() => undefined);
+          viewRef.current?.focus();
+        }}
+        onCopyAsCode={(target, generated) => {
+          void navigator.clipboard.writeText(generated).catch(() => undefined);
+          setCopiedCodeToast(`${t.editorCtxCopiedCodeToast} (${target.toUpperCase()})`);
+          setTimeout(() => setCopiedCodeToast(null), 1800);
+          viewRef.current?.focus();
+        }}
+        onPaste={() => {
+          void navigator.clipboard
+            .readText()
+            .then((clip) => {
+              const view = viewRef.current;
+              if (!view || !clip) return;
+              const sel = view.state.selection.main;
+              const store = getWorkspaceStore().getState();
+              const toInsert =
+                store.autoFormatSql &&
+                /\b(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER)\b/i.test(clip) &&
+                clip.trim().split(/\s+/).length >= 4
+                  ? formatSql(clip, {
+                      style: store.sqlFormatStyle,
+                      dialect: activeDialectRef.current,
+                    })
+                  : clip;
+              view.dispatch({
+                changes: { from: sel.from, to: sel.to, insert: toInsert },
+                selection: { anchor: sel.from + toInsert.length },
+              });
+              view.focus();
+            })
+            .catch(() => undefined);
+        }}
+        onFormat={() => formatEditorSql()}
+        onToggleComment={() =>
+          toggleEditorLineComments(
+            ctxMenu.hasSelection ? { from: ctxMenu.from, to: ctxMenu.to } : undefined
+          )
+        }
+        onUppercaseKeywords={() =>
+          transformRangeWith({ from: ctxMenu.from, to: ctxMenu.to }, uppercaseSqlKeywords)
+        }
+        onOpenInNewTab={() => {
+          openNewTab({
+            connectionId: activeTab.connectionId,
+            database: effectiveDb || activeTab.database,
+            sql: `${ctxMenu.targetSql.trim()}\n`,
+          });
+        }}
+        onSaveToVault={() => {
+          if (ctxMenu.hasSelection && ctxMenu.targetSql.trim() !== activeTab.sql.trim()) {
+            const newId = openNewTab({
+              connectionId: activeTab.connectionId,
+              database: effectiveDb || activeTab.database,
+              sql: `${ctxMenu.targetSql.trim()}\n`,
+            });
+            openSaveToVaultModal(newId);
+          } else {
+            openSaveToVaultModal(activeTab.id);
+          }
+        }}
+      />
 
       <MultiDbRunPopover
         open={multiDbOpen}

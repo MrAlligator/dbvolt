@@ -499,6 +499,26 @@ export interface TranslationDictionary {
   exportFormatSqlInsert: string;
   exportFormatMarkdown: string;
   openSqlInsertInTab: string;
+
+  // SQL Editor Right-Click Context Menu & Query Builder Copy
+  editorCtxCountRows: string;
+  editorCtxCut: string;
+  editorCtxCopy: string;
+  editorCtxPaste: string;
+  editorCtxCopyAsCodeMenu: string;
+  editorCtxCodeLaravel: string;
+  editorCtxCodeCi3: string;
+  editorCtxCodeCi4: string;
+  editorCtxCodeKnex: string;
+  editorCtxCodePdo: string;
+  editorCtxCodePrisma: string;
+  editorCtxCodeOneLine: string;
+  editorCtxFormatSelection: string;
+  editorCtxToggleComment: string;
+  editorCtxUppercaseKeywords: string;
+  editorCtxOpenSelectionInTab: string;
+  editorCtxSaveSelectionToVault: string;
+  editorCtxCopiedCodeToast: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1012,6 +1032,25 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     exportFormatSqlInsert: 'SQL INSERT Script (.sql)',
     exportFormatMarkdown: 'Markdown Table (.md)',
     openSqlInsertInTab: 'Open SQL INSERT in Query Tab',
+
+    editorCtxCountRows: 'Count Rows (SELECT COUNT(*))',
+    editorCtxCut: 'Cut',
+    editorCtxCopy: 'Copy SQL',
+    editorCtxPaste: 'Paste',
+    editorCtxCopyAsCodeMenu: 'Copy as Query Builder / Code',
+    editorCtxCodeLaravel: 'Laravel Query Builder (DB::table)',
+    editorCtxCodeCi3: 'CodeIgniter 3 ($this->db)',
+    editorCtxCodeCi4: 'CodeIgniter 4 ($db->table)',
+    editorCtxCodeKnex: 'Knex.js / TypeScript (db())',
+    editorCtxCodePdo: 'PHP PDO Prepared ($pdo->prepare)',
+    editorCtxCodePrisma: 'Prisma Raw ($queryRaw)',
+    editorCtxCodeOneLine: 'Single-Line Compact SQL',
+    editorCtxFormatSelection: 'Format Selection',
+    editorCtxToggleComment: 'Toggle Comment (--)',
+    editorCtxUppercaseKeywords: 'Uppercase SQL Keywords',
+    editorCtxOpenSelectionInTab: 'Open Selection in New Tab',
+    editorCtxSaveSelectionToVault: 'Save Selection to Query Vault...',
+    editorCtxCopiedCodeToast: 'Copied to clipboard',
   },
 
   id: {
@@ -1526,6 +1565,25 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     exportFormatSqlInsert: 'Skrip SQL INSERT (.sql)',
     exportFormatMarkdown: 'Tabel Markdown (.md)',
     openSqlInsertInTab: 'Buka SQL INSERT di Tab Kueri',
+
+    editorCtxCountRows: 'Hitung Jumlah Baris (SELECT COUNT(*))',
+    editorCtxCut: 'Potong (Cut)',
+    editorCtxCopy: 'Salin SQL',
+    editorCtxPaste: 'Tempel (Paste)',
+    editorCtxCopyAsCodeMenu: 'Salin ke Query Builder / Kode',
+    editorCtxCodeLaravel: 'Laravel Query Builder (DB::table)',
+    editorCtxCodeCi3: 'CodeIgniter 3 ($this->db)',
+    editorCtxCodeCi4: 'CodeIgniter 4 ($db->table)',
+    editorCtxCodeKnex: 'Knex.js / TypeScript (db())',
+    editorCtxCodePdo: 'PHP PDO Prepared ($pdo->prepare)',
+    editorCtxCodePrisma: 'Prisma Raw ($queryRaw)',
+    editorCtxCodeOneLine: 'SQL Satu Baris (Ringkas)',
+    editorCtxFormatSelection: 'Format Blok Seleksi',
+    editorCtxToggleComment: 'Komentar Baris (--)',
+    editorCtxUppercaseKeywords: 'Kapitalkan Kata Kunci SQL',
+    editorCtxOpenSelectionInTab: 'Buka Seleksi di Tab Baru',
+    editorCtxSaveSelectionToVault: 'Simpan Seleksi ke Query Vault...',
+    editorCtxCopiedCodeToast: 'Kode disalin ke clipboard',
   },
 };
 
