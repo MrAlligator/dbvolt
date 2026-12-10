@@ -93,6 +93,12 @@ export function App(): React.JSX.Element {
         return;
       }
 
+      if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        store.formatActiveTabSql();
+        return;
+      }
+
       if (mod && !e.shiftKey && (e.key === 'r' || e.key === 'R')) {
         const currentTab = store.tabs.find((tab) => tab.id === store.activeTabId);
         if (currentTab && (!currentTab.tabType || currentTab.tabType === 'query') && currentTab.result) {

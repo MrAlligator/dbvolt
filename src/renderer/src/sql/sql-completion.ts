@@ -4,6 +4,10 @@ import type {
   CompletionResult,
   CompletionSource,
 } from '@codemirror/autocomplete';
+import {
+  extractSqlStatementsWithRanges,
+  findStatementAtOffset,
+} from '../../../shared/sql-statements';
 import type {
   DatabaseSchemaBundle,
   DbDialect,
@@ -12,6 +16,7 @@ import type {
 
 export interface SqlCompletionItem {
   label: string;
+  apply?: string;
   type: 'database' | 'schema' | 'table' | 'view' | 'column' | 'function' | 'keyword';
   detail?: string;
   boost: number;
@@ -21,6 +26,7 @@ export interface SqlCompletionEnvironment {
   dialect?: DbDialect;
   availableDatabases?: string[];
   bundlesByDb?: Record<string, DatabaseSchemaBundle>;
+  autoAlias?: boolean;
 }
 
 export interface SmartSqlCompletionConfig extends SqlCompletionEnvironment {
@@ -64,6 +70,141 @@ const RESERVED_ALIAS_STOPWORDS = new Set([
   'AS',
   'WITH',
 ]);
+
+const RESERVED_GENERATED_ALIASES = new Set([
+  ...RESERVED_ALIAS_STOPWORDS,
+  'IN',
+  'IS',
+  'BY',
+  'OR',
+  'TO',
+  'IF',
+  'DO',
+  'NO',
+  'AT',
+  'OF',
+  'SELECT',
+  'FROM',
+  'AND',
+  'NOT',
+  'NULL',
+  'END',
+  'TOP',
+  'ALL',
+  'ANY',
+  'USE',
+  'FOR',
+  'INTO',
+  'CASE',
+  'WHEN',
+  'THEN',
+  'ELSE',
+]);
+
+export function generateTableAlias(
+  rawTableName: string,
+  usedAliases?: ReadonlySet<string>
+): string {
+  const bare = stripIdentQuotes(rawTableName).split('.').pop() || rawTableName;
+  // Strip common Hungarian table/view prefixes like tbl_, tbv_, vw_, or tbvSales -> Sales
+  let cleaned = bare.replace(/^(?:tbl_|tbv_|vw_|v_|t_)/i, '');
+  const camelPrefix = /^(?:tbl|tbv|vw)([A-Z].*)$/.exec(cleaned);
+  if (camelPrefix) {
+    cleaned = camelPrefix[1];
+  }
+
+  // Split into words by snake_case or camelCase/PascalCase boundaries
+  const words = cleaned
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+
+  if (words.length === 0) {
+    return 't';
+  }
+
+  const usedLower = new Set<string>();
+  if (usedAliases) {
+    for (const a of usedAliases) {
+      usedLower.add(a.toLowerCase());
+    }
+  }
+
+  const isReserved = (cand: string): boolean =>
+    RESERVED_GENERATED_ALIASES.has(cand.toUpperCase());
+  const isAvailable = (cand: string): boolean =>
+    Boolean(cand) && !isReserved(cand) && !usedLower.has(cand.toLowerCase());
+
+  // 1. Primary acronym (1st letter of each word, or 1st letter for single word)
+  const primary =
+    words.length > 1
+      ? words.map((w) => w[0].toLowerCase()).join('')
+      : words[0][0].toLowerCase();
+
+  if (isAvailable(primary)) {
+    return primary;
+  }
+
+  // 2. For single-word names (e.g. "units" when "u" is taken, or "assets" when "a" is taken),
+  // try 2-letter prefix ("un", "as")
+  let baseForNumber = primary;
+  if (words.length === 1 && words[0].length >= 2) {
+    const twoChar = words[0].slice(0, 2).toLowerCase();
+    if (isAvailable(twoChar)) {
+      return twoChar;
+    }
+    baseForNumber = twoChar;
+  }
+
+  // 3. Numeric suffix disambiguation (e.g. "on2", "as2", "mr2")
+  let seq = 2;
+  while (usedLower.has(`${baseForNumber}${seq}`.toLowerCase())) {
+    seq++;
+  }
+  return `${baseForNumber}${seq}`;
+}
+
+function collectExplicitAliasesInStatement(fullSql: string, cursorPos: number, dialect?: DbDialect): Set<string> {
+  const stmts = extractSqlStatementsWithRanges(fullSql, dialect ?? 'mssql');
+  const activeStmt = findStatementAtOffset(stmts, cursorPos, fullSql);
+  const scopeSql = activeStmt ? activeStmt.sql : fullSql;
+
+  const used = new Set<string>();
+  const refRegex = new RegExp(
+    `\\b(?:FROM|JOIN|APPLY)\\s+(?:${IDENT_SEGMENT})(?:\\s*\\.\\s*(?:${IDENT_SEGMENT})?)*\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_$]*)`,
+    'gi'
+  );
+  let m: RegExpExecArray | null;
+  while ((m = refRegex.exec(scopeSql)) !== null) {
+    const candidate = m[1];
+    if (candidate && !RESERVED_ALIAS_STOPWORDS.has(candidate.toUpperCase())) {
+      used.add(candidate.toLowerCase());
+    }
+  }
+  return used;
+}
+
+function shouldAttachTableAlias(
+  fullSql: string,
+  beforeTokenIdx: number,
+  cursorPos: number,
+  env?: SqlCompletionEnvironment
+): boolean {
+  if (env?.autoAlias === false) {
+    return false;
+  }
+  const prevKw = detectPrevKeyword(fullSql.slice(0, beforeTokenIdx));
+  if (prevKw !== 'FROM' && prevKw !== 'JOIN' && prevKw !== 'APPLY') {
+    return false;
+  }
+  // Do not attach a duplicate alias if an alias word already sits on the same line right after cursor
+  const after = fullSql.slice(cursorPos);
+  const nextSameLineWord = /^[ \t]+([A-Za-z_][A-Za-z0-9_$]*)/.exec(after);
+  if (nextSameLineWord && !RESERVED_ALIAS_STOPWORDS.has(nextSameLineWord[1].toUpperCase())) {
+    return false;
+  }
+  return true;
+}
 
 const CORE_SQL_KEYWORDS = [
   'SELECT',
@@ -352,6 +493,35 @@ export function computeSqlCompletions(
   const items: SqlCompletionItem[] = [];
   const bundleLookup = buildBundleLookup(bundle, env?.bundlesByDb);
   const dialect = env?.dialect;
+  const attachAlias = shouldAttachTableAlias(fullSql, token.beforeTokenIdx, cursorPos, env);
+  const usedAliases = attachAlias
+    ? collectExplicitAliasesInStatement(fullSql, cursorPos, dialect)
+    : undefined;
+
+  const buildObjectItem = (
+    label: string,
+    obj: SchemaBundleObject,
+    baseDetail: string,
+    boost: number
+  ): SqlCompletionItem => {
+    const kind = mapObjectKind(obj.kind);
+    if (attachAlias && (kind === 'table' || kind === 'view')) {
+      const alias = generateTableAlias(obj.name, usedAliases);
+      return {
+        label,
+        apply: `${label} ${alias}`,
+        type: kind,
+        detail: `${baseDetail} → ${alias}`,
+        boost,
+      };
+    }
+    return {
+      label,
+      type: kind,
+      detail: baseDetail,
+      boost,
+    };
+  };
 
   // 1. Cross-database 2-dot reference: db.schema.<word> or SQL Server db..<word>
   if (token.dbQualifier !== null && token.schemaQualifier !== null) {
@@ -370,12 +540,14 @@ export function computeSqlCompletions(
       }
       const score = scoreMatch(obj.name.toLowerCase(), queryLower, 88);
       if (score !== null) {
-        items.push({
-          label: obj.name,
-          type: mapObjectKind(obj.kind),
-          detail: `${targetBundle.database}.${obj.schema || targetBundle.defaultSchema} · ${obj.kind}`,
-          boost: queryLower ? score : 95 - idx * 0.001,
-        });
+        items.push(
+          buildObjectItem(
+            obj.name,
+            obj,
+            `${targetBundle.database}.${obj.schema || targetBundle.defaultSchema} · ${obj.kind}`,
+            queryLower ? score : 95 - idx * 0.001
+          )
+        );
       }
     }
     return items.sort((a, b) => b.boost - a.boost);
@@ -419,12 +591,14 @@ export function computeSqlCompletions(
         const obj = schemaObjects[idx];
         const score = scoreMatch(obj.name.toLowerCase(), queryLower, 85);
         if (score !== null) {
-          items.push({
-            label: obj.name,
-            type: mapObjectKind(obj.kind),
-            detail: `${obj.schema} · ${obj.kind}`,
-            boost: queryLower ? score : 92 - idx * 0.001,
-          });
+          items.push(
+            buildObjectItem(
+              obj.name,
+              obj,
+              `${obj.schema} · ${obj.kind}`,
+              queryLower ? score : 92 - idx * 0.001
+            )
+          );
         }
       }
       return items.sort((a, b) => b.boost - a.boost);
@@ -440,12 +614,14 @@ export function computeSqlCompletions(
           const obj = crossDbBundle.objects[idx];
           const score = scoreMatch(obj.name.toLowerCase(), queryLower, 88);
           if (score !== null) {
-            items.push({
-              label: obj.name,
-              type: mapObjectKind(obj.kind),
-              detail: `${crossDbBundle.database} · ${obj.kind}`,
-              boost: queryLower ? score : 95 - idx * 0.001,
-            });
+            items.push(
+              buildObjectItem(
+                obj.name,
+                obj,
+                `${crossDbBundle.database} · ${obj.kind}`,
+                queryLower ? score : 95 - idx * 0.001
+              )
+            );
           }
         }
       } else {
@@ -464,12 +640,14 @@ export function computeSqlCompletions(
             scoreMatch(qualifiedLabel.toLowerCase(), queryLower, 85);
 
           if (score !== null) {
-            items.push({
-              label: qualifiedLabel,
-              type: mapObjectKind(obj.kind),
-              detail: `${crossDbBundle.database}.${schemaName} · ${obj.kind}`,
-              boost: queryLower ? score : 94 - idx * 0.001,
-            });
+            items.push(
+              buildObjectItem(
+                qualifiedLabel,
+                obj,
+                `${crossDbBundle.database}.${schemaName} · ${obj.kind}`,
+                queryLower ? score : 94 - idx * 0.001
+              )
+            );
           }
         }
 
@@ -543,12 +721,7 @@ export function computeSqlCompletions(
         scoreMatch(displayLabel.toLowerCase(), queryLower, baseBoost - 4);
 
       if (nameScore !== null) {
-        items.push({
-          label: displayLabel,
-          type: mapObjectKind(obj.kind),
-          detail: `${obj.schema} · ${obj.kind}`,
-          boost: nameScore,
-        });
+        items.push(buildObjectItem(displayLabel, obj, `${obj.schema} · ${obj.kind}`, nameScore));
       }
     }
 
@@ -750,6 +923,7 @@ export function createSmartSqlCompletionSource(
 
     const options: Completion[] = suggestions.map((s) => ({
       label: s.label,
+      ...(s.apply ? { apply: s.apply } : {}),
       type: TYPE_TO_CM_CLASS[s.type],
       detail: s.detail,
       boost: s.boost,

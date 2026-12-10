@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   computeSqlCompletions,
   createSmartSqlCompletionSource,
+  generateTableAlias,
 } from '../../src/renderer/src/sql/sql-completion';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
@@ -258,5 +259,32 @@ describe('cross-database SQL autocomplete (e.g. SELECT * FROM asset_db.)', () =>
     expect(ensureBundle).toHaveBeenCalledWith('asset_db');
     expect(result).not.toBeNull();
     expect(result!.options.map((o) => o.label)).toContain('dbo.assets');
+  });
+
+  it('generates smart non-colliding table aliases (users -> u, meeting_rooms -> mr) and applies them in FROM/JOIN completions', async () => {
+    expect(generateTableAlias('users')).toBe('u');
+    expect(generateTableAlias('meeting_rooms')).toBe('mr');
+    expect(generateTableAlias('tbvSalesDetail')).toBe('sd');
+    // Avoids SQL reserved keywords like ON
+    expect(generateTableAlias('order_notes')).not.toBe('on');
+    // Avoids collision with an already-used alias in the same query
+    expect(generateTableAlias('units', new Set(['u']))).toBe('un');
+
+    const sqlFrom = 'SELECT * FROM meet';
+    const items = computeSqlCompletions(sqlFrom, sqlFrom.length, emeetingBundle);
+    const mrItem = items.find((i) => i.label === 'meeting_rooms')!;
+    expect(mrItem.apply).toBe('meeting_rooms mr');
+
+    // Join with an existing alias "a" on assetuser disambiguates second "a..." table automatically
+    const sqlJoin = 'SELECT * FROM assetuser a JOIN asset_db.dbo.asset';
+    const joinItems = computeSqlCompletions(sqlJoin, sqlJoin.length, emeetingBundle, crossDbContext);
+    const assetsItem = joinItems.find((i) => i.label === 'assets')!;
+    expect(assetsItem.apply).toBe('assets as2');
+
+    // Can be disabled via autoAlias: false
+    const disabledItems = computeSqlCompletions(sqlFrom, sqlFrom.length, emeetingBundle, {
+      autoAlias: false,
+    });
+    expect(disabledItems.find((i) => i.label === 'meeting_rooms')?.apply).toBeUndefined();
   });
 });

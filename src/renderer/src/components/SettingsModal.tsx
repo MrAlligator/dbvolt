@@ -315,7 +315,13 @@ export function SettingsModal(): React.JSX.Element | null {
                 Ctrl+O / Ctrl+S
               </kbd>
             </div>
-            <div className="col-span-2 flex items-center justify-between">
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutFormatSql}</span>
+              <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                Ctrl+Shift+F
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between">
               <span style={{ color: 'var(--text-secondary)' }}>{t.shortcutZoom}</span>
               <kbd className="rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl + = / - / 0

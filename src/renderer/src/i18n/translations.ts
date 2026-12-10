@@ -327,6 +327,19 @@ export interface TranslationDictionary {
   closeResultsBtn: string;
   showResultsBtn: string;
   dismissResultSetTooltip: string;
+  formatSqlBtn: string;
+  formatStyleSection: string;
+  formatStyleStandard: string;
+  formatStyleStandardDesc: string;
+  formatStyleCompact: string;
+  formatStyleCompactDesc: string;
+  formatStyleRiver: string;
+  formatStyleRiverDesc: string;
+  autoFormatSqlToggle: string;
+  autoFormatSqlHint: string;
+  autoAliasToggle: string;
+  autoAliasHint: string;
+  shortcutFormatSql: string;
   cancelQuery: string;
   selectConnectionPlaceholder: string;
   selectDatabasePlaceholder: string;
@@ -748,6 +761,19 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     closeResultsBtn: 'Close Results Panel',
     showResultsBtn: 'Show Results',
     dismissResultSetTooltip: 'Dismiss this result set',
+    formatSqlBtn: 'Format',
+    formatStyleSection: 'SQL Formatting Style',
+    formatStyleStandard: 'Standard Clean',
+    formatStyleStandardDesc: 'Stacked columns, indented ON / AND clauses',
+    formatStyleCompact: 'Compact Inline',
+    formatStyleCompactDesc: 'Each major clause kept on one concise line',
+    formatStyleRiver: 'Aligned River',
+    formatStyleRiverDesc: 'Right-aligned SELECT / FROM / WHERE river column',
+    autoFormatSqlToggle: 'Auto-Format SQL',
+    autoFormatSqlHint: 'Automatically format on semicolon (;), paste, and Run',
+    autoAliasToggle: 'Auto Table Alias',
+    autoAliasHint: 'Expand FROM / JOIN completions with smart alias (users → users u)',
+    shortcutFormatSql: 'Format SQL script or selection',
     cancelQuery: 'Cancel',
     selectConnectionPlaceholder: 'No Connection',
     selectDatabasePlaceholder: 'Database',
@@ -1170,6 +1196,19 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     closeResultsBtn: 'Tutup Panel Hasil',
     showResultsBtn: 'Tampilkan Hasil',
     dismissResultSetTooltip: 'Tutup tabel hasil ini',
+    formatSqlBtn: 'Format',
+    formatStyleSection: 'Gaya Format SQL',
+    formatStyleStandard: 'Standar Rapi',
+    formatStyleStandardDesc: 'Kolom tersusun rapi ke bawah dengan indentasi ON / AND',
+    formatStyleCompact: 'Ringkas Satu Baris',
+    formatStyleCompactDesc: 'Setiap klausa utama diringkas dalam satu baris',
+    formatStyleRiver: 'Rata Kanan (River)',
+    formatStyleRiverDesc: 'Kata kunci SELECT / FROM / WHERE sejajar vertikal',
+    autoFormatSqlToggle: 'Format Otomatis (Auto-Format)',
+    autoFormatSqlHint: 'Otomatis merapikan saat ketik titik koma (;), tempel, atau Jalankan',
+    autoAliasToggle: 'Auto-Alias Tabel',
+    autoAliasHint: 'Sisipkan alias otomatis pada FROM / JOIN (users → users u)',
+    shortcutFormatSql: 'Format skrip SQL atau seleksi',
     cancelQuery: 'Hentikan',
     selectConnectionPlaceholder: 'Pilih Koneksi',
     selectDatabasePlaceholder: 'Database',

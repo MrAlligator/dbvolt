@@ -1,6 +1,7 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
+import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
 import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
@@ -96,6 +97,9 @@ export interface WorkspaceState {
   theme: UiTheme;
   language: UiLanguage;
   fontScale: UiFontScale;
+  sqlFormatStyle: SqlFormatStyle;
+  autoFormatSql: boolean;
+  autoAliasTables: boolean;
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
   settingsOpen: boolean;
@@ -147,6 +151,10 @@ export interface WorkspaceState {
   zoomInFont(): void;
   zoomOutFont(): void;
   resetFontScale(): void;
+  setSqlFormatStyle(style: SqlFormatStyle): void;
+  setAutoFormatSql(enabled: boolean): void;
+  setAutoAliasTables(enabled: boolean): void;
+  formatActiveTabSql(): void;
   toggleSidebar(): void;
   setSidebarMode(mode: SidebarMode): void;
   setSettingsOpen(open: boolean): void;
@@ -323,11 +331,16 @@ const UI_PREFS_STORAGE_KEY = 'dbvolt:ui-preferences';
 const THEME_ORDER: UiTheme[] = ['midnight', 'ocean', 'daylight'];
 const FONT_SCALE_ORDER: UiFontScale[] = ['compact', 'default', 'large', 'xlarge'];
 
-function readSavedUiPreferences(): {
+interface SavedUiPreferences {
   theme: UiTheme;
   language: UiLanguage;
   fontScale: UiFontScale;
-} {
+  sqlFormatStyle: SqlFormatStyle;
+  autoFormatSql: boolean;
+  autoAliasTables: boolean;
+}
+
+function readSavedUiPreferences(): SavedUiPreferences {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
@@ -336,6 +349,9 @@ function readSavedUiPreferences(): {
           theme?: string;
           language?: string;
           fontScale?: string;
+          sqlFormatStyle?: string;
+          autoFormatSql?: boolean;
+          autoAliasTables?: boolean;
         };
         const theme: UiTheme =
           parsed.theme === 'ocean' || parsed.theme === 'daylight' || parsed.theme === 'midnight'
@@ -349,20 +365,39 @@ function readSavedUiPreferences(): {
           parsed.fontScale === 'xlarge'
             ? parsed.fontScale
             : 'default';
-        return { theme, language, fontScale };
+        const sqlFormatStyle: SqlFormatStyle =
+          parsed.sqlFormatStyle === 'compact' ||
+          parsed.sqlFormatStyle === 'river' ||
+          parsed.sqlFormatStyle === 'standard'
+            ? parsed.sqlFormatStyle
+            : 'standard';
+        const autoFormatSql = Boolean(parsed.autoFormatSql);
+        const autoAliasTables =
+          parsed.autoAliasTables === undefined ? true : Boolean(parsed.autoAliasTables);
+        return {
+          theme,
+          language,
+          fontScale,
+          sqlFormatStyle,
+          autoFormatSql,
+          autoAliasTables,
+        };
       }
     }
   } catch {
     // Ignore unavailable localStorage in headless test environments
   }
-  return { theme: 'midnight', language: 'en', fontScale: 'default' };
+  return {
+    theme: 'midnight',
+    language: 'en',
+    fontScale: 'default',
+    sqlFormatStyle: 'standard',
+    autoFormatSql: false,
+    autoAliasTables: true,
+  };
 }
 
-function saveUiPreferences(prefs: {
-  theme: UiTheme;
-  language: UiLanguage;
-  fontScale: UiFontScale;
-}): void {
+function saveUiPreferences(prefs: SavedUiPreferences): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
@@ -421,18 +456,44 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     }
   };
 
-  const initialPrefs = injectedApi
-    ? { theme: 'midnight' as UiTheme, language: 'en' as UiLanguage, fontScale: 'default' as UiFontScale }
+  const initialPrefs: SavedUiPreferences = injectedApi
+    ? {
+        theme: 'midnight',
+        language: 'en',
+        fontScale: 'default',
+        sqlFormatStyle: 'standard',
+        autoFormatSql: false,
+        autoAliasTables: true,
+      }
     : readSavedUiPreferences();
   if (!injectedApi) {
     applyDocumentTheme(initialPrefs.theme);
     applyDocumentFontScale(initialPrefs.fontScale);
   }
 
-  return createStore<WorkspaceState>((set, get) => ({
+  const persistCurrentUiPrefs = (patch: Partial<SavedUiPreferences>): void => {
+    const s = getSnapshot();
+    saveUiPreferences({
+      theme: patch.theme ?? s.theme,
+      language: patch.language ?? s.language,
+      fontScale: patch.fontScale ?? s.fontScale,
+      sqlFormatStyle: patch.sqlFormatStyle ?? s.sqlFormatStyle,
+      autoFormatSql: patch.autoFormatSql ?? s.autoFormatSql,
+      autoAliasTables: patch.autoAliasTables ?? s.autoAliasTables,
+    });
+  };
+
+  let getSnapshot!: () => WorkspaceState;
+
+  return createStore<WorkspaceState>((set, get) => {
+    getSnapshot = get;
+    return {
     theme: initialPrefs.theme,
     language: initialPrefs.language,
     fontScale: initialPrefs.fontScale,
+    sqlFormatStyle: initialPrefs.sqlFormatStyle,
+    autoFormatSql: initialPrefs.autoFormatSql,
+    autoAliasTables: initialPrefs.autoAliasTables,
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
     settingsOpen: false,
@@ -529,7 +590,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setTheme(theme: UiTheme): void {
       applyDocumentTheme(theme);
-      saveUiPreferences({ theme, language: get().language, fontScale: get().fontScale });
+      persistCurrentUiPrefs({ theme });
       set({ theme });
     },
 
@@ -540,13 +601,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setLanguage(language: UiLanguage): void {
-      saveUiPreferences({ theme: get().theme, language, fontScale: get().fontScale });
+      persistCurrentUiPrefs({ language });
       set({ language });
     },
 
     setFontScale(fontScale: UiFontScale): void {
       applyDocumentFontScale(fontScale);
-      saveUiPreferences({ theme: get().theme, language: get().language, fontScale });
+      persistCurrentUiPrefs({ fontScale });
       set({ fontScale });
     },
 
@@ -564,6 +625,54 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     resetFontScale(): void {
       get().setFontScale('default');
+    },
+
+    setSqlFormatStyle(sqlFormatStyle: SqlFormatStyle): void {
+      persistCurrentUiPrefs({ sqlFormatStyle });
+      set({ sqlFormatStyle });
+    },
+
+    setAutoFormatSql(autoFormatSql: boolean): void {
+      persistCurrentUiPrefs({ autoFormatSql });
+      set({ autoFormatSql });
+    },
+
+    setAutoAliasTables(autoAliasTables: boolean): void {
+      persistCurrentUiPrefs({ autoAliasTables });
+      set({ autoAliasTables });
+    },
+
+    formatActiveTabSql(): void {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      if (!tab || (tab.tabType && tab.tabType !== 'query') || !tab.sql.trim()) {
+        return;
+      }
+      const conn = state.connections.find((c) => c.id === tab.connectionId);
+      const dialect = conn?.dialect ?? 'mssql';
+
+      if (tab.selection && tab.selection.to > tab.selection.from) {
+        const selectedText = tab.sql.slice(tab.selection.from, tab.selection.to);
+        if (selectedText.trim()) {
+          const formattedSlice = formatSql(selectedText, {
+            style: state.sqlFormatStyle,
+            dialect,
+          });
+          const nextSql =
+            tab.sql.slice(0, tab.selection.from) +
+            formattedSlice +
+            tab.sql.slice(tab.selection.to);
+          if (nextSql !== tab.sql) {
+            state.updateTabSql(tab.id, nextSql);
+          }
+          return;
+        }
+      }
+
+      const formatted = formatSql(tab.sql, { style: state.sqlFormatStyle, dialect });
+      if (formatted !== tab.sql) {
+        state.updateTabSql(tab.id, formatted);
+      }
     },
 
     toggleSidebar(): void {
@@ -1767,7 +1876,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       set({ activeTabId: newId });
       await get().runActiveQuery();
     },
-  }));
+  };
+  });
 }
 
 let singletonStore: StoreApi<WorkspaceState> | null = null;

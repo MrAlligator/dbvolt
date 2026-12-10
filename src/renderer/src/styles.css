@@ -192,6 +192,53 @@ body,
   outline: none;
 }
 
+/* Connected Active SQL Statement Block Box (splits dynamically on semicolon ;) */
+.cm-line.cm-dbvolt-stmt-active {
+  background-color: rgba(99, 102, 241, 0.085) !important;
+  border-left: 2.5px solid var(--accent);
+  border-right: 1px solid rgba(99, 102, 241, 0.28);
+  margin-right: 8px;
+  padding-left: 7px !important;
+}
+
+html[data-theme="ocean"] .cm-line.cm-dbvolt-stmt-active {
+  background-color: rgba(14, 165, 233, 0.095) !important;
+  border-right-color: rgba(56, 189, 248, 0.28);
+}
+
+html[data-theme="daylight"] .cm-line.cm-dbvolt-stmt-active {
+  background-color: rgba(79, 70, 229, 0.065) !important;
+  border-right-color: rgba(79, 70, 229, 0.24);
+}
+
+.cm-line.cm-dbvolt-stmt-start {
+  border-top: 1px solid rgba(99, 102, 241, 0.32);
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
+}
+
+html[data-theme="ocean"] .cm-line.cm-dbvolt-stmt-start {
+  border-top-color: rgba(56, 189, 248, 0.32);
+}
+
+html[data-theme="daylight"] .cm-line.cm-dbvolt-stmt-start {
+  border-top-color: rgba(79, 70, 229, 0.28);
+}
+
+.cm-line.cm-dbvolt-stmt-end {
+  border-bottom: 1px solid rgba(99, 102, 241, 0.32);
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+html[data-theme="ocean"] .cm-line.cm-dbvolt-stmt-end {
+  border-bottom-color: rgba(56, 189, 248, 0.32);
+}
+
+html[data-theme="daylight"] .cm-line.cm-dbvolt-stmt-end {
+  border-bottom-color: rgba(79, 70, 229, 0.28);
+}
+
 /* Modern Floating Autocomplete Popover (replaces stiff default CodeMirror box) */
 .cm-tooltip.cm-tooltip-autocomplete {
   background-color: var(--bg-popover) !important;

@@ -1,27 +1,40 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { autocompletion } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { Compartment, EditorState, RangeSetBuilder, Transaction } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
   gutter,
   GutterMarker,
   highlightActiveLine,
   keymap,
   lineNumbers,
+  ViewPlugin,
+  type ViewUpdate,
 } from '@codemirror/view';
 import {
+  Check,
+  ChevronDown,
   Database,
   FastForward,
   PanelBottomOpen,
   Play,
   RefreshCw,
   Server,
+  Sparkles,
   Square,
 } from 'lucide-react';
+import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
 import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
@@ -106,6 +119,54 @@ class StatementPlayMarker extends GutterMarker {
   }
 }
 
+function buildActiveStatementBoxPlugin(getDialect: () => DbDialect) {
+  const computeDecos = (view: EditorView): DecorationSet => {
+    const builder = new RangeSetBuilder<Decoration>();
+    const docText = view.state.doc.toString();
+    if (!docText.trim()) {
+      return builder.finish();
+    }
+    const stmts = extractSqlStatementsWithRanges(docText, getDialect());
+    if (stmts.length === 0) {
+      return builder.finish();
+    }
+    const cursor = view.state.selection.main.head;
+    const hit = findStatementAtOffset(stmts, cursor, docText);
+    if (!hit) {
+      return builder.finish();
+    }
+
+    const startLine = Math.max(1, Math.min(hit.startLine, view.state.doc.lines));
+    const endLine = Math.max(startLine, Math.min(hit.endLine, view.state.doc.lines));
+
+    for (let ln = startLine; ln <= endLine; ln++) {
+      const classes = ['cm-dbvolt-stmt-active'];
+      if (ln === startLine) classes.push('cm-dbvolt-stmt-start');
+      if (ln === endLine) classes.push('cm-dbvolt-stmt-end');
+      const lineObj = view.state.doc.line(ln);
+      builder.add(lineObj.from, lineObj.from, Decoration.line({ class: classes.join(' ') }));
+    }
+    return builder.finish();
+  };
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = computeDecos(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+          this.decorations = computeDecos(update.view);
+        }
+      }
+    },
+    {
+      decorations: (v) => v.decorations,
+    }
+  );
+}
+
 export function SqlEditor(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
@@ -116,14 +177,22 @@ export function SqlEditor(): React.JSX.Element {
   const disconnectedConnectionIds = useWorkspaceStore((s) => s.disconnectedConnectionIds);
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
+  const sqlFormatStyle = useWorkspaceStore((s) => s.sqlFormatStyle);
+  const autoFormatSql = useWorkspaceStore((s) => s.autoFormatSql);
+  const autoAliasTables = useWorkspaceStore((s) => s.autoAliasTables);
 
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
   const setTabResultsHidden = useWorkspaceStore((s) => s.setTabResultsHidden);
+  const setSqlFormatStyle = useWorkspaceStore((s) => s.setSqlFormatStyle);
+  const setAutoFormatSql = useWorkspaceStore((s) => s.setAutoFormatSql);
+  const setAutoAliasTables = useWorkspaceStore((s) => s.setAutoAliasTables);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
-  const runActiveQuery = useWorkspaceStore((s) => s.runActiveQuery);
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
+
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const formatMenuRef = useRef<HTMLDivElement | null>(null);
 
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
@@ -142,6 +211,24 @@ export function SqlEditor(): React.JSX.Element {
   const isActiveConnDisconnected = Boolean(
     activeConn && disconnectedConnectionIds[activeConn.id]
   );
+
+  useEffect(() => {
+    if (!formatMenuOpen) return;
+    const onDown = (e: MouseEvent): void => {
+      if (formatMenuRef.current && !formatMenuRef.current.contains(e.target as Node)) {
+        setFormatMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setFormatMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [formatMenuOpen]);
 
   useEffect(() => {
     if (activeConn && !isActiveConnDisconnected && !databasesByConn[activeConn.id]) {
@@ -168,6 +255,45 @@ export function SqlEditor(): React.JSX.Element {
   activeDialectRef.current = activeConn?.dialect ?? 'mssql';
   tooltipRef.current = t.runThisStatementTooltip;
 
+  const formatEditorSql = useCallback((overrideStyle?: SqlFormatStyle) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const store = getWorkspaceStore().getState();
+    const style = overrideStyle ?? store.sqlFormatStyle;
+    const dialect = activeDialectRef.current;
+    const docText = view.state.doc.toString();
+    if (!docText.trim()) return;
+
+    const sel = view.state.selection.main;
+    if (sel.to > sel.from) {
+      const selectedSlice = docText.slice(sel.from, sel.to);
+      if (selectedSlice.trim()) {
+        const formattedSlice = formatSql(selectedSlice, { style, dialect });
+        if (formattedSlice !== selectedSlice) {
+          view.dispatch({
+            changes: { from: sel.from, to: sel.to, insert: formattedSlice },
+            selection: { anchor: sel.from, head: sel.from + formattedSlice.length },
+          });
+        }
+        view.focus();
+        return;
+      }
+    }
+
+    const formatted = formatSql(docText, { style, dialect });
+    if (formatted !== docText) {
+      const nextCursor = Math.min(sel.head, formatted.length);
+      view.dispatch({
+        changes: { from: 0, to: docText.length, insert: formatted },
+        selection: { anchor: nextCursor },
+      });
+    }
+    view.focus();
+  }, []);
+
+  const formatRef = useRef(formatEditorSql);
+  formatRef.current = formatEditorSql;
+
   const executeFromEditor = useCallback(
     (mode: 'smart' | 'all', explicitStmt?: SqlStatementRange) => {
       const view = viewRef.current;
@@ -190,8 +316,12 @@ export function SqlEditor(): React.JSX.Element {
         return;
       }
 
+      if (store.autoFormatSql && view && view.state.selection.main.empty) {
+        formatRef.current();
+      }
+
       if (mode === 'all') {
-        void store.runActiveQuery({ mode: 'all' });
+        void getWorkspaceStore().getState().runActiveQuery({ mode: 'all' });
         return;
       }
 
@@ -199,7 +329,7 @@ export function SqlEditor(): React.JSX.Element {
         const sel = view.state.selection.main;
         const docText = view.state.doc.toString();
         if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
-          void store.runActiveQuery({
+          void getWorkspaceStore().getState().runActiveQuery({
             mode: 'smart',
             explicitRange: { from: sel.from, to: sel.to },
           });
@@ -210,11 +340,10 @@ export function SqlEditor(): React.JSX.Element {
         if (stmts.length > 1) {
           const hit = findStatementAtOffset(stmts, sel.head, docText);
           if (hit) {
-            // Highlight/select the targeted statement so the user clearly sees which query is executing
             view.dispatch({
               selection: { anchor: hit.from, head: hit.to },
             });
-            void store.runActiveQuery({
+            void getWorkspaceStore().getState().runActiveQuery({
               mode: 'smart',
               explicitRange: { from: hit.from, to: hit.to },
             });
@@ -223,7 +352,7 @@ export function SqlEditor(): React.JSX.Element {
         }
       }
 
-      void store.runActiveQuery({ mode: 'smart' });
+      void getWorkspaceStore().getState().runActiveQuery({ mode: 'smart' });
     },
     []
   );
@@ -274,8 +403,10 @@ export function SqlEditor(): React.JSX.Element {
     const startState = EditorState.create({
       doc: activeTab.sql,
       extensions: [
+        indentUnit.of('  '),
         lineNumbers(),
         gutterCompartment.current.of(buildPlayGutterExtension()),
+        buildActiveStatementBoxPlugin(() => activeDialectRef.current),
         highlightActiveLine(),
         history(),
         bracketMatching(),
@@ -289,7 +420,7 @@ export function SqlEditor(): React.JSX.Element {
                 state.connections.find((item) => item.id === tab?.connectionId) ?? null;
 
               if (!conn) {
-                return { activeBundle: null };
+                return { activeBundle: null, autoAlias: state.autoAliasTables };
               }
 
               const currentDb =
@@ -312,6 +443,7 @@ export function SqlEditor(): React.JSX.Element {
                 dialect: conn.dialect,
                 availableDatabases: state.databasesByConn[conn.id] ?? [],
                 bundlesByDb,
+                autoAlias: state.autoAliasTables,
                 ensureDatabases:
                   conn.dialect === 'sqlite' || state.disconnectedConnectionIds[conn.id]
                     ? undefined
@@ -335,6 +467,25 @@ export function SqlEditor(): React.JSX.Element {
         ),
         themeCompartment.current.of(isDarkTheme ? oneDark : []),
         keymap.of([
+          {
+            key: 'Tab',
+            run: (view) => acceptCompletion(view) || (indentWithTab.run ? indentWithTab.run(view) : false),
+            shift: indentWithTab.shift,
+          },
+          {
+            key: 'Mod-Shift-f',
+            run: () => {
+              formatRef.current();
+              return true;
+            },
+          },
+          {
+            key: 'Shift-Alt-f',
+            run: () => {
+              formatRef.current();
+              return true;
+            },
+          },
           {
             key: 'F5',
             run: () => {
@@ -366,7 +517,58 @@ export function SqlEditor(): React.JSX.Element {
           ...defaultKeymap,
           ...historyKeymap,
         ]),
+        EditorView.inputHandler.of((view, from, to, text) => {
+          if (text === ';' && from === to && getWorkspaceStore().getState().autoFormatSql) {
+            // Insert ';' normally first, then auto-format the completed statement
+            queueMicrotask(() => {
+              const currView = viewRef.current;
+              if (!currView || currView !== view) return;
+              const store = getWorkspaceStore().getState();
+              if (!store.autoFormatSql) return;
+              const docText = currView.state.doc.toString();
+              const cursor = currView.state.selection.main.head;
+              const stmts = extractSqlStatementsWithRanges(docText, activeDialectRef.current);
+              const hit = findStatementAtOffset(stmts, Math.max(0, cursor - 1), docText);
+              if (hit && /\s/.test(hit.sql.trim())) {
+                const formatted = formatSql(hit.sql, {
+                  style: store.sqlFormatStyle,
+                  dialect: activeDialectRef.current,
+                });
+                if (formatted !== hit.sql) {
+                  currView.dispatch({
+                    changes: { from: hit.from, to: hit.to, insert: formatted },
+                    selection: { anchor: hit.from + formatted.length },
+                  });
+                }
+              }
+            });
+          }
+          return false;
+        }),
         EditorView.domEventHandlers({
+          paste(event, view) {
+            const store = getWorkspaceStore().getState();
+            if (!store.autoFormatSql) return false;
+            const clip = event.clipboardData?.getData('text/plain');
+            if (
+              !clip ||
+              !/\b(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER)\b/i.test(clip) ||
+              clip.trim().split(/\s+/).length < 4
+            ) {
+              return false;
+            }
+            event.preventDefault();
+            const formatted = formatSql(clip, {
+              style: store.sqlFormatStyle,
+              dialect: activeDialectRef.current,
+            });
+            const sel = view.state.selection.main;
+            view.dispatch({
+              changes: { from: sel.from, to: sel.to, insert: formatted },
+              selection: { anchor: sel.from + formatted.length },
+            });
+            return true;
+          },
           dragover(event) {
             if (event.dataTransfer?.types.includes(DBVOLT_DRAG_SQL_MIME)) {
               event.preventDefault();
@@ -454,8 +656,10 @@ export function SqlEditor(): React.JSX.Element {
     if (!view || !activeTab) return;
     const currentText = view.state.doc.toString();
     if (currentText !== activeTab.sql) {
+      const nextAnchor = Math.min(view.state.selection.main.head, activeTab.sql.length);
       view.dispatch({
         changes: { from: 0, to: currentText.length, insert: activeTab.sql },
+        selection: { anchor: nextAnchor },
         annotations: Transaction.remote.of(true),
       });
     }
@@ -526,6 +730,12 @@ export function SqlEditor(): React.JSX.Element {
       raw === 'none' ? null : (Number.parseInt(raw, 10) as RowLimitOption);
     updateTabRowLimit(activeTab.id, parsed);
   };
+
+  const formatStyleItems: Array<{ id: SqlFormatStyle; title: string; desc: string }> = [
+    { id: 'standard', title: t.formatStyleStandard, desc: t.formatStyleStandardDesc },
+    { id: 'compact', title: t.formatStyleCompact, desc: t.formatStyleCompactDesc },
+    { id: 'river', title: t.formatStyleRiver, desc: t.formatStyleRiverDesc },
+  ];
 
   return (
     <section className="flex h-full flex-col overflow-hidden" aria-label="SQL Query Editor">
@@ -650,6 +860,193 @@ export function SqlEditor(): React.JSX.Element {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* Split SQL Format Button + Style & Auto-Format Popover */}
+          <div ref={formatMenuRef} className="relative flex items-center">
+            <div
+              className="flex h-7 items-center overflow-hidden rounded-md"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => formatEditorSql()}
+                title={`${t.formatSqlBtn} (Ctrl+Shift+F)`}
+                className="flex h-full items-center gap-1 px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Sparkles
+                  className="h-3 w-3"
+                  style={{ color: autoFormatSql ? 'var(--status-ok)' : 'var(--accent-text)' }}
+                />
+                <span>{t.formatSqlBtn}</span>
+                {autoFormatSql && (
+                  <span
+                    className="rounded px-1 font-mono-tabular text-[9px] font-bold"
+                    style={{
+                      backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                      color: 'var(--status-ok)',
+                    }}
+                  >
+                    AUTO
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={formatMenuOpen}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setFormatMenuOpen((v) => !v)}
+                className="flex h-full items-center border-l px-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </div>
+
+            {formatMenuOpen && (
+              <div
+                role="menu"
+                className="absolute top-full right-0 z-50 mt-1.5 w-72 rounded-xl p-2 shadow-2xl"
+                style={{
+                  backgroundColor: 'var(--bg-popover)',
+                  border: '1px solid var(--border-popover)',
+                }}
+              >
+                <div
+                  className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t.formatStyleSection}
+                </div>
+
+                <div className="space-y-0.5">
+                  {formatStyleItems.map((item) => {
+                    const selected = sqlFormatStyle === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setSqlFormatStyle(item.id);
+                          formatEditorSql(item.id);
+                          setFormatMenuOpen(false);
+                        }}
+                        className="flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: selected ? 'var(--accent-soft)' : undefined,
+                        }}
+                      >
+                        <div>
+                          <div
+                            className="text-xs font-medium"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {item.title}
+                          </div>
+                          <div
+                            className="text-[10.5px] leading-snug"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {item.desc}
+                          </div>
+                        </div>
+                        {selected && (
+                          <Check
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                            style={{ color: 'var(--accent-text)' }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="my-1.5 h-px"
+                  style={{ backgroundColor: 'var(--border-hairline)' }}
+                />
+
+                {/* Auto-Format Switch */}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={autoFormatSql}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setAutoFormatSql(!autoFormatSql)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {t.autoFormatSqlToggle}
+                    </div>
+                    <div
+                      className="text-[10.5px] leading-snug"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {t.autoFormatSqlHint}
+                    </div>
+                  </div>
+                  <span
+                    className="relative inline-flex h-4 w-8 shrink-0 items-center rounded-full transition-colors"
+                    style={{
+                      backgroundColor: autoFormatSql ? 'var(--accent)' : 'var(--bg-hover)',
+                    }}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                        autoFormatSql ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {/* Auto-Alias Switch */}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={autoAliasTables}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setAutoAliasTables(!autoAliasTables)}
+                  className="mt-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {t.autoAliasToggle}
+                    </div>
+                    <div
+                      className="text-[10.5px] leading-snug"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {t.autoAliasHint}
+                    </div>
+                  </div>
+                  <span
+                    className="relative inline-flex h-4 w-8 shrink-0 items-center rounded-full transition-colors"
+                    style={{
+                      backgroundColor: autoAliasTables ? 'var(--accent)' : 'var(--bg-hover)',
+                    }}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                        autoAliasTables ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {activeTab.resultsHidden && activeTab.result && (
             <button
               type="button"

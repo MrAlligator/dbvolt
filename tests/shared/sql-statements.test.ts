@@ -64,4 +64,20 @@ describe('extractSqlStatementsWithRanges & findStatementAtOffset', () => {
     expect(hit?.sql).toBe('SELECT * FROM dbo.users');
     expect(hit?.startLine).toBe(3);
   });
+
+  it('keeps lines 1-3 as a single connected block until a semicolon is placed on line 2', () => {
+    const connected = ['SELECT *', 'FROM dbo.users u', 'WHERE u.is_active = 1'].join('\n');
+    const beforeSplit = extractSqlStatementsWithRanges(connected, 'mssql');
+    expect(beforeSplit).toHaveLength(1);
+    expect(beforeSplit[0].startLine).toBe(1);
+    expect(beforeSplit[0].endLine).toBe(3);
+
+    const splitAtLine2 = ['SELECT *', 'FROM dbo.users u;', 'SELECT * FROM dbo.roles r'].join('\n');
+    const afterSplit = extractSqlStatementsWithRanges(splitAtLine2, 'mssql');
+    expect(afterSplit).toHaveLength(2);
+    expect(afterSplit[0].startLine).toBe(1);
+    expect(afterSplit[0].endLine).toBe(2);
+    expect(afterSplit[1].startLine).toBe(3);
+    expect(afterSplit[1].endLine).toBe(3);
+  });
 });
