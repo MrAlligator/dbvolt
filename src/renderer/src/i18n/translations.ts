@@ -321,6 +321,12 @@ export interface TranslationDictionary {
   // SQL Editor Toolbar
   runQuery: string;
   runSelection: string;
+  runCurrentQuery: string;
+  runAllQueries: string;
+  runThisStatementTooltip: string;
+  closeResultsBtn: string;
+  showResultsBtn: string;
+  dismissResultSetTooltip: string;
   cancelQuery: string;
   selectConnectionPlaceholder: string;
   selectDatabasePlaceholder: string;
@@ -736,6 +742,12 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
 
     runQuery: 'Run',
     runSelection: 'Run Selection',
+    runCurrentQuery: 'Run Current',
+    runAllQueries: 'Run All',
+    runThisStatementTooltip: 'Execute this SQL statement',
+    closeResultsBtn: 'Close Results Panel',
+    showResultsBtn: 'Show Results',
+    dismissResultSetTooltip: 'Dismiss this result set',
     cancelQuery: 'Cancel',
     selectConnectionPlaceholder: 'No Connection',
     selectDatabasePlaceholder: 'Database',
@@ -1152,6 +1164,12 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
 
     runQuery: 'Jalankan',
     runSelection: 'Jalankan Seleksi',
+    runCurrentQuery: 'Jalankan Kueri Ini',
+    runAllQueries: 'Jalankan Semua',
+    runThisStatementTooltip: 'Jalankan pernyataan SQL ini',
+    closeResultsBtn: 'Tutup Panel Hasil',
+    showResultsBtn: 'Tampilkan Hasil',
+    dismissResultSetTooltip: 'Tutup tabel hasil ini',
     cancelQuery: 'Hentikan',
     selectConnectionPlaceholder: 'Pilih Koneksi',
     selectDatabasePlaceholder: 'Database',

@@ -484,4 +484,110 @@ describe('workspace-store', () => {
     expect(store.getState().savedQueries).toHaveLength(0);
     expect(store.getState().tabs.find((t) => t.id === reopenedId)?.savedQueryId).toBeNull();
   });
+
+  it('does not auto-open Record Inspector on grid row click unless openDrawer is explicitly requested', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    expect(store.getState().inspectorOpen).toBe(false);
+
+    store.getState().inspectGridRow({
+      columns: [{ name: 'username', dataType: 'varchar' }],
+      row: ['budi.santoso'],
+      rowIndex: 1,
+      tableLabel: 'users',
+    });
+
+    // Row data is recorded, but closed drawer stays closed!
+    expect(store.getState().inspectedRow?.row).toEqual(['budi.santoso']);
+    expect(store.getState().inspectorOpen).toBe(false);
+
+    // Explicit button click opens drawer
+    store.getState().inspectGridRow(
+      {
+        columns: [{ name: 'username', dataType: 'varchar' }],
+        row: ['siti.rahma'],
+        rowIndex: 2,
+        tableLabel: 'users',
+      },
+      { openDrawer: true }
+    );
+    expect(store.getState().inspectorOpen).toBe(true);
+  });
+
+  it('hides/closes results panel, dismisses individual stacked result sets, and auto-reopens results on next query run', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({ sql: 'SELECT 1; SELECT 2;' });
+
+    (harness.api.query.execute as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      resultSets: [
+        {
+          index: 0,
+          columns: [{ name: 'a', dataType: 'int' }],
+          rows: [[1]],
+          truncated: false,
+          elapsedMs: 3,
+        },
+        {
+          index: 1,
+          columns: [{ name: 'b', dataType: 'int' }],
+          rows: [[2]],
+          truncated: false,
+          elapsedMs: 4,
+        },
+      ],
+      messages: [],
+      totalAffectedRows: 0,
+      totalElapsedMs: 7,
+      hasOpenTransaction: false,
+    });
+
+    await store.getState().runActiveQuery({ mode: 'all' });
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.result?.resultSets).toHaveLength(2);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.resultsHidden).toBe(false);
+
+    // Dismiss first stacked result set -> keeps second result set open
+    store.getState().dismissTabResultSet(tabId, 0);
+    const remaining = store.getState().tabs.find((t) => t.id === tabId)?.result?.resultSets ?? [];
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].columns[0].name).toBe('b');
+
+    // Hide/close entire results pane -> sets resultsHidden = true, then running query reopens it
+    store.getState().setTabResultsHidden(tabId, true);
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.resultsHidden).toBe(true);
+
+    await store.getState().runActiveQuery({ mode: 'all' });
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.resultsHidden).toBe(false);
+  });
+
+  it('executes only the single SQL statement under the cursor in smart mode, and executes the full script in all mode', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const script = [
+      'SELECT * FROM dbo.users;',
+      '',
+      'SELECT * FROM dbo.roles;',
+      '',
+      'SELECT * FROM dbo.permissions;',
+    ].join('\n');
+
+    const tabId = store.getState().openNewTab({ sql: script });
+    const cursorInRoles = script.indexOf('dbo.roles');
+
+    await store.getState().runActiveQuery({
+      mode: 'smart',
+      cursorOffset: cursorInRoles,
+    });
+
+    expect(harness.executedRequests).toHaveLength(1);
+    expect(harness.executedRequests[0].sql).toBe('SELECT * FROM dbo.roles;');
+    expect(harness.executedRequests[0].selectionStartLine).toBe(3);
+
+    await store.getState().runActiveQuery({ mode: 'all' });
+    expect(harness.executedRequests).toHaveLength(2);
+    expect(harness.executedRequests[1].sql).toBe(script);
+  });
 });

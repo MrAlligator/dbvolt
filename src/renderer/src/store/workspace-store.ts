@@ -1,6 +1,10 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
+import {
+  extractSqlStatementsWithRanges,
+  findStatementAtOffset,
+} from '../../../shared/sql-statements';
 import type {
   BatchResultSet,
   CellValue,
@@ -61,9 +65,11 @@ export interface WorkspaceTab {
   isDirty: boolean;
   rowLimit: RowLimitOption;
   selection: { from: number; to: number } | null;
+  cursorOffset?: number;
   isRunning: boolean;
   hasOpenTransaction: boolean;
   result: QueryExecutionResult | null;
+  resultsHidden?: boolean;
   activeSubView: 'results' | 'messages';
   jumpToLine: { line: number; nonce: number } | null;
 }
@@ -201,7 +207,11 @@ export interface WorkspaceState {
   setObjectTabDirty(tabId: string, isDirty: boolean): void;
   setActiveTab(tabId: string): void;
   updateTabSql(tabId: string, sql: string): void;
-  updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void;
+  updateTabSelection(
+    tabId: string,
+    selection: { from: number; to: number } | null,
+    cursorOffset?: number
+  ): void;
   updateTabTarget(
     tabId: string,
     connectionId: string | null,
@@ -211,9 +221,15 @@ export interface WorkspaceState {
   confirmPendingTxTargetChange(): Promise<void>;
   updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void;
   setTabSubView(tabId: string, view: 'results' | 'messages'): void;
+  setTabResultsHidden(tabId: string, hidden: boolean): void;
+  dismissTabResultSet(tabId: string, resultSetIndex: number): void;
   jumpEditorToLine(tabId: string, line: number): void;
 
-  runActiveQuery(): Promise<void>;
+  runActiveQuery(opts?: {
+    mode?: 'smart' | 'all';
+    explicitRange?: { from: number; to: number };
+    cursorOffset?: number;
+  }): Promise<void>;
   cancelActiveQuery(): Promise<void>;
   closeTab(
     tabId: string,
@@ -242,7 +258,7 @@ export interface WorkspaceState {
     autoExecute?: boolean;
   }): Promise<void>;
 
-  inspectGridRow(info: InspectedRowState): void;
+  inspectGridRow(info: InspectedRowState, opts?: { openDrawer?: boolean }): void;
   closeInspector(): void;
 
   openForeignKeyPeek(args: {
@@ -1086,9 +1102,21 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       persistDrafts(nextTabs);
     },
 
-    updateTabSelection(tabId: string, selection: { from: number; to: number } | null): void {
+    updateTabSelection(
+      tabId: string,
+      selection: { from: number; to: number } | null,
+      cursorOffset?: number
+    ): void {
       set((s) => ({
-        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, selection } : t)),
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                selection,
+                ...(cursorOffset !== undefined ? { cursorOffset } : {}),
+              }
+            : t
+        ),
       }));
     },
 
@@ -1154,7 +1182,35 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setTabSubView(tabId: string, view: 'results' | 'messages'): void {
       set((s) => ({
-        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, activeSubView: view } : t)),
+        tabs: s.tabs.map((t) =>
+          t.id === tabId ? { ...t, activeSubView: view, resultsHidden: false } : t
+        ),
+      }));
+    },
+
+    setTabResultsHidden(tabId: string, hidden: boolean): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, resultsHidden: hidden } : t)),
+      }));
+    },
+
+    dismissTabResultSet(tabId: string, resultSetIndex: number): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId || !t.result) return t;
+          const remaining = t.result.resultSets.filter((rs) => rs.index !== resultSetIndex);
+          const shouldHide =
+            remaining.length === 0 &&
+            !t.result.messages.some((m) => m.level === 'error');
+          return {
+            ...t,
+            resultsHidden: shouldHide ? true : t.resultsHidden,
+            result: {
+              ...t.result,
+              resultSets: remaining,
+            },
+          };
+        }),
       }));
     },
 
@@ -1168,21 +1224,42 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }));
     },
 
-    async runActiveQuery(): Promise<void> {
+    async runActiveQuery(opts): Promise<void> {
       const state = get();
       const tab = state.tabs.find((t) => t.id === state.activeTabId);
       if (!tab || tab.isRunning || !tab.connectionId) {
         return;
       }
 
+      const mode = opts?.mode ?? 'smart';
+      const conn = state.connections.find((c) => c.id === tab.connectionId);
       let sqlToRun = tab.sql;
       let selectionStartLine = 1;
 
-      if (tab.selection && tab.selection.to > tab.selection.from) {
-        const slice = tab.sql.slice(tab.selection.from, tab.selection.to);
+      const explicitRange =
+        opts?.explicitRange && opts.explicitRange.to > opts.explicitRange.from
+          ? opts.explicitRange
+          : mode !== 'all' && tab.selection && tab.selection.to > tab.selection.from
+            ? tab.selection
+            : null;
+
+      if (explicitRange) {
+        const slice = tab.sql.slice(explicitRange.from, explicitRange.to);
         if (slice.trim().length > 0) {
           sqlToRun = slice;
-          selectionStartLine = tab.sql.slice(0, tab.selection.from).split('\n').length;
+          selectionStartLine = tab.sql.slice(0, explicitRange.from).split('\n').length;
+        }
+      } else if (mode === 'smart') {
+        const effectiveCursor = opts?.cursorOffset ?? tab.cursorOffset;
+        if (effectiveCursor !== undefined) {
+          const stmts = extractSqlStatementsWithRanges(tab.sql, conn?.dialect ?? 'mssql');
+          if (stmts.length > 1) {
+            const hit = findStatementAtOffset(stmts, effectiveCursor, tab.sql);
+            if (hit && hit.sql.trim().length > 0) {
+              sqlToRun = hit.sql;
+              selectionStartLine = hit.startLine;
+            }
+          }
         }
       }
 
@@ -1198,7 +1275,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return {
           disconnectedConnectionIds: nextDisc,
           fkPeek: null,
-          tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, isRunning: true } : t)),
+          tabs: s.tabs.map((t) =>
+            t.id === tab.id ? { ...t, isRunning: true, resultsHidden: false } : t
+          ),
         };
       });
 
@@ -1222,6 +1301,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               ? {
                   ...t,
                   isRunning: false,
+                  resultsHidden: false,
                   result: res,
                   hasOpenTransaction: res.hasOpenTransaction,
                   database: res.activeDatabase ?? t.database,
@@ -1238,6 +1318,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               ? {
                   ...t,
                   isRunning: false,
+                  resultsHidden: false,
                   activeSubView: 'messages',
                   result: {
                     resultSets: [],
@@ -1592,8 +1673,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }
     },
 
-    inspectGridRow(info: InspectedRowState): void {
-      set({ inspectedRow: info, inspectorOpen: true });
+    inspectGridRow(info: InspectedRowState, opts?: { openDrawer?: boolean }): void {
+      set((s) => ({
+        inspectedRow: info,
+        inspectorOpen: opts?.openDrawer ? true : s.inspectorOpen,
+      }));
     },
 
     closeInspector(): void {

@@ -16,6 +16,7 @@ import {
   Download,
   ExternalLink,
   TerminalSquare,
+  X,
 } from 'lucide-react';
 import {
   formatResultSetCsv,
@@ -40,6 +41,7 @@ interface SingleStackedGridProps {
   connectionId: string | null;
   database: string | null;
   totalGrids: number;
+  onDismiss: () => void;
   t: TranslationDictionary;
 }
 
@@ -50,6 +52,7 @@ function SingleStackedGrid({
   connectionId,
   database,
   totalGrids,
+  onDismiss,
   t,
 }: SingleStackedGridProps): React.JSX.Element {
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
@@ -271,6 +274,19 @@ function SingleStackedGrid({
             <Download className="h-3 w-3" />
             .json
           </button>
+
+          {totalGrids > 1 && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              title={t.dismissResultSetTooltip}
+              aria-label={t.dismissResultSetTooltip}
+              className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -400,6 +416,8 @@ export function StackedResultsPane(): React.JSX.Element {
   const language = useWorkspaceStore((s) => s.language);
 
   const setTabSubView = useWorkspaceStore((s) => s.setTabSubView);
+  const setTabResultsHidden = useWorkspaceStore((s) => s.setTabResultsHidden);
+  const dismissTabResultSet = useWorkspaceStore((s) => s.dismissTabResultSet);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
 
@@ -489,6 +507,17 @@ export function StackedResultsPane(): React.JSX.Element {
             <BookOpen className="h-3.5 w-3.5" />
             <span>{inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setTabResultsHidden(activeTab.id, true)}
+            title={`${t.closeResultsBtn} (Ctrl+R)`}
+            aria-label={t.closeResultsBtn}
+            className="flex h-6 w-6 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
@@ -518,6 +547,7 @@ export function StackedResultsPane(): React.JSX.Element {
                   connectionId={activeTab.connectionId}
                   database={activeTab.database}
                   totalGrids={result.resultSets.length}
+                  onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                   t={t}
                 />
               ))}

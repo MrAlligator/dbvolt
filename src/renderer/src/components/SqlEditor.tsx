@@ -1,12 +1,32 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
 import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorState, Transaction } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder, Transaction } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
-import { Database, Play, RefreshCw, Server, Square } from 'lucide-react';
+import {
+  EditorView,
+  gutter,
+  GutterMarker,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view';
+import {
+  Database,
+  FastForward,
+  PanelBottomOpen,
+  Play,
+  RefreshCw,
+  Server,
+  Square,
+} from 'lucide-react';
+import {
+  extractSqlStatementsWithRanges,
+  findStatementAtOffset,
+  type SqlStatementRange,
+} from '../../../shared/sql-statements';
 import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import {
@@ -39,6 +59,53 @@ function mapCmDialect(dialect: DbDialect | undefined) {
   }
 }
 
+class StatementPlayMarker extends GutterMarker {
+  constructor(
+    public readonly stmt: SqlStatementRange,
+    private readonly tooltip: string,
+    private readonly onRunStmt: (stmt: SqlStatementRange) => void
+  ) {
+    super();
+  }
+
+  override eq(other: GutterMarker): boolean {
+    return (
+      other instanceof StatementPlayMarker &&
+      other.stmt.from === this.stmt.from &&
+      other.stmt.to === this.stmt.to &&
+      other.tooltip === this.tooltip
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = this.tooltip;
+    btn.setAttribute('aria-label', this.tooltip);
+    btn.textContent = '▶';
+    btn.style.cssText =
+      'display:flex;align-items:center;justify-content:center;width:16px;height:18px;padding:0;border:none;border-radius:4px;background:transparent;color:var(--status-ok);font-size:9px;cursor:pointer;opacity:0.72;transition:opacity 120ms,background-color 120ms;';
+    btn.addEventListener('mouseenter', () => {
+      btn.style.opacity = '1';
+      btn.style.backgroundColor = 'var(--bg-hover)';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.opacity = '0.72';
+      btn.style.backgroundColor = 'transparent';
+    });
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onRunStmt(this.stmt);
+    });
+    return btn;
+  }
+}
+
 export function SqlEditor(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
@@ -52,6 +119,7 @@ export function SqlEditor(): React.JSX.Element {
 
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
+  const setTabResultsHidden = useWorkspaceStore((s) => s.setTabResultsHidden);
   const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const runActiveQuery = useWorkspaceStore((s) => s.runActiveQuery);
@@ -81,7 +149,6 @@ export function SqlEditor(): React.JSX.Element {
     }
   }, [activeConn, isActiveConnDisconnected, databasesByConn, loadDatabases]);
 
-  // Automatically introspect tables & columns as soon as a connection/database is chosen!
   useEffect(() => {
     if (activeConn && !isActiveConnDisconnected && effectiveDb) {
       void loadSchemaBundle(activeConn.id, effectiveDb);
@@ -92,8 +159,107 @@ export function SqlEditor(): React.JSX.Element {
   const viewRef = useRef<EditorView | null>(null);
   const sqlLangCompartment = useRef(new Compartment());
   const themeCompartment = useRef(new Compartment());
+  const gutterCompartment = useRef(new Compartment());
   const activeTabIdRef = useRef<string | null>(activeTab?.id ?? null);
+  const activeDialectRef = useRef<DbDialect>(activeConn?.dialect ?? 'mssql');
+  const tooltipRef = useRef<string>(t.runThisStatementTooltip);
+
   activeTabIdRef.current = activeTab?.id ?? null;
+  activeDialectRef.current = activeConn?.dialect ?? 'mssql';
+  tooltipRef.current = t.runThisStatementTooltip;
+
+  const executeFromEditor = useCallback(
+    (mode: 'smart' | 'all', explicitStmt?: SqlStatementRange) => {
+      const view = viewRef.current;
+      const store = getWorkspaceStore().getState();
+      const tabId = activeTabIdRef.current;
+      const tab = store.tabs.find((item) => item.id === tabId);
+      if (!tab || tab.isRunning || !tab.connectionId) {
+        return;
+      }
+
+      if (explicitStmt && view) {
+        view.dispatch({
+          selection: { anchor: explicitStmt.from, head: explicitStmt.to },
+        });
+        view.focus();
+        void store.runActiveQuery({
+          mode: 'smart',
+          explicitRange: { from: explicitStmt.from, to: explicitStmt.to },
+        });
+        return;
+      }
+
+      if (mode === 'all') {
+        void store.runActiveQuery({ mode: 'all' });
+        return;
+      }
+
+      if (view) {
+        const sel = view.state.selection.main;
+        const docText = view.state.doc.toString();
+        if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
+          void store.runActiveQuery({
+            mode: 'smart',
+            explicitRange: { from: sel.from, to: sel.to },
+          });
+          return;
+        }
+
+        const stmts = extractSqlStatementsWithRanges(docText, activeDialectRef.current);
+        if (stmts.length > 1) {
+          const hit = findStatementAtOffset(stmts, sel.head, docText);
+          if (hit) {
+            // Highlight/select the targeted statement so the user clearly sees which query is executing
+            view.dispatch({
+              selection: { anchor: hit.from, head: hit.to },
+            });
+            void store.runActiveQuery({
+              mode: 'smart',
+              explicitRange: { from: hit.from, to: hit.to },
+            });
+            return;
+          }
+        }
+      }
+
+      void store.runActiveQuery({ mode: 'smart' });
+    },
+    []
+  );
+
+  const executeRef = useRef(executeFromEditor);
+  executeRef.current = executeFromEditor;
+
+  const buildPlayGutterExtension = useCallback(() => {
+    return gutter({
+      class: 'cm-dbvolt-stmt-gutter',
+      markers(view) {
+        const builder = new RangeSetBuilder<GutterMarker>();
+        const docText = view.state.doc.toString();
+        if (!docText.trim()) {
+          return builder.finish();
+        }
+        const stmts = extractSqlStatementsWithRanges(docText, activeDialectRef.current);
+        let lastLine = -1;
+        for (const st of stmts) {
+          if (st.startLine <= lastLine || st.startLine > view.state.doc.lines) {
+            continue;
+          }
+          lastLine = st.startLine;
+          const line = view.state.doc.line(st.startLine);
+          builder.add(
+            line.from,
+            line.from,
+            new StatementPlayMarker(st, tooltipRef.current, (targetStmt) =>
+              executeRef.current('smart', targetStmt)
+            )
+          );
+        }
+        return builder.finish();
+      },
+    });
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || !activeTab) return;
@@ -103,12 +269,13 @@ export function SqlEditor(): React.JSX.Element {
       viewRef.current = null;
     }
 
-    getWorkspaceStore().getState().updateTabSelection(activeTab.id, null);
+    getWorkspaceStore().getState().updateTabSelection(activeTab.id, null, 0);
 
     const startState = EditorState.create({
       doc: activeTab.sql,
       extensions: [
         lineNumbers(),
+        gutterCompartment.current.of(buildPlayGutterExtension()),
         highlightActiveLine(),
         history(),
         bracketMatching(),
@@ -171,14 +338,28 @@ export function SqlEditor(): React.JSX.Element {
           {
             key: 'F5',
             run: () => {
-              void getWorkspaceStore().getState().runActiveQuery();
+              executeRef.current('smart');
+              return true;
+            },
+          },
+          {
+            key: 'Shift-F5',
+            run: () => {
+              executeRef.current('all');
               return true;
             },
           },
           {
             key: 'Mod-Enter',
             run: () => {
-              void getWorkspaceStore().getState().runActiveQuery();
+              executeRef.current('smart');
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Shift-Enter',
+            run: () => {
+              executeRef.current('all');
               return true;
             },
           },
@@ -227,7 +408,8 @@ export function SqlEditor(): React.JSX.Element {
               .getState()
               .updateTabSelection(
                 tabId,
-                mainSel.to > mainSel.from ? { from: mainSel.from, to: mainSel.to } : null
+                mainSel.to > mainSel.from ? { from: mainSel.from, to: mainSel.to } : null,
+                mainSel.head
               );
           }
         }),
@@ -249,13 +431,16 @@ export function SqlEditor(): React.JSX.Element {
   useEffect(() => {
     if (!viewRef.current) return;
     viewRef.current.dispatch({
-      effects: sqlLangCompartment.current.reconfigure(
-        sql({
-          dialect: mapCmDialect(activeConn?.dialect),
-        })
-      ),
+      effects: [
+        sqlLangCompartment.current.reconfigure(
+          sql({
+            dialect: mapCmDialect(activeConn?.dialect),
+          })
+        ),
+        gutterCompartment.current.reconfigure(buildPlayGutterExtension()),
+      ],
     });
-  }, [activeConn?.dialect]);
+  }, [activeConn?.dialect, buildPlayGutterExtension, language]);
 
   useEffect(() => {
     if (!viewRef.current) return;
@@ -289,14 +474,29 @@ export function SqlEditor(): React.JSX.Element {
     view.focus();
   }, [activeTab?.jumpToLine]);
 
+  const parsedStatements = useMemo(
+    () =>
+      activeTab ? extractSqlStatementsWithRanges(activeTab.sql, activeConn?.dialect ?? 'mssql') : [],
+    [activeConn?.dialect, activeTab]
+  );
+
   if (!activeTab) {
     return <div className="flex-1" />;
   }
 
   const availableDbs = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
   const hasSelection = Boolean(
-    activeTab.selection && activeTab.selection.to > activeTab.selection.from
+    activeTab.selection &&
+      activeTab.selection.to > activeTab.selection.from &&
+      activeTab.sql.slice(activeTab.selection.from, activeTab.selection.to).trim().length > 0
   );
+  const hasMultipleStatements = parsedStatements.length > 1;
+
+  const primaryRunLabel = hasSelection
+    ? t.runSelection
+    : hasMultipleStatements
+      ? t.runCurrentQuery
+      : t.runQuery;
 
   const connectionOptions: SelectOption[] = connections.map((c) => ({
     value: c.id,
@@ -329,7 +529,6 @@ export function SqlEditor(): React.JSX.Element {
 
   return (
     <section className="flex h-full flex-col overflow-hidden" aria-label="SQL Query Editor">
-      {/* Sleek, low-profile fluid Editor Action Bar (borderless breadcrumb selectors instead of chunky boxes) */}
       <div
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
         style={{
@@ -341,7 +540,8 @@ export function SqlEditor(): React.JSX.Element {
           <button
             type="button"
             disabled={activeTab.isRunning || !activeTab.connectionId}
-            onClick={() => void runActiveQuery()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => executeFromEditor('smart')}
             className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-all hover:opacity-95 disabled:opacity-40"
             style={{
               backgroundColor: 'var(--accent)',
@@ -350,11 +550,30 @@ export function SqlEditor(): React.JSX.Element {
             title="F5 / Ctrl+Enter"
           >
             <Play className="h-3 w-3 fill-current" />
-            <span>{hasSelection ? t.runSelection : t.runQuery}</span>
+            <span>{primaryRunLabel}</span>
             <kbd className="ml-0.5 rounded bg-black/20 px-1 py-0.2 font-mono-tabular text-[10px] font-normal">
               F5
             </kbd>
           </button>
+
+          {(hasMultipleStatements || hasSelection) && (
+            <button
+              type="button"
+              disabled={activeTab.isRunning || !activeTab.connectionId}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => executeFromEditor('all')}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+              title={`${t.runAllQueries} (Shift+F5 / Ctrl+Shift+Enter)`}
+            >
+              <FastForward className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+              <span>{t.runAllQueries}</span>
+            </button>
+          )}
 
           {activeTab.isRunning && (
             <button
@@ -376,7 +595,6 @@ export function SqlEditor(): React.JSX.Element {
             style={{ backgroundColor: 'var(--border-hairline)' }}
           />
 
-          {/* Fluid Breadcrumb Connection / Database Selectors */}
           <CustomSelect
             variant="ghost"
             value={activeTab.connectionId ?? ''}
@@ -431,7 +649,24 @@ export function SqlEditor(): React.JSX.Element {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeTab.resultsHidden && activeTab.result && (
+            <button
+              type="button"
+              onClick={() => setTabResultsHidden(activeTab.id, false)}
+              title={`${t.showResultsBtn} (Ctrl+R)`}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--accent-text)',
+              }}
+            >
+              <PanelBottomOpen className="h-3.5 w-3.5" />
+              <span>{t.showResultsBtn}</span>
+            </button>
+          )}
+
           <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
             {t.rowLimitLabel}:
           </span>

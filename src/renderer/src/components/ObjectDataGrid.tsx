@@ -1202,12 +1202,15 @@ export function ObjectDataGrid({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSelectedRowIdx(rIdx);
-                                  inspectGridRow({
-                                    columns,
-                                    row,
-                                    rowIndex: rowNumber,
-                                    tableLabel: target.name,
-                                  });
+                                  inspectGridRow(
+                                    {
+                                      columns,
+                                      row,
+                                      rowIndex: rowNumber,
+                                      tableLabel: target.name,
+                                    },
+                                    { openDrawer: true }
+                                  );
                                 }}
                                 className="rounded p-0.5 opacity-0 transition-opacity group-hover/cell:opacity-80 hover:!opacity-100 hover:bg-[var(--bg-active)]"
                                 style={{ color: 'var(--text-muted)' }}

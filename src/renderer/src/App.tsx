@@ -89,8 +89,17 @@ export function App(): React.JSX.Element {
 
       if (e.key === 'F5') {
         e.preventDefault();
-        void store.runActiveQuery();
+        void store.runActiveQuery({ mode: e.shiftKey ? 'all' : 'smart' });
         return;
+      }
+
+      if (mod && !e.shiftKey && (e.key === 'r' || e.key === 'R')) {
+        const currentTab = store.tabs.find((tab) => tab.id === store.activeTabId);
+        if (currentTab && (!currentTab.tabType || currentTab.tabType === 'query') && currentTab.result) {
+          e.preventDefault();
+          store.setTabResultsHidden(currentTab.id, !currentTab.resultsHidden);
+          return;
+        }
       }
 
       if (mod && (e.key === 't' || e.key === 'T' || e.key === 'n' || e.key === 'N')) {
@@ -256,27 +265,42 @@ export function App(): React.JSX.Element {
                   <SystemDiagnosticPane tab={activeTab} />
                 </div>
               ) : (
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <div
-                    style={{ height: `${Math.round(editorRatio * 100)}%` }}
-                    className="min-h-0 shrink-0"
-                  >
-                    <SqlEditor />
-                  </div>
+                (() => {
+                  const showResultsPane = Boolean(
+                    (activeTab?.isRunning || activeTab?.result) && !activeTab?.resultsHidden
+                  );
+                  return (
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div
+                        style={
+                          showResultsPane
+                            ? { height: `${Math.round(editorRatio * 100)}%` }
+                            : undefined
+                        }
+                        className={showResultsPane ? 'min-h-0 shrink-0' : 'min-h-0 flex-1'}
+                      >
+                        <SqlEditor />
+                      </div>
 
-                  <div
-                    role="separator"
-                    aria-orientation="horizontal"
-                    aria-label="Resize Editor and Results Split"
-                    onMouseDown={startVerticalResize}
-                    className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-                    style={{ backgroundColor: 'var(--border-hairline)' }}
-                  />
+                      {showResultsPane && (
+                        <>
+                          <div
+                            role="separator"
+                            aria-orientation="horizontal"
+                            aria-label="Resize Editor and Results Split"
+                            onMouseDown={startVerticalResize}
+                            className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
+                            style={{ backgroundColor: 'var(--border-hairline)' }}
+                          />
 
-                  <div className="min-h-0 flex-1 overflow-hidden">
-                    <StackedResultsPane />
-                  </div>
-                </div>
+                          <div className="min-h-0 flex-1 overflow-hidden">
+                            <StackedResultsPane />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </Suspense>
           ) : (
