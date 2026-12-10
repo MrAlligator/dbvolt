@@ -270,6 +270,7 @@ function buildKeyWhereClause(
 
 export function buildDataMutationStatements(args: {
   dialect: DbDialect;
+  database?: string;
   schema: string;
   table: string;
   columns: ColumnMeta[];
@@ -281,8 +282,16 @@ export function buildDataMutationStatements(args: {
   }>;
   deletes: Array<{ keyValues: Record<string, CellValue> }>;
 }): string[] {
-  const { dialect, schema, table, columns, inserts, updates, deletes } = args;
-  const qualified = qualifyObject(dialect, schema, table);
+  const { dialect, database, schema, table, columns, inserts, updates, deletes } = args;
+  const baseQualified = qualifyObject(
+    dialect,
+    dialect === 'mysql' && database ? database : schema,
+    table
+  );
+  const qualified =
+    dialect === 'mssql' && database
+      ? `${quoteIdent('mssql', database)}.${baseQualified}`
+      : baseQualified;
   const pkCols = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
   const keyCols =
     pkCols.length > 0

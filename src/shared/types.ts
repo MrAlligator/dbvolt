@@ -107,6 +107,7 @@ export interface BatchResultSet {
   rows: CellValue[][];
   truncated: boolean;
   elapsedMs: number;
+  executedSql?: string;
   sourceTable?: {
     schema: string;
     table: string;

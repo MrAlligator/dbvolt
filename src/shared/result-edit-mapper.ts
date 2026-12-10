@@ -1,0 +1,875 @@
+import { buildDataMutationStatements } from './sql-mutations';
+import type { CellValue, ColumnMeta, DbDialect } from './types';
+
+export interface EditableTableTarget {
+  id: string;
+  database: string;
+  schema: string;
+  table: string;
+  alias: string | null;
+  isPrimaryFrom: boolean;
+  isOuterJoined: boolean;
+  readOnlyReason?: 'view';
+}
+
+export interface ResultColumnLineage {
+  colIdx: number;
+  resultName: string;
+  targetId: string | null;
+  dbColumnName: string | null;
+  readOnlyReason?: 'expression' | 'ambiguous' | 'computed' | 'non_target' | 'view';
+}
+
+export interface QueryEditAnalysis {
+  canEdit: boolean;
+  queryReadOnlyReason?:
+    | 'non_select'
+    | 'group_by'
+    | 'distinct'
+    | 'set_op'
+    | 'derived_table';
+  targets: EditableTableTarget[];
+  columns: ResultColumnLineage[];
+}
+
+interface TopWord {
+  word: string;
+  upper: string;
+  index: number;
+  end: number;
+}
+
+function stripSqlCommentsKeepStrings(sqlText: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sqlText.length) {
+    const ch = sqlText[i];
+    const next = sqlText[i + 1];
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < sqlText.length && sqlText[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sqlText.length && !(sqlText[i] === '*' && sqlText[i + 1] === '/')) i++;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch;
+      out += ch;
+      i++;
+      while (i < sqlText.length) {
+        const c = sqlText[i];
+        out += c;
+        i++;
+        if (c === close) {
+          if (sqlText[i] === close) {
+            out += sqlText[i];
+            i++;
+          } else {
+            break;
+          }
+        }
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.trim();
+}
+
+function unquotePart(raw: string): string {
+  const p = raw.trim();
+  if (
+    (p.startsWith('[') && p.endsWith(']')) ||
+    (p.startsWith('"') && p.endsWith('"')) ||
+    (p.startsWith('`') && p.endsWith('`'))
+  ) {
+    return p.slice(1, -1);
+  }
+  return p;
+}
+
+function splitQualifiedPath(raw: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  let i = 0;
+  const s = raw.trim();
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '[' || ch === '"' || ch === '`') {
+      const close = ch === '[' ? ']' : ch;
+      cur += ch;
+      i++;
+      while (i < s.length) {
+        cur += s[i];
+        if (s[i] === close) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '.') {
+      parts.push(unquotePart(cur));
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += ch;
+    i++;
+  }
+  if (cur.trim()) {
+    parts.push(unquotePart(cur));
+  }
+  return parts;
+}
+
+function scanTopWords(sql: string): TopWord[] {
+  const words: TopWord[] = [];
+  let depth = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch;
+      i++;
+      while (i < sql.length) {
+        if (sql[i] === close) {
+          if (sql[i + 1] === close) i += 2;
+          else {
+            i++;
+            break;
+          }
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
+    }
+    if (depth === 0 && /[A-Za-z_]/.test(ch)) {
+      const start = i;
+      while (i < sql.length && /[A-Za-z0-9_$#]/.test(sql[i])) i++;
+      const word = sql.slice(start, i);
+      words.push({ word, upper: word.toUpperCase(), index: start, end: i });
+      continue;
+    }
+    i++;
+  }
+  return words;
+}
+
+function splitTopLevelCommas(input: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch;
+      i++;
+      while (i < input.length) {
+        if (input[i] === close) {
+          if (input[i + 1] === close) i += 2;
+          else {
+            i++;
+            break;
+          }
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      items.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+    i++;
+  }
+  const tail = input.slice(start).trim();
+  if (tail) items.push(tail);
+  return items;
+}
+
+function defaultSchemaForDialect(dialect: DbDialect, activeDatabase: string): string {
+  if (dialect === 'mssql') return 'dbo';
+  if (dialect === 'postgres') return 'public';
+  if (dialect === 'sqlite') return 'main';
+  return activeDatabase;
+}
+
+function parseTableClauseTarget(
+  rawRef: string,
+  dialect: DbDialect,
+  activeDatabase: string,
+  isPrimaryFrom: boolean,
+  isOuterJoined: boolean
+): EditableTableTarget | null {
+  // Strip SQL Server table hints like WITH (NOLOCK)
+  const withoutHints = rawRef.replace(/\s+WITH\s*\([^)]*\)\s*$/i, '').trim();
+  if (!withoutHints || withoutHints.startsWith('(')) {
+    return null;
+  }
+
+  let pathText = withoutHints;
+  let alias: string | null = null;
+
+  const words = scanTopWords(withoutHints);
+  const asWord = words.find((w) => w.upper === 'AS');
+  if (asWord) {
+    pathText = withoutHints.slice(0, asWord.index).trim();
+    alias = unquotePart(withoutHints.slice(asWord.end).trim()) || null;
+  } else {
+    // Split tokens outside quotes/brackets
+    const tokens: string[] = [];
+    let cur = '';
+    let i = 0;
+    while (i < withoutHints.length) {
+      const ch = withoutHints[i];
+      if (ch === '[' || ch === '"' || ch === '`') {
+        const close = ch === '[' ? ']' : ch;
+        cur += ch;
+        i++;
+        while (i < withoutHints.length) {
+          cur += withoutHints[i];
+          if (withoutHints[i] === close) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (/\s/.test(ch)) {
+        if (cur) {
+          tokens.push(cur);
+          cur = '';
+        }
+        i++;
+        continue;
+      }
+      cur += ch;
+      i++;
+    }
+    if (cur) tokens.push(cur);
+
+    if (tokens.length >= 2) {
+      pathText = tokens[0];
+      const candAlias = unquotePart(tokens[1]);
+      if (!/^(ON|WHERE|ORDER|GROUP|HAVING|LIMIT|OFFSET|FETCH|INNER|LEFT|RIGHT|FULL|CROSS|JOIN)$/i.test(candAlias)) {
+        alias = candAlias;
+      }
+    }
+  }
+
+  const parts = splitQualifiedPath(pathText).filter((p) => p !== '');
+  if (parts.length === 0 || parts.length > 3) {
+    return null;
+  }
+
+  let database = activeDatabase;
+  let schema = defaultSchemaForDialect(dialect, activeDatabase);
+  let table = parts[parts.length - 1];
+
+  if (parts.length === 3) {
+    database = parts[0] || activeDatabase;
+    schema = parts[1] || schema;
+    table = parts[2];
+  } else if (parts.length === 2) {
+    if (dialect === 'mysql') {
+      database = parts[0] || activeDatabase;
+      schema = database;
+      table = parts[1];
+    } else if (dialect === 'sqlite') {
+      schema = parts[0] || 'main';
+      table = parts[1];
+    } else {
+      schema = parts[0] || schema;
+      table = parts[1];
+    }
+  }
+
+  const id = `${database ? `${database}.` : ''}${schema}.${table}::${alias ?? table}`;
+  return {
+    id,
+    database,
+    schema,
+    table,
+    alias,
+    isPrimaryFrom,
+    isOuterJoined,
+  };
+}
+
+type ParsedProjectionItem =
+  | { kind: 'star_all' }
+  | { kind: 'star_qualifier'; qualifier: string }
+  | { kind: 'column'; qualifier: string | null; dbCol: string; alias: string | null }
+  | { kind: 'expression' };
+
+function parseProjectionItem(rawItem: string): ParsedProjectionItem {
+  const trimmed = rawItem.trim();
+  if (trimmed === '*') {
+    return { kind: 'star_all' };
+  }
+
+  // Strip trailing `[AS] alias` if present at top level
+  let exprPart = trimmed;
+  let alias: string | null = null;
+
+  const words = scanTopWords(trimmed);
+  const asTok = [...words].reverse().find((w) => w.upper === 'AS');
+  if (asTok) {
+    exprPart = trimmed.slice(0, asTok.index).trim();
+    alias = unquotePart(trimmed.slice(asTok.end).trim()) || null;
+  } else {
+    // Check implicit trailing alias: `<ident_or_expr> <alias>` (only when no operator separates them)
+    const spaceMatch = trimmed.match(/^([\s\S]+?)\s+([[\]"`A-Za-z_][[\]"`A-Za-z0-9_$]*)$/);
+    if (spaceMatch) {
+      const lhs = spaceMatch[1].trim();
+      const rhs = unquotePart(spaceMatch[2].trim());
+      if (
+        !/[+\-*/=<>|,]$/.test(lhs) &&
+        !/^(AND|OR|NOT|IS|NULL|ASC|DESC|END)$/i.test(rhs) &&
+        !/^(CASE|CAST|DISTINCT|TOP)$/i.test(lhs)
+      ) {
+        exprPart = lhs;
+        alias = rhs;
+      }
+    }
+  }
+
+  if (exprPart.endsWith('.*')) {
+    const qParts = splitQualifiedPath(exprPart.slice(0, -2));
+    const q = qParts[qParts.length - 1];
+    if (q) {
+      return { kind: 'star_qualifier', qualifier: q };
+    }
+  }
+
+  // Reject function calls, arithmetic, literals, parens, CASE expressions
+  if (/[()+\-*/'%]/.test(exprPart) || /^\d/.test(exprPart) || /\s/.test(exprPart)) {
+    return { kind: 'expression' };
+  }
+
+  const colParts = splitQualifiedPath(exprPart);
+  if (colParts.length === 1) {
+    return { kind: 'column', qualifier: null, dbCol: colParts[0], alias };
+  }
+  if (colParts.length >= 2) {
+    return {
+      kind: 'column',
+      qualifier: colParts[colParts.length - 2],
+      dbCol: colParts[colParts.length - 1],
+      alias,
+    };
+  }
+
+  return { kind: 'expression' };
+}
+
+export function analyzeEditableQueryTargets(args: {
+  sql: string;
+  dialect: DbDialect;
+  activeDatabase: string;
+  resultColumns: ColumnMeta[];
+  catalogColumnsByTargetId?: Record<string, ColumnMeta[]>;
+  viewTargetIds?: Set<string>;
+}): QueryEditAnalysis {
+  const {
+    dialect,
+    activeDatabase,
+    resultColumns,
+    catalogColumnsByTargetId = {},
+    viewTargetIds,
+  } = args;
+
+  const emptyCols = (reason: ResultColumnLineage['readOnlyReason']): ResultColumnLineage[] =>
+    resultColumns.map((rc, idx) => ({
+      colIdx: idx,
+      resultName: rc.name,
+      targetId: null,
+      dbColumnName: null,
+      readOnlyReason: reason,
+    }));
+
+  const cleaned = stripSqlCommentsKeepStrings(args.sql).replace(/;+\s*$/, '').trim();
+  const words = scanTopWords(cleaned);
+  if (words.length === 0) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'non_select',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  // Find leading SELECT (skip CTE `WITH name AS (...) SELECT` only if top-level SELECT follows)
+  const selectIdx = words.findIndex((w) => w.upper === 'SELECT');
+  if (selectIdx < 0 || (words[0].upper !== 'SELECT' && words[0].upper !== 'WITH')) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'non_select',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  const selectTok = words[selectIdx];
+  const postSelectWords = words.slice(selectIdx + 1);
+
+  if (
+    postSelectWords.some((w) =>
+      ['UNION', 'INTERSECT', 'EXCEPT'].includes(w.upper)
+    )
+  ) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'set_op',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  if (
+    postSelectWords.some(
+      (w, idx) =>
+        (w.upper === 'GROUP' && postSelectWords[idx + 1]?.upper === 'BY') ||
+        w.upper === 'HAVING'
+    )
+  ) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'group_by',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  const fromTok = postSelectWords.find((w) => w.upper === 'FROM');
+  if (!fromTok) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'non_select',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+
+  let selectHeader = cleaned.slice(selectTok.end, fromTok.index).trim();
+  if (/^DISTINCT\b/i.test(selectHeader)) {
+    return {
+      canEdit: false,
+      queryReadOnlyReason: 'distinct',
+      targets: [],
+      columns: emptyCols('expression'),
+    };
+  }
+  const topMatch = selectHeader.match(/^TOP\s*\(?\s*\d+\s*\)?(?:\s+PERCENT)?\s+/i);
+  if (topMatch) {
+    selectHeader = selectHeader.slice(topMatch[0].length).trim();
+  }
+
+  // Locate FROM and JOIN clauses before WHERE / ORDER / LIMIT / OFFSET / FETCH
+  interface TableMark {
+    kind: 'FROM' | 'JOIN';
+    outer: boolean;
+    startIdx: number;
+    bodyStartIdx: number;
+  }
+
+  const marks: TableMark[] = [
+    { kind: 'FROM', outer: false, startIdx: fromTok.index, bodyStartIdx: fromTok.end },
+  ];
+  let clauseEndIdx = cleaned.length;
+
+  for (let i = 0; i < postSelectWords.length; i++) {
+    const w = postSelectWords[i];
+    if (w.index <= fromTok.index) continue;
+
+    if (['WHERE', 'ORDER', 'LIMIT', 'OFFSET', 'FETCH', 'FOR'].includes(w.upper)) {
+      clauseEndIdx = w.index;
+      break;
+    }
+
+    if (w.upper === 'JOIN') {
+      let startIdx = w.index;
+      let outer = false;
+      const p1 = postSelectWords[i - 1];
+      const p2 = postSelectWords[i - 2];
+      if (p1 && p1.upper === 'OUTER' && p2 && ['LEFT', 'RIGHT', 'FULL'].includes(p2.upper)) {
+        outer = true;
+        startIdx = p2.index;
+      } else if (p1 && ['LEFT', 'RIGHT', 'FULL', 'INNER', 'CROSS'].includes(p1.upper)) {
+        outer = ['LEFT', 'RIGHT', 'FULL'].includes(p1.upper);
+        startIdx = p1.index;
+      }
+      marks.push({ kind: 'JOIN', outer, startIdx, bodyStartIdx: w.end });
+    }
+  }
+
+  const targets: EditableTableTarget[] = [];
+  for (let m = 0; m < marks.length; m++) {
+    const cur = marks[m];
+    const nextStart = m + 1 < marks.length ? marks[m + 1].startIdx : clauseEndIdx;
+    const rawBody = cleaned.slice(cur.bodyStartIdx, nextStart).trim();
+    const bodyWords = scanTopWords(rawBody);
+    const onWord = bodyWords.find((bw) => bw.upper === 'ON' || bw.upper === 'USING');
+    const refText = onWord ? rawBody.slice(0, onWord.index).trim() : rawBody;
+
+    const parsedTarget = parseTableClauseTarget(
+      refText,
+      dialect,
+      activeDatabase,
+      cur.kind === 'FROM',
+      cur.outer
+    );
+    if (!parsedTarget) {
+      return {
+        canEdit: false,
+        queryReadOnlyReason: 'derived_table',
+        targets: [],
+        columns: emptyCols('expression'),
+      };
+    }
+    if (viewTargetIds?.has(parsedTarget.id)) {
+      parsedTarget.readOnlyReason = 'view';
+    }
+    targets.push(parsedTarget);
+  }
+
+  const findTargetByQualifier = (qual: string): EditableTableTarget | null => {
+    const lower = qual.toLowerCase();
+    return (
+      targets.find((t) => t.alias?.toLowerCase() === lower) ??
+      targets.find((t) => t.table.toLowerCase() === lower) ??
+      null
+    );
+  };
+
+  const projItems = splitTopLevelCommas(selectHeader).map(parseProjectionItem);
+
+  // Expand projections to align 1-to-1 with resultColumns
+  const expandedSpecs: Array<{
+    target: EditableTableTarget | null;
+    dbCol: string | null;
+    reason?: ResultColumnLineage['readOnlyReason'];
+  }> = [];
+
+  for (const item of projItems) {
+    if (item.kind === 'star_all') {
+      if (targets.length === 1) {
+        const t0 = targets[0];
+        const cat = catalogColumnsByTargetId[t0.id];
+        if (cat && cat.length > 0) {
+          for (const c of cat) {
+            expandedSpecs.push({
+              target: t0,
+              dbCol: c.name,
+              reason: c.isComputed ? 'computed' : t0.readOnlyReason,
+            });
+          }
+        } else {
+          // Single-table SELECT * before catalog finishes loading: map 1-to-1 to resultColumns
+          for (const rc of resultColumns) {
+            expandedSpecs.push({
+              target: t0,
+              dbCol: rc.name,
+              reason: rc.isComputed ? 'computed' : t0.readOnlyReason,
+            });
+          }
+        }
+      } else {
+        const allCatsLoaded = targets.every(
+          (t) => (catalogColumnsByTargetId[t.id]?.length ?? 0) > 0
+        );
+        if (allCatsLoaded) {
+          for (const t of targets) {
+            for (const c of catalogColumnsByTargetId[t.id] ?? []) {
+              expandedSpecs.push({
+                target: t,
+                dbCol: c.name,
+                reason: c.isComputed ? 'computed' : t.readOnlyReason,
+              });
+            }
+          }
+        } else {
+          // Wait until catalogs finish loading before attributing multi-table `*`
+          for (let k = 0; k < resultColumns.length; k++) {
+            expandedSpecs.push({ target: null, dbCol: null, reason: 'ambiguous' });
+          }
+        }
+      }
+    } else if (item.kind === 'star_qualifier') {
+      const t = findTargetByQualifier(item.qualifier);
+      const cat = t ? catalogColumnsByTargetId[t.id] : undefined;
+      if (t && cat && cat.length > 0) {
+        for (const c of cat) {
+          expandedSpecs.push({
+            target: t,
+            dbCol: c.name,
+            reason: c.isComputed ? 'computed' : t.readOnlyReason,
+          });
+        }
+      } else if (t && targets.length === 1) {
+        for (const rc of resultColumns) {
+          expandedSpecs.push({
+            target: t,
+            dbCol: rc.name,
+            reason: rc.isComputed ? 'computed' : t.readOnlyReason,
+          });
+        }
+      }
+    } else if (item.kind === 'column') {
+      if (item.qualifier) {
+        const t = findTargetByQualifier(item.qualifier);
+        if (!t) {
+          expandedSpecs.push({ target: null, dbCol: null, reason: 'ambiguous' });
+        } else {
+          const catCol = (catalogColumnsByTargetId[t.id] ?? []).find(
+            (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
+          );
+          expandedSpecs.push({
+            target: t,
+            dbCol: catCol?.name ?? item.dbCol,
+            reason: catCol?.isComputed ? 'computed' : t.readOnlyReason,
+          });
+        }
+      } else if (targets.length === 1) {
+        const t0 = targets[0];
+        const catCol = (catalogColumnsByTargetId[t0.id] ?? []).find(
+          (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
+        );
+        expandedSpecs.push({
+          target: t0,
+          dbCol: catCol?.name ?? item.dbCol,
+          reason: catCol?.isComputed ? 'computed' : t0.readOnlyReason,
+        });
+      } else {
+        // Unqualified column in JOIN query: check which catalog table uniquely owns it
+        const owners = targets.filter((t) =>
+          (catalogColumnsByTargetId[t.id] ?? []).some(
+            (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
+          )
+        );
+        if (owners.length === 1) {
+          const owner = owners[0];
+          const catCol = (catalogColumnsByTargetId[owner.id] ?? []).find(
+            (c) => c.name.toLowerCase() === item.dbCol.toLowerCase()
+          );
+          expandedSpecs.push({
+            target: owner,
+            dbCol: catCol?.name ?? item.dbCol,
+            reason: catCol?.isComputed ? 'computed' : owner.readOnlyReason,
+          });
+        } else {
+          expandedSpecs.push({ target: null, dbCol: null, reason: 'ambiguous' });
+        }
+      }
+    } else {
+      expandedSpecs.push({ target: null, dbCol: null, reason: 'expression' });
+    }
+  }
+
+  const columns: ResultColumnLineage[] = resultColumns.map((rc, idx) => {
+    const spec = expandedSpecs[idx];
+    if (!spec || !spec.target || !spec.dbCol) {
+      return {
+        colIdx: idx,
+        resultName: rc.name,
+        targetId: null,
+        dbColumnName: null,
+        readOnlyReason: spec?.reason ?? 'expression',
+      };
+    }
+    if (spec.reason) {
+      return {
+        colIdx: idx,
+        resultName: rc.name,
+        targetId: spec.target.id,
+        dbColumnName: spec.dbCol,
+        readOnlyReason: spec.reason,
+      };
+    }
+    return {
+      colIdx: idx,
+      resultName: rc.name,
+      targetId: spec.target.id,
+      dbColumnName: spec.dbCol,
+    };
+  });
+
+  const hasEditableTarget = targets.some((t) => !t.readOnlyReason);
+  return {
+    canEdit: hasEditableTarget,
+    targets,
+    columns,
+  };
+}
+
+export function computeRowPkSignature(args: {
+  row: CellValue[];
+  targetId: string;
+  keyDbColumns: string[];
+  formalPkMode: boolean;
+  columnsLineage: ResultColumnLineage[];
+}): { signature: string; keyValues: Record<string, CellValue> } | null {
+  const { row, targetId, keyDbColumns, formalPkMode, columnsLineage } = args;
+  if (keyDbColumns.length === 0) return null;
+
+  const keyValues: Record<string, CellValue> = {};
+  const sigParts: string[] = [];
+  let nonNullCount = 0;
+
+  for (const keyCol of keyDbColumns) {
+    const lineageHit = columnsLineage.find(
+      (cl) =>
+        cl.targetId === targetId &&
+        cl.dbColumnName?.toLowerCase() === keyCol.toLowerCase()
+    );
+    if (!lineageHit) {
+      return null; // Projected query omitted a required key column
+    }
+    const val = row[lineageHit.colIdx] ?? null;
+    if (val === null || val === undefined) {
+      if (formalPkMode) {
+        // [Builder Call 1] Formal PK cannot be NULL (e.g. unmatched LEFT JOIN row)
+        return null;
+      }
+      keyValues[keyCol] = null;
+      sigParts.push('\u0000NULL');
+    } else {
+      nonNullCount++;
+      keyValues[keyCol] = val;
+      sigParts.push(`${typeof val}:${String(val)}`);
+    }
+  }
+
+  // Even in Virtual Key mode, if EVERY key column is NULL (unmatched outer join), lock read-only!
+  if (nonNullCount === 0) {
+    return null;
+  }
+
+  return {
+    signature: sigParts.join('\u0001'),
+    keyValues,
+  };
+}
+
+export function compileResultGridMutations(args: {
+  dialect: DbDialect;
+  activeDatabase: string;
+  target: EditableTableTarget;
+  targetCatalogColumns: ColumnMeta[];
+  keyDbColumns: string[];
+  formalPkMode: boolean;
+  stagedUpdatesBySignature: Record<
+    string,
+    {
+      keyValues: Record<string, CellValue>;
+      changesByDbCol: Record<string, CellValue>;
+    }
+  >;
+  stagedDeleteSignatures: Record<string, Record<string, CellValue>>;
+  stagedInserts: Array<{ valuesByDbCol: Record<string, CellValue | undefined> }>;
+}): string[] {
+  const {
+    dialect,
+    activeDatabase,
+    target,
+    targetCatalogColumns,
+    keyDbColumns,
+    formalPkMode,
+    stagedUpdatesBySignature,
+    stagedDeleteSignatures,
+    stagedInserts,
+  } = args;
+
+  const crossDb =
+    target.database &&
+    activeDatabase &&
+    target.database.toLowerCase() !== activeDatabase.toLowerCase()
+      ? target.database
+      : undefined;
+
+  const deletes = Object.values(stagedDeleteSignatures).map((kv) => ({
+    keyValues: kv,
+  }));
+
+  const updates = Object.entries(stagedUpdatesBySignature)
+    .filter(([sig, entry]) => !stagedDeleteSignatures[sig] && Object.keys(entry.changesByDbCol).length > 0)
+    .map(([, entry]) => ({
+      keyValues: entry.keyValues,
+      changesByCol: entry.changesByDbCol,
+    }));
+
+  const inserts = stagedInserts.map((ins) => ({
+    valuesByCol: ins.valuesByDbCol,
+  }));
+
+  // Ensure columns list passed to buildDataMutationStatements carries accurate PK flags
+  const effectiveCols: ColumnMeta[] =
+    targetCatalogColumns.length > 0
+      ? targetCatalogColumns.map((c) => ({
+          ...c,
+          isPrimaryKey: formalPkMode
+            ? keyDbColumns.some((k) => k.toLowerCase() === c.name.toLowerCase())
+            : false,
+        }))
+      : keyDbColumns.map((k) => ({
+          name: k,
+          dataType: 'varchar',
+          isPrimaryKey: formalPkMode,
+        }));
+
+  // Also ensure any edited column not yet in effectiveCols is included
+  const knownLower = new Set(effectiveCols.map((c) => c.name.toLowerCase()));
+  for (const upd of updates) {
+    for (const colName of Object.keys(upd.changesByCol)) {
+      if (!knownLower.has(colName.toLowerCase())) {
+        knownLower.add(colName.toLowerCase());
+        effectiveCols.push({ name: colName, dataType: 'varchar' });
+      }
+    }
+  }
+  for (const ins of inserts) {
+    for (const colName of Object.keys(ins.valuesByCol)) {
+      if (!knownLower.has(colName.toLowerCase())) {
+        knownLower.add(colName.toLowerCase());
+        effectiveCols.push({ name: colName, dataType: 'varchar' });
+      }
+    }
+  }
+
+  return buildDataMutationStatements({
+    dialect,
+    database: crossDb,
+    schema: target.schema,
+    table: target.table,
+    columns: effectiveCols,
+    virtualKeyColumns: formalPkMode ? undefined : keyDbColumns,
+    inserts,
+    updates,
+    deletes,
+  });
+}

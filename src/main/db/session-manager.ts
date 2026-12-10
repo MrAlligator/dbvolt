@@ -255,6 +255,7 @@ export class SessionManager {
             ...rs,
             index: allResultSets.length,
             columns: enrichedCols,
+            executedSql: rs.executedSql ?? batch.text,
             sourceTable: rs.sourceTable ?? sourceRef ?? undefined,
           });
         }
