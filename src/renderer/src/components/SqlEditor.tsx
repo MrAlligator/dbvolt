@@ -1099,25 +1099,23 @@ export function SqlEditor(): React.JSX.Element {
             </button>
           </ToolbarHoverTip>
 
-          {(hasMultipleStatements || hasSelection) && (
-            <ToolbarHoverTip label={t.runAllQueries} shortcut="Shift+F5">
-              <button
-                type="button"
-                aria-label={t.runAllQueries}
-                disabled={activeTab.isRunning || !activeTab.connectionId}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => executeFromEditor('all')}
-                className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <FastForward className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
-              </button>
-            </ToolbarHoverTip>
-          )}
+          <ToolbarHoverTip label={t.runAllQueries} shortcut="Shift+F5">
+            <button
+              type="button"
+              aria-label={t.runAllQueries}
+              disabled={activeTab.isRunning || !activeTab.connectionId}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => executeFromEditor('all')}
+              className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <FastForward className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+            </button>
+          </ToolbarHoverTip>
 
           {activeTab.isRunning && (
             <ToolbarHoverTip label={t.cancelQuery}>
