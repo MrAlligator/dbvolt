@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
@@ -71,6 +72,73 @@ const DIALECT_DOT: Record<DbDialect, string> = {
   mysql: '#38bdf8',
   sqlite: '#34d399',
 };
+
+function ToolbarHoverTip({
+  label,
+  shortcut,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
+
+  const show = (): void => {
+    const el = anchorRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - 220));
+    setCoords({ left: clampedLeft, top: rect.bottom + 6 });
+  };
+
+  const hide = (): void => setCoords(null);
+
+  return (
+    <div
+      ref={anchorRef}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onMouseDown={hide}
+      onFocus={show}
+      onBlur={hide}
+      className="inline-flex shrink-0"
+    >
+      {children}
+      {coords &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            className="dbvolt-pane-enter pointer-events-none fixed z-[100] flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium shadow-xl"
+            style={{
+              left: `${coords.left}px`,
+              top: `${coords.top}px`,
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span>{label}</span>
+            {shortcut && (
+              <kbd
+                className="rounded px-1.5 py-0.2 font-mono-tabular text-[10px]"
+                style={{
+                  backgroundColor: 'var(--bg-hover)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                {shortcut}
+              </kbd>
+            )}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
 
 function mapCmDialect(dialect: DbDialect | undefined) {
   switch (dialect) {
@@ -996,76 +1064,77 @@ export function SqlEditor(): React.JSX.Element {
         }}
       >
         <div className="flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            disabled={activeTab.isRunning || !activeTab.connectionId}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => executeFromEditor('smart')}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-all hover:opacity-95 disabled:opacity-40"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
-            title="F5 / Ctrl+Enter"
-          >
-            <Play className="h-3 w-3 fill-current" />
-            <span>{primaryRunLabel}</span>
-            <kbd className="ml-0.5 rounded bg-black/20 px-1 py-0.2 font-mono-tabular text-[10px] font-normal">
-              F5
-            </kbd>
-          </button>
-
-          <button
-            type="button"
-            disabled={activeTab.isRunning || !activeTab.connectionId}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => executeFromEditor('smart', undefined, { inNewResultTab: true })}
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
-            style={{
-              backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-            title={`${t.runInNewResultTab} (Ctrl+\\)`}
-          >
-            <PlusSquare className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
-            <kbd className="hidden lg:inline font-mono-tabular text-[10px] opacity-75">
-              Ctrl+\
-            </kbd>
-          </button>
-
-          {(hasMultipleStatements || hasSelection) && (
+          <ToolbarHoverTip label={primaryRunLabel} shortcut="F5 / Ctrl+Enter">
             <button
               type="button"
+              aria-label={primaryRunLabel}
               disabled={activeTab.isRunning || !activeTab.connectionId}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => executeFromEditor('all')}
-              className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              onClick={() => executeFromEditor('smart')}
+              className="flex h-7 w-8 items-center justify-center rounded-md transition-all hover:opacity-95 disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+            </button>
+          </ToolbarHoverTip>
+
+          <ToolbarHoverTip label={t.runInNewResultTab} shortcut="Ctrl+\">
+            <button
+              type="button"
+              aria-label={t.runInNewResultTab}
+              disabled={activeTab.isRunning || !activeTab.connectionId}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => executeFromEditor('smart', undefined, { inNewResultTab: true })}
+              className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--bg-control)',
                 border: '1px solid var(--border-hairline)',
                 color: 'var(--text-secondary)',
               }}
-              title={`${t.runAllQueries} (Shift+F5 / Ctrl+Shift+Enter)`}
             >
-              <FastForward className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
-              <span>{t.runAllQueries}</span>
+              <PlusSquare className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
             </button>
+          </ToolbarHoverTip>
+
+          {(hasMultipleStatements || hasSelection) && (
+            <ToolbarHoverTip label={t.runAllQueries} shortcut="Shift+F5">
+              <button
+                type="button"
+                aria-label={t.runAllQueries}
+                disabled={activeTab.isRunning || !activeTab.connectionId}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => executeFromEditor('all')}
+                className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <FastForward className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+              </button>
+            </ToolbarHoverTip>
           )}
 
           {activeTab.isRunning && (
-            <button
-              type="button"
-              onClick={() => void cancelActiveQuery()}
-              className="flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor: 'rgba(248, 113, 113, 0.14)',
-                color: 'var(--status-err)',
-              }}
-            >
-              <Square className="h-3 w-3 fill-current" />
-              <span>{t.cancelQuery}</span>
-            </button>
+            <ToolbarHoverTip label={t.cancelQuery}>
+              <button
+                type="button"
+                aria-label={t.cancelQuery}
+                onClick={() => void cancelActiveQuery()}
+                className="flex h-7 w-7 items-center justify-center rounded-md transition-colors"
+                style={{
+                  backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                  border: '1px solid rgba(248, 113, 113, 0.3)',
+                  color: 'var(--status-err)',
+                }}
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            </ToolbarHoverTip>
           )}
 
           <span
@@ -1153,24 +1222,23 @@ export function SqlEditor(): React.JSX.Element {
           )}
 
           {hasUnsavedTabChanges(activeTab) && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void triggerPrimarySave()}
-              title={`${t.unsavedBadge} (Ctrl+S)`}
-              className="ml-1 flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
-              style={{
-                backgroundColor: 'rgba(251, 191, 36, 0.14)',
-                border: '1px solid rgba(251, 191, 36, 0.35)',
-                color: 'var(--status-warn)',
-              }}
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
-              <span>{t.unsavedBadge}</span>
-              <kbd className="hidden xl:inline font-mono-tabular text-[10px] opacity-80">
-                Ctrl+S
-              </kbd>
-            </button>
+            <ToolbarHoverTip label={t.unsavedBadge} shortcut="Ctrl+S">
+              <button
+                type="button"
+                aria-label={t.unsavedBadge}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void triggerPrimarySave()}
+                className="ml-1 flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+                style={{
+                  backgroundColor: 'rgba(251, 191, 36, 0.14)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                  color: 'var(--status-warn)',
+                }}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+                <span className="hidden lg:inline">{t.unsavedBadge}</span>
+              </button>
+            </ToolbarHoverTip>
           )}
 
           {liveDiagnostics.length > 0 && (
@@ -1216,31 +1284,33 @@ export function SqlEditor(): React.JSX.Element {
                 border: '1px solid var(--border-hairline)',
               }}
             >
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => formatEditorSql()}
-                title={`${t.formatSqlBtn} (Ctrl+Shift+F)`}
-                className="flex h-full items-center gap-1 px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <Sparkles
-                  className="h-3 w-3"
-                  style={{ color: autoFormatSql ? 'var(--status-ok)' : 'var(--accent-text)' }}
-                />
-                <span>{t.formatSqlBtn}</span>
-                {autoFormatSql && (
-                  <span
-                    className="rounded px-1 font-mono-tabular text-[9px] font-bold"
-                    style={{
-                      backgroundColor: 'rgba(52, 211, 153, 0.16)',
-                      color: 'var(--status-ok)',
-                    }}
-                  >
-                    AUTO
-                  </span>
-                )}
-              </button>
+              <ToolbarHoverTip label={t.formatSqlBtn} shortcut="Ctrl+Shift+F">
+                <button
+                  type="button"
+                  aria-label={t.formatSqlBtn}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => formatEditorSql()}
+                  className="flex h-7 items-center gap-1 px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <Sparkles
+                    className="h-3 w-3"
+                    style={{ color: autoFormatSql ? 'var(--status-ok)' : 'var(--accent-text)' }}
+                  />
+                  <span className="hidden md:inline">{t.formatSqlBtn}</span>
+                  {autoFormatSql && (
+                    <span
+                      className="rounded px-1 font-mono-tabular text-[9px] font-bold"
+                      style={{
+                        backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                        color: 'var(--status-ok)',
+                      }}
+                    >
+                      AUTO
+                    </span>
+                  )}
+                </button>
+              </ToolbarHoverTip>
               <button
                 type="button"
                 aria-haspopup="menu"
