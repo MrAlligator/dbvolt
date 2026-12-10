@@ -17,12 +17,14 @@ import {
   gutter,
   GutterMarker,
   highlightActiveLine,
+  hoverTooltip,
   keymap,
   lineNumbers,
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   Database,
@@ -34,6 +36,10 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
+import {
+  analyzeSqlDiagnostics,
+  type SqlDiagnostic,
+} from '../../../shared/sql-diagnostics';
 import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
 import {
   extractSqlStatementsWithRanges,
@@ -167,6 +173,82 @@ function buildActiveStatementBoxPlugin(getDialect: () => DbDialect) {
   );
 }
 
+function buildSqlDiagnosticsExtension(
+  getDiagnosticsForView: (view: EditorView) => SqlDiagnostic[],
+  onDiagnosticsChanged: (diags: SqlDiagnostic[]) => void
+) {
+  const errorMark = Decoration.mark({ class: 'cm-dbvolt-sql-error' });
+
+  const buildDecos = (view: EditorView): DecorationSet => {
+    const diags = getDiagnosticsForView(view);
+    onDiagnosticsChanged(diags);
+    const builder = new RangeSetBuilder<Decoration>();
+    const docLen = view.state.doc.length;
+    const sorted = [...diags]
+      .map((d) => ({
+        from: Math.max(0, Math.min(d.from, docLen)),
+        to: Math.max(0, Math.min(d.to, docLen)),
+      }))
+      .filter((d) => d.to > d.from)
+      .sort((a, b) => a.from - b.from || a.to - b.to);
+
+    let lastEnd = -1;
+    for (const span of sorted) {
+      const start = Math.max(span.from, lastEnd);
+      if (span.to > start) {
+        builder.add(start, span.to, errorMark);
+        lastEnd = span.to;
+      }
+    }
+    return builder.finish();
+  };
+
+  const plugin = ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = buildDecos(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.selectionSet) {
+          this.decorations = buildDecos(update.view);
+        }
+      }
+    },
+    {
+      decorations: (v) => v.decorations,
+    }
+  );
+
+  const tooltipExt = hoverTooltip((view, pos) => {
+    const diags = getDiagnosticsForView(view);
+    const hit = diags.find((d) => pos >= d.from && pos <= d.to);
+    if (!hit) return null;
+    return {
+      pos: hit.from,
+      end: hit.to,
+      above: true,
+      create() {
+        const dom = document.createElement('div');
+        dom.className = 'cm-dbvolt-diag-tooltip';
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:flex-start;gap:6px;';
+        const badge = document.createElement('span');
+        badge.textContent = '⚠';
+        badge.style.cssText = 'color:#f87171;font-weight:700;flex-shrink:0;';
+        const text = document.createElement('span');
+        text.textContent = hit.message;
+        row.appendChild(badge);
+        row.appendChild(text);
+        dom.appendChild(row);
+        return { dom };
+      },
+    };
+  });
+
+  return [plugin, tooltipExt];
+}
+
 export function SqlEditor(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
@@ -192,6 +274,8 @@ export function SqlEditor(): React.JSX.Element {
   const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [liveDiagnostics, setLiveDiagnostics] = useState<SqlDiagnostic[]>([]);
+  const [diagCycleIdx, setDiagCycleIdx] = useState(0);
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
 
   const t = getTranslations(language);
@@ -247,6 +331,7 @@ export function SqlEditor(): React.JSX.Element {
   const sqlLangCompartment = useRef(new Compartment());
   const themeCompartment = useRef(new Compartment());
   const gutterCompartment = useRef(new Compartment());
+  const diagCompartment = useRef(new Compartment());
   const activeTabIdRef = useRef<string | null>(activeTab?.id ?? null);
   const activeDialectRef = useRef<DbDialect>(activeConn?.dialect ?? 'mssql');
   const tooltipRef = useRef<string>(t.runThisStatementTooltip);
@@ -390,6 +475,59 @@ export function SqlEditor(): React.JSX.Element {
     });
   }, []);
 
+  const buildLiveDiagExtension = useCallback(() => {
+    return buildSqlDiagnosticsExtension(
+      (view) => {
+        const state = getWorkspaceStore().getState();
+        const tabId = activeTabIdRef.current;
+        const tab = state.tabs.find((item) => item.id === tabId) ?? null;
+        const conn = state.connections.find((item) => item.id === tab?.connectionId) ?? null;
+        const dialect = conn?.dialect ?? activeDialectRef.current;
+
+        const currentDb =
+          conn?.dialect === 'sqlite' ? 'main' : tab?.database || conn?.database || '';
+        const currentKey = conn && currentDb ? `${conn.id}::${currentDb}` : '';
+        const connPrefix = conn ? `${conn.id}::` : '';
+        const bundlesByDb: Record<string, DatabaseSchemaBundle> = {};
+        if (conn) {
+          for (const [k, b] of Object.entries(state.schemaBundles)) {
+            if (k.startsWith(connPrefix) && b) {
+              bundlesByDb[k.slice(connPrefix.length)] = b;
+            }
+          }
+        }
+
+        const sel = view.state.selection.main;
+        return analyzeSqlDiagnostics(view.state.doc.toString(), {
+          dialect,
+          language: state.language,
+          activeBundle: currentKey ? state.schemaBundles[currentKey] ?? null : null,
+          bundlesByDb,
+          activeCursorOffset: view.hasFocus && sel.empty ? sel.head : undefined,
+        });
+      },
+      (diags) => {
+        queueMicrotask(() => {
+          setLiveDiagnostics((prev) => {
+            if (
+              prev.length === diags.length &&
+              prev.every(
+                (p, i) =>
+                  p.from === diags[i].from &&
+                  p.to === diags[i].to &&
+                  p.code === diags[i].code &&
+                  p.message === diags[i].message
+              )
+            ) {
+              return prev;
+            }
+            return diags;
+          });
+        });
+      }
+    );
+  }, []);
+
   useEffect(() => {
     if (!containerRef.current || !activeTab) return;
 
@@ -407,6 +545,7 @@ export function SqlEditor(): React.JSX.Element {
         lineNumbers(),
         gutterCompartment.current.of(buildPlayGutterExtension()),
         buildActiveStatementBoxPlugin(() => activeDialectRef.current),
+        diagCompartment.current.of(buildLiveDiagExtension()),
         highlightActiveLine(),
         history(),
         bracketMatching(),
@@ -640,9 +779,10 @@ export function SqlEditor(): React.JSX.Element {
           })
         ),
         gutterCompartment.current.reconfigure(buildPlayGutterExtension()),
+        diagCompartment.current.reconfigure(buildLiveDiagExtension()),
       ],
     });
-  }, [activeConn?.dialect, buildPlayGutterExtension, language]);
+  }, [activeBundle, activeConn?.dialect, buildLiveDiagExtension, buildPlayGutterExtension, language]);
 
   useEffect(() => {
     if (!viewRef.current) return;
@@ -855,6 +995,38 @@ export function SqlEditor(): React.JSX.Element {
                   {activeBundle.objects.length}
                 </span>
               )}
+            </button>
+          )}
+
+          {liveDiagnostics.length > 0 && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const view = viewRef.current;
+                if (!view || liveDiagnostics.length === 0) return;
+                const target = liveDiagnostics[diagCycleIdx % liveDiagnostics.length];
+                setDiagCycleIdx((i) => i + 1);
+                view.dispatch({
+                  selection: { anchor: target.from, head: target.to },
+                  effects: EditorView.scrollIntoView(target.from, { y: 'center' }),
+                });
+                view.focus();
+              }}
+              title={liveDiagnostics[0].message}
+              className="ml-1 flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                border: '1px solid rgba(248, 113, 113, 0.35)',
+                color: 'var(--status-err)',
+              }}
+            >
+              <AlertCircle className="h-3 w-3 shrink-0" />
+              <span className="font-mono-tabular">
+                {liveDiagnostics.length}{' '}
+                {liveDiagnostics.length === 1 ? t.sqlIssueSingular : t.sqlIssuePlural} ·{' '}
+                {t.lineLabel} {liveDiagnostics[0].line}
+              </span>
             </button>
           )}
         </div>

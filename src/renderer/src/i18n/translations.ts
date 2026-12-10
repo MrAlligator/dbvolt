@@ -340,6 +340,8 @@ export interface TranslationDictionary {
   autoAliasToggle: string;
   autoAliasHint: string;
   shortcutFormatSql: string;
+  sqlIssueSingular: string;
+  sqlIssuePlural: string;
   cancelQuery: string;
   selectConnectionPlaceholder: string;
   selectDatabasePlaceholder: string;
@@ -774,6 +776,8 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoAliasToggle: 'Auto Table Alias',
     autoAliasHint: 'Expand FROM / JOIN completions with smart alias (users → users u)',
     shortcutFormatSql: 'Format SQL script or selection',
+    sqlIssueSingular: 'issue',
+    sqlIssuePlural: 'issues',
     cancelQuery: 'Cancel',
     selectConnectionPlaceholder: 'No Connection',
     selectDatabasePlaceholder: 'Database',
@@ -1209,6 +1213,8 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoAliasToggle: 'Auto-Alias Tabel',
     autoAliasHint: 'Sisipkan alias otomatis pada FROM / JOIN (users → users u)',
     shortcutFormatSql: 'Format skrip SQL atau seleksi',
+    sqlIssueSingular: 'error',
+    sqlIssuePlural: 'error',
     cancelQuery: 'Hentikan',
     selectConnectionPlaceholder: 'Pilih Koneksi',
     selectDatabasePlaceholder: 'Database',
