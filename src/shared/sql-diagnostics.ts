@@ -7,6 +7,7 @@ import type {
 } from './types';
 
 export type SqlDiagnosticCode =
+  | 'UNKNOWN_TABLE'
   | 'UNKNOWN_ALIAS'
   | 'UNKNOWN_COLUMN'
   | 'ORPHAN_CLAUSE'
@@ -96,6 +97,23 @@ const CLAUSE_STOPWORDS = new Set([
 const BUILTIN_CORRELATION_SOURCES = new Set(['inserted', 'deleted', 'new', 'old']);
 
 const PSEUDO_COLUMNS = new Set(['rowid', '_rowid_', 'oid', 'ctid', 'xmin', 'xmax']);
+
+const SYSTEM_SCHEMAS = new Set([
+  'sys',
+  'information_schema',
+  'pg_catalog',
+  'pg_toast',
+  'mysql',
+  'performance_schema',
+]);
+
+const SYSTEM_TABLES = new Set([
+  'sqlite_master',
+  'sqlite_schema',
+  'sqlite_temp_master',
+  'sqlite_temp_schema',
+  'dual',
+]);
 
 function stripQuotes(raw: string): string {
   if (
@@ -343,54 +361,87 @@ function skipBalancedParens(tokens: DiagToken[], openIdx: number): number {
   return tokens.length;
 }
 
-function resolveObjectInBundles(
+function lookupOwnerBundle(
   segments: string[],
+  dialect: DbDialect,
   activeBundle: DatabaseSchemaBundle | null | undefined,
   bundlesByDb: Record<string, DatabaseSchemaBundle> | undefined
-): SchemaBundleObject | null {
-  if (segments.length === 0 || segments.length >= 4) {
-    return null;
-  }
-  const bareName = segments[segments.length - 1];
-  if (!bareName || bareName.startsWith('#') || bareName.startsWith('@')) {
-    return null;
-  }
-  const bareLower = bareName.toLowerCase();
-
-  let targetBundle: DatabaseSchemaBundle | null = activeBundle ?? null;
-  let schemaFilter: string | null = null;
-
-  if (segments.length === 3) {
-    const dbLower = segments[0].toLowerCase();
-    schemaFilter = segments[1] ? segments[1].toLowerCase() : null;
+): { ownerBundle: DatabaseSchemaBundle | null; schemaFilter: string | null } {
+  const findDbBundle = (dbLower: string): DatabaseSchemaBundle | null => {
     if (activeBundle && activeBundle.database.toLowerCase() === dbLower) {
-      targetBundle = activeBundle;
-    } else if (bundlesByDb) {
+      return activeBundle;
+    }
+    if (bundlesByDb) {
       const found = Object.entries(bundlesByDb).find(
         ([k, b]) => k.toLowerCase() === dbLower || b?.database?.toLowerCase() === dbLower
       );
-      targetBundle = found ? found[1] : null;
-    } else {
-      targetBundle = null;
+      return found ? found[1] : null;
     }
-  } else if (segments.length === 2) {
-    schemaFilter = segments[0].toLowerCase();
-  }
-
-  if (!targetBundle) return null;
-
-  const match = targetBundle.objects.find((obj) => {
-    if (obj.name.toLowerCase() !== bareLower) return false;
-    if (schemaFilter && obj.schema && obj.schema.toLowerCase() !== schemaFilter) {
-      return false;
-    }
-    return true;
-  });
-
-  if (!match || match.columns.length === 0) {
     return null;
+  };
+
+  if (segments.length === 3) {
+    return {
+      ownerBundle: findDbBundle(segments[0].toLowerCase()),
+      schemaFilter: segments[1] ? segments[1].toLowerCase() : null,
+    };
   }
-  return match;
+  if (segments.length === 2) {
+    if (dialect === 'mysql') {
+      return {
+        ownerBundle: findDbBundle(segments[0].toLowerCase()),
+        schemaFilter: null,
+      };
+    }
+    return {
+      ownerBundle: activeBundle ?? null,
+      schemaFilter: segments[0].toLowerCase(),
+    };
+  }
+  return {
+    ownerBundle: activeBundle ?? null,
+    schemaFilter: null,
+  };
+}
+
+function resolveObjectInBundles(
+  segments: string[],
+  dialect: DbDialect,
+  activeBundle: DatabaseSchemaBundle | null | undefined,
+  bundlesByDb: Record<string, DatabaseSchemaBundle> | undefined
+): {
+  ownerBundle: DatabaseSchemaBundle | null;
+  matchedObject: SchemaBundleObject | null;
+} {
+  if (segments.length === 0 || segments.length >= 4) {
+    return { ownerBundle: null, matchedObject: null };
+  }
+  const bareName = segments[segments.length - 1];
+  if (!bareName || bareName.startsWith('#') || bareName.startsWith('@')) {
+    return { ownerBundle: null, matchedObject: null };
+  }
+  const bareLower = bareName.toLowerCase();
+  const { ownerBundle, schemaFilter } = lookupOwnerBundle(
+    segments,
+    dialect,
+    activeBundle,
+    bundlesByDb
+  );
+
+  if (!ownerBundle) {
+    return { ownerBundle: null, matchedObject: null };
+  }
+
+  const match =
+    ownerBundle.objects.find((obj) => {
+      if (obj.name.toLowerCase() !== bareLower) return false;
+      if (schemaFilter && obj.schema && obj.schema.toLowerCase() !== schemaFilter) {
+        return false;
+      }
+      return true;
+    }) ?? null;
+
+  return { ownerBundle, matchedObject: match };
 }
 
 function formatMessage(
@@ -401,6 +452,8 @@ function formatMessage(
 ): string {
   if (lang === 'id') {
     switch (code) {
+      case 'UNKNOWN_TABLE':
+        return `Tabel atau view '${arg1}' tidak ditemukan di database '${arg2}'.`;
       case 'UNKNOWN_ALIAS':
         return `Alias atau tabel '${arg1}' tidak terdaftar pada kueri ini.`;
       case 'UNKNOWN_COLUMN':
@@ -417,6 +470,8 @@ function formatMessage(
   }
 
   switch (code) {
+    case 'UNKNOWN_TABLE':
+      return `Table or view '${arg1}' does not exist in database '${arg2}'.`;
     case 'UNKNOWN_ALIAS':
       return `Unknown table or alias '${arg1}' in this statement.`;
     case 'UNKNOWN_COLUMN':
@@ -459,10 +514,59 @@ export function analyzeSqlDiagnostics(
 
   const stmts = extractSqlStatementsWithRanges(doc, dialect);
   const diagnostics: SqlDiagnostic[] = [];
+  const createdTablesInDoc = new Set<string>();
+  let currentActiveBundle: DatabaseSchemaBundle | null | undefined = options.activeBundle;
 
   for (const stmt of stmts) {
     const tokens = tokenizeSliceWithOffsets(doc, stmt.from, stmt.to, dialect);
     if (tokens.length === 0) continue;
+
+    // Track USE <database> context shifts across batches in the same script
+    if (tokens[0].kind === 'word' && tokens[0].upper === 'USE' && isIdentToken(tokens[1])) {
+      const useDbLower = stripQuotes(tokens[1].raw).toLowerCase();
+      if (options.activeBundle?.database.toLowerCase() === useDbLower) {
+        currentActiveBundle = options.activeBundle;
+      } else if (options.bundlesByDb) {
+        const hit = Object.entries(options.bundlesByDb).find(
+          ([k, b]) => k.toLowerCase() === useDbLower || b?.database?.toLowerCase() === useDbLower
+        );
+        currentActiveBundle = hit ? hit[1] : null;
+      } else {
+        currentActiveBundle = null;
+      }
+    }
+
+    // Record CREATE [TEMP|TEMPORARY] TABLE [IF NOT EXISTS] <[schema.]name> so subsequent SELECTs in the same script recognize it
+    if (tokens[0].kind === 'word' && tokens[0].upper === 'CREATE') {
+      let cIdx = 1;
+      if (
+        tokens[cIdx]?.kind === 'word' &&
+        (tokens[cIdx].upper === 'TEMP' || tokens[cIdx].upper === 'TEMPORARY')
+      ) {
+        cIdx++;
+      }
+      if (tokens[cIdx]?.kind === 'word' && tokens[cIdx].upper === 'TABLE') {
+        cIdx++;
+        while (
+          tokens[cIdx]?.kind === 'word' &&
+          (tokens[cIdx].upper === 'IF' ||
+            tokens[cIdx].upper === 'NOT' ||
+            tokens[cIdx].upper === 'EXISTS')
+        ) {
+          cIdx++;
+        }
+        let lastCreated = '';
+        while (cIdx < tokens.length && (isIdentToken(tokens[cIdx]) || tokens[cIdx].raw === '.')) {
+          if (isIdentToken(tokens[cIdx])) {
+            lastCreated = stripQuotes(tokens[cIdx].raw).toLowerCase();
+          }
+          cIdx++;
+        }
+        if (lastCreated) {
+          createdTablesInDoc.add(lastCreated);
+        }
+      }
+    }
 
     const endsWithSemicolon = tokens[tokens.length - 1].raw === ';';
 
@@ -634,7 +738,11 @@ export function analyzeSqlDiagnostics(
       return p;
     };
 
-    const consumeTableSourceAt = (startIdx: number): number => {
+    const consumeTableSourceAt = (
+      startIdx: number,
+      optionsForRef?: { validateExistence?: boolean; registerCreated?: boolean }
+    ): number => {
+      const validateExistence = optionsForRef?.validateExistence ?? true;
       let p = startIdx;
       if (p >= tokens.length) return p;
 
@@ -648,6 +756,9 @@ export function analyzeSqlDiagnostics(
         return p;
       }
 
+      const chainFrom = tokens[p].from;
+      let chainTo = tokens[p].to;
+
       // Identifier or dot-chain: dbo.users / db..users / [SRV].[db].[dbo].[tbl]
       const segments: string[] = [stripQuotes(tokens[p].raw)];
       declarationTokenIndices.add(p);
@@ -655,16 +766,19 @@ export function analyzeSqlDiagnostics(
 
       while (p < tokens.length && tokens[p].raw === '.') {
         declarationTokenIndices.add(p);
+        chainTo = tokens[p].to;
         p++;
         if (p < tokens.length && tokens[p].raw === '.') {
           // MSSQL double-dot db..table
           segments.push('');
           declarationTokenIndices.add(p);
+          chainTo = tokens[p].to;
           p++;
         }
         if (p < tokens.length && isIdentToken(tokens[p])) {
           segments.push(stripQuotes(tokens[p].raw));
           declarationTokenIndices.add(p);
+          chainTo = tokens[p].to;
           p++;
         } else {
           break;
@@ -680,16 +794,66 @@ export function analyzeSqlDiagnostics(
 
       const bareTable = segments[segments.length - 1] || '';
       const bareLower = bareTable.toLowerCase();
-      const resolvedObj =
-        isTvf || cteNames.has(bareLower)
-          ? null
-          : resolveObjectInBundles(segments, options.activeBundle, options.bundlesByDb);
 
-      if (bareLower) {
-        declaredSources.set(bareLower, resolvedObj);
+      if (optionsForRef?.registerCreated && bareLower) {
+        createdTablesInDoc.add(bareLower);
       }
 
-      return consumeAliasAt(p, resolvedObj);
+      const isSystemOrTemp =
+        !bareLower ||
+        bareTable.startsWith('#') ||
+        bareTable.startsWith('@') ||
+        SYSTEM_TABLES.has(bareLower) ||
+        bareLower.startsWith('pg_') ||
+        segments.some((seg) => SYSTEM_SCHEMAS.has(seg.toLowerCase()));
+
+      let resolvedForColumns: SchemaBundleObject | null = null;
+
+      if (!isTvf && !cteNames.has(bareLower) && !isSystemOrTemp && segments.length <= 3) {
+        const { ownerBundle, matchedObject } = resolveObjectInBundles(
+          segments,
+          dialect,
+          currentActiveBundle,
+          options.bundlesByDb
+        );
+
+        if (matchedObject) {
+          resolvedForColumns = matchedObject.columns.length > 0 ? matchedObject : null;
+        } else if (
+          validateExistence &&
+          !createdTablesInDoc.has(bareLower) &&
+          ownerBundle &&
+          ownerBundle.objects.length > 0
+        ) {
+          const touchesLiveCursor =
+            !endsWithSemicolon &&
+            options.activeCursorOffset !== undefined &&
+            options.activeCursorOffset >= chainFrom &&
+            options.activeCursorOffset <= chainTo;
+
+          if (!touchesLiveCursor) {
+            diagnostics.push({
+              from: chainFrom,
+              to: chainTo,
+              line: lineAt(chainFrom),
+              severity: 'error',
+              code: 'UNKNOWN_TABLE',
+              message: formatMessage(
+                lang,
+                'UNKNOWN_TABLE',
+                doc.slice(chainFrom, chainTo),
+                ownerBundle.database
+              ),
+            });
+          }
+        }
+      }
+
+      if (bareLower) {
+        declaredSources.set(bareLower, resolvedForColumns);
+      }
+
+      return consumeAliasAt(p, resolvedForColumns);
     };
 
     for (let idx = 0; idx < tokens.length; idx++) {
@@ -704,14 +868,22 @@ export function analyzeSqlDiagnostics(
         tk.upper === 'INTO' ||
         tk.upper === 'USING'
       ) {
+        const prevUpper = idx > 0 && tokens[idx - 1].kind === 'word' ? tokens[idx - 1].upper : '';
+        // SELECT ... INTO new_tbl creates a new table; INSERT INTO / MERGE INTO references an existing table
+        const isSelectIntoNewTable =
+          tk.upper === 'INTO' && prevUpper !== 'INSERT' && prevUpper !== 'MERGE';
+
         if (tk.upper !== 'INTO') {
           hasTableClause = true;
         }
-        let nextPos = consumeTableSourceAt(idx + 1);
+        let nextPos = consumeTableSourceAt(idx + 1, {
+          validateExistence: !isSelectIntoNewTable,
+          registerCreated: isSelectIntoNewTable,
+        });
         // Support comma-separated tables in FROM a, b
         if (tk.upper === 'FROM') {
           while (tokens[nextPos]?.raw === ',') {
-            nextPos = consumeTableSourceAt(nextPos + 1);
+            nextPos = consumeTableSourceAt(nextPos + 1, { validateExistence: true });
           }
         }
       } else if (tk.upper === 'TABLE' || tk.upper === 'EXEC' || tk.upper === 'EXECUTE' || tk.upper === 'USE') {

@@ -782,7 +782,16 @@ export function SqlEditor(): React.JSX.Element {
         diagCompartment.current.reconfigure(buildLiveDiagExtension()),
       ],
     });
-  }, [activeBundle, activeConn?.dialect, buildLiveDiagExtension, buildPlayGutterExtension, language]);
+  }, [
+    activeBundle,
+    activeConn?.dialect,
+    activeConn?.id,
+    buildLiveDiagExtension,
+    buildPlayGutterExtension,
+    effectiveDb,
+    language,
+    schemaBundles,
+  ]);
 
   useEffect(() => {
     if (!viewRef.current) return;

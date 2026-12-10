@@ -116,4 +116,58 @@ describe('analyzeSqlDiagnostics early SQL error detection', () => {
     const parenDiags = analyzeSqlDiagnostics(unmatchedParenSql, { dialect: 'mssql' });
     expect(parenDiags.some((d) => d.code === 'UNMATCHED_PAREN')).toBe(true);
   });
+
+  it('flags tables/views missing from the currently selected database dropdown and clears/updates when switching databases', () => {
+    const orionBundle: DatabaseSchemaBundle = {
+      database: 'orion2602',
+      defaultSchema: 'dbo',
+      objects: [
+        {
+          schema: 'dbo',
+          name: 'tbvSalesDetail',
+          kind: 'view',
+          columns: [
+            { name: 'Code', dataType: 'nvarchar' },
+            { name: 'SalesName', dataType: 'nvarchar' },
+          ],
+        },
+      ],
+    };
+
+    const orionQuery = 'SELECT s.Code, s.SalesName FROM dbo.tbvSalesDetail s;';
+
+    // While dropdown is still on emeeting_db (sampleBundle), dbo.tbvSalesDetail does NOT exist -> red UNKNOWN_TABLE!
+    const wrongDbDiags = analyzeSqlDiagnostics(orionQuery, {
+      dialect: 'mssql',
+      language: 'id',
+      activeBundle: sampleBundle,
+    });
+    expect(wrongDbDiags).toHaveLength(1);
+    expect(wrongDbDiags[0].code).toBe('UNKNOWN_TABLE');
+    expect(orionQuery.slice(wrongDbDiags[0].from, wrongDbDiags[0].to)).toBe('dbo.tbvSalesDetail');
+    expect(wrongDbDiags[0].message).toContain('emeeting_db');
+
+    // Switching dropdown to orion2602 -> 0 errors!
+    expect(
+      analyzeSqlDiagnostics(orionQuery, {
+        dialect: 'mssql',
+        activeBundle: orionBundle,
+      })
+    ).toEqual([]);
+
+    // Does NOT false-positive on system views (sys.servers, INFORMATION_SCHEMA.TABLES), #temp tables, SELECT INTO new_table, or 4-part Linked Servers
+    const safeSystemAndTempSql = [
+      'SELECT * INTO #temp_users FROM sys.servers;',
+      'SELECT * INTO dbo.new_snapshot_tbl FROM [MMMTRIAL].[orion2602].[dbo].[tbvSalesDetail];',
+      'SELECT * FROM #temp_users;',
+      'SELECT * FROM INFORMATION_SCHEMA.TABLES;',
+    ].join('\n');
+
+    expect(
+      analyzeSqlDiagnostics(safeSystemAndTempSql, {
+        dialect: 'mssql',
+        activeBundle: sampleBundle,
+      })
+    ).toEqual([]);
+  });
 });
