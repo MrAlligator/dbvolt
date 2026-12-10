@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage } from 'electron';
 import {
   APP_DISPLAY_NAME,
   applyAppIdentity,
@@ -24,6 +24,8 @@ function createMainWindow(): BrowserWindow {
     baseDir: __dirname,
     resourcesPath: process.resourcesPath,
   });
+  const parsedIcon = iconPath ? nativeImage.createFromPath(iconPath) : null;
+  const windowIcon = parsedIcon && !parsedIcon.isEmpty() ? parsedIcon : iconPath;
 
   const win = new BrowserWindow({
     width: 1440,
@@ -31,7 +33,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 600,
     title: APP_DISPLAY_NAME,
-    icon: iconPath,
+    icon: windowIcon,
     frame: false,
     backgroundColor: '#16171d',
     autoHideMenuBar: true,
@@ -42,6 +44,10 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+
+  if (parsedIcon && !parsedIcon.isEmpty()) {
+    win.setIcon(parsedIcon);
+  }
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 

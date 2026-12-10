@@ -152,7 +152,7 @@ function inEllipse(x, y, cx, cy, rx, ry) {
 
 // Sample a single point in 512x512 virtual canvas -> [r, g, b, a] in 0..255
 function sampleCanvas(x, y) {
-  const dBox = sdRoundedBox(x, y, 256, 256, 232, 232, 108);
+  const dBox = sdRoundedBox(x, y, 256, 256, 242, 242, 110);
   if (dBox > 0) {
     return [0, 0, 0, 0];
   }
@@ -304,6 +304,52 @@ function downsample512(src512, targetSize) {
   return dst;
 }
 
+// Encode canonical Win32 32-bpp BGRA BITMAPINFOHEADER DIB + DWORD-aligned 1-bit AND mask
+function encodeRgbaDibForIco(size, rgba) {
+  const header = Buffer.alloc(40);
+  const xorSize = size * size * 4;
+  const andRowStride = Math.ceil(size / 32) * 4;
+  const andSize = andRowStride * size;
+
+  header.writeUInt32LE(40, 0); // biSize
+  header.writeInt32LE(size, 4); // biWidth
+  header.writeInt32LE(size * 2, 8); // biHeight (doubled for XOR + AND)
+  header.writeUInt16LE(1, 12); // biPlanes
+  header.writeUInt16LE(32, 14); // biBitCount
+  header.writeUInt32LE(0, 16); // BI_RGB
+  header.writeUInt32LE(xorSize + andSize, 20); // biSizeImage
+
+  const xorBuf = Buffer.alloc(xorSize);
+  const andBuf = Buffer.alloc(andSize);
+
+  // ICO DIB rows are stored bottom-up (y = size - 1 down to 0)
+  for (let dstRow = 0; dstRow < size; dstRow++) {
+    const srcY = size - 1 - dstRow;
+    const xorRowOffset = dstRow * size * 4;
+    const andRowOffset = dstRow * andRowStride;
+
+    for (let x = 0; x < size; x++) {
+      const srcIdx = (srcY * size + x) * 4;
+      const r = rgba[srcIdx];
+      const g = rgba[srcIdx + 1];
+      const b = rgba[srcIdx + 2];
+      const a = rgba[srcIdx + 3];
+
+      const dstIdx = xorRowOffset + x * 4;
+      xorBuf[dstIdx] = b;
+      xorBuf[dstIdx + 1] = g;
+      xorBuf[dstIdx + 2] = r;
+      xorBuf[dstIdx + 3] = a;
+
+      if (a === 0) {
+        andBuf[andRowOffset + (x >> 3)] |= 1 << (7 - (x & 7));
+      }
+    }
+  }
+
+  return Buffer.concat([header, xorBuf, andBuf]);
+}
+
 function buildMultiFrameIco(frames) {
   const header = Buffer.alloc(6);
   header.writeUInt16LE(0, 0); // Reserved
@@ -321,23 +367,26 @@ function buildMultiFrameIco(frames) {
     entries[off + 2] = 0; // Color palette
     entries[off + 3] = 0; // Reserved
     entries.writeUInt16LE(1, off + 4); // Color planes
-    entries.writeUInt16LE(32, off + 6); // 32 bpp RGBA
-    entries.writeUInt32LE(frame.png.length, off + 8);
+    entries.writeUInt16LE(32, off + 6); // 32 bpp BGRA
+    entries.writeUInt32LE(frame.data.length, off + 8);
     entries.writeUInt32LE(dataOffset, off + 12);
-    dataOffset += frame.png.length;
+    dataOffset += frame.data.length;
   });
 
-  return Buffer.concat([header, entries, ...frames.map((f) => f.png)]);
+  return Buffer.concat([header, entries, ...frames.map((f) => f.data)]);
 }
 
 const rgba512 = renderHighRes512();
 const png512 = encodeRgbaPng(512, 512, rgba512);
 
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];
-const icoFrames = icoSizes.map((size) => ({
-  size,
-  png: encodeRgbaPng(size, size, downsample512(rgba512, size)),
-}));
+const icoFrames = icoSizes.map((size) => {
+  const scaled = downsample512(rgba512, size);
+  return {
+    size,
+    data: size < 256 ? encodeRgbaDibForIco(size, scaled) : encodeRgbaPng(size, size, scaled),
+  };
+});
 const icoBuf = buildMultiFrameIco(icoFrames);
 
 for (const dirName of ['resources', 'build']) {

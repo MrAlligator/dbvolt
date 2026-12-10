@@ -7,9 +7,9 @@
   "author": "DBVolt Contributors",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/dev-dbvolt.mjs",
     "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "preview": "node scripts/dev-dbvolt.mjs preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",

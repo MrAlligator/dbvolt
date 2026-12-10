@@ -103,6 +103,29 @@ describe('DBVolt application branding & icon assets', () => {
         widths.push(rawWidth === 0 ? 256 : rawWidth);
       }
       expect(widths).toEqual(expect.arrayContaining([16, 32, 48, 64, 128, 256]));
+
+      // Verify canonical Win32 ICO frame encoding:
+      // frames < 256px must be 40-byte BITMAPINFOHEADER 32-bpp DIBs (for Chromium IconUtil & Win32 compatibility),
+      // while 256px frame is PNG-compressed.
+      for (let i = 0; i < count; i++) {
+        const entryOffset = 6 + i * 16;
+        const rawWidth = buf.readUInt8(entryOffset);
+        const width = rawWidth === 0 ? 256 : rawWidth;
+        const frameSize = buf.readUInt32LE(entryOffset + 8);
+        const frameOffset = buf.readUInt32LE(entryOffset + 12);
+        const frame = buf.subarray(frameOffset, frameOffset + frameSize);
+
+        if (width < 256) {
+          expect(frame.readUInt32LE(0)).toBe(40); // BITMAPINFOHEADER biSize = 40
+          expect(frame.readInt32LE(4)).toBe(width); // biWidth
+          expect(frame.readInt32LE(8)).toBe(width * 2); // biHeight = XOR + AND mask
+          expect(frame.readUInt16LE(14)).toBe(32); // biBitCount = 32-bpp BGRA
+        } else {
+          expect(
+            frame.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+          ).toBe(true);
+        }
+      }
     }
 
     const pngPaths = [
@@ -122,15 +145,20 @@ describe('DBVolt application branding & icon assets', () => {
     expect(existsSync(join(ROOT_DIR, 'src', 'renderer', 'public', 'icon.svg'))).toBe(true);
   });
 
-  it('declares DBVolt productName and icon configuration in package.json and electron-builder.yml', () => {
+  it('declares DBVolt productName, branded dev launcher, and icon configuration in package.json and electron-builder.yml', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8')) as {
       productName?: string;
+      scripts?: Record<string, string>;
     };
     expect(pkg.productName).toBe('DBVolt');
+    expect(pkg.scripts?.dev).toContain('scripts/dev-dbvolt.mjs');
 
     const builderYml = readFileSync(join(ROOT_DIR, 'electron-builder.yml'), 'utf8');
     expect(builderYml).toContain('appId: com.dbvolt.app');
     expect(builderYml).toContain('productName: DBVolt');
     expect(builderYml).toContain('icon: build/icon.ico');
+
+    expect(existsSync(join(ROOT_DIR, 'scripts', 'dev-dbvolt.mjs'))).toBe(true);
+    expect(existsSync(join(ROOT_DIR, 'scripts', 'prepare-dev-electron.mjs'))).toBe(true);
   });
 });
