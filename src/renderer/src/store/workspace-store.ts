@@ -33,6 +33,46 @@ import {
   saveVaultQueryWithFallback,
 } from '../utils/saved-queries-client';
 
+const SYSTEM_DATABASES_BY_DIALECT: Record<
+  ConnectionProfile['dialect'],
+  ReadonlySet<string>
+> = {
+  mssql: new Set(['master', 'tempdb', 'model', 'msdb']),
+  postgres: new Set(['template0', 'template1']),
+  mysql: new Set(['information_schema', 'mysql', 'performance_schema', 'sys']),
+  sqlite: new Set(),
+};
+
+export function pickPreferredDatabaseForConnection(
+  dialect: ConnectionProfile['dialect'] | undefined,
+  configuredDb: string | null | undefined,
+  availableDbs?: string[]
+): string | null {
+  if (!dialect) {
+    return configuredDb?.trim() || null;
+  }
+  if (dialect === 'sqlite') {
+    return 'main';
+  }
+  const trimmed = configuredDb?.trim() || '';
+  if (trimmed) {
+    if (availableDbs && availableDbs.length > 0) {
+      const exact = availableDbs.find((d) => d.toLowerCase() === trimmed.toLowerCase());
+      if (exact) {
+        return exact;
+      }
+    } else {
+      return trimmed;
+    }
+  }
+  if (availableDbs && availableDbs.length > 0) {
+    const sysSet = SYSTEM_DATABASES_BY_DIALECT[dialect];
+    const preferredUserDb = availableDbs.find((d) => !sysSet.has(d.toLowerCase()));
+    return preferredUserDb ?? availableDbs[0];
+  }
+  return null;
+}
+
 export type SidebarMode = 'explorer' | 'vault';
 
 export type ObjectDetailSection = 'data' | 'structure' | 'ddl' | 'columns' | 'definition';
@@ -1014,8 +1054,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return inFlight;
       }
 
+      const errKey = `bundle:${cacheKey}`;
       set((s) => ({
         schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: true },
+        explorerErrors: { ...s.explorerErrors, [errKey]: '' },
       }));
 
       const promise = (async (): Promise<DatabaseSchemaBundle | null> => {
@@ -1024,11 +1066,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           set((s) => ({
             schemaBundles: { ...s.schemaBundles, [cacheKey]: bundle },
             schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+            explorerErrors: { ...s.explorerErrors, [errKey]: '' },
           }));
           return bundle;
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
           set((s) => ({
             schemaBundleLoading: { ...s.schemaBundleLoading, [cacheKey]: false },
+            explorerErrors: { ...s.explorerErrors, [errKey]: msg },
           }));
           if (opts?.throwOnError) {
             throw err;
@@ -1240,9 +1285,22 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (!tab) return { changed: false };
 
       const conn = state.connections.find((c) => c.id === connectionId) ?? null;
-      const resolvedDb = database !== undefined ? database : conn?.database ?? null;
+      const cachedDbs = conn ? state.databasesByConn[conn.id] : undefined;
+      const resolvedDb =
+        database !== undefined
+          ? database
+          : conn
+            ? pickPreferredDatabaseForConnection(conn.dialect, conn.database, cachedDbs)
+            : null;
+      const wasDisconnected = Boolean(
+        connectionId && state.disconnectedConnectionIds[connectionId]
+      );
 
-      if (tab.connectionId === connectionId && tab.database === resolvedDb) {
+      if (
+        tab.connectionId === connectionId &&
+        tab.database === resolvedDb &&
+        !wasDisconnected
+      ) {
         return { changed: true };
       }
 
@@ -1265,13 +1323,59 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         }
       }
 
+      const nextDisconnected = { ... get().disconnectedConnectionIds };
+      if (connectionId) {
+        delete nextDisconnected[connectionId];
+      }
+
       const nextTabs = get().tabs.map((t) =>
         t.id === tabId
           ? { ...t, connectionId, database: resolvedDb, hasOpenTransaction: false }
           : t
       );
-      set({ tabs: nextTabs, pendingTxTargetChange: null });
+      set({
+        tabs: nextTabs,
+        pendingTxTargetChange: null,
+        disconnectedConnectionIds: nextDisconnected,
+      });
       persistDrafts(nextTabs);
+
+      // Proactively hydrate databases & target schemaBundle so live SQL diagnostics update immediately
+      if (conn) {
+        void (async () => {
+          let targetDb = resolvedDb;
+          if (conn.dialect !== 'sqlite') {
+            const dbs = await get().loadDatabases(conn.id);
+            if (database === undefined && dbs.length > 0) {
+              const preferred = pickPreferredDatabaseForConnection(
+                conn.dialect,
+                conn.database,
+                dbs
+              );
+              if (preferred && preferred !== targetDb) {
+                targetDb = preferred;
+                const latestTabs = get().tabs;
+                const liveTab = latestTabs.find((t) => t.id === tabId);
+                if (
+                  liveTab &&
+                  liveTab.connectionId === conn.id &&
+                  (!liveTab.database || liveTab.database === resolvedDb)
+                ) {
+                  const updatedTabs = latestTabs.map((t) =>
+                    t.id === tabId ? { ...t, database: preferred } : t
+                  );
+                  set({ tabs: updatedTabs });
+                  persistDrafts(updatedTabs);
+                }
+              }
+            }
+          }
+          if (targetDb) {
+            await get().loadSchemaBundle(conn.id, targetDb);
+          }
+        })();
+      }
+
       return { changed: true };
     },
 

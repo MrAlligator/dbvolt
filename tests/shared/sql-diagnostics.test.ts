@@ -170,4 +170,127 @@ describe('analyzeSqlDiagnostics early SQL error detection', () => {
       })
     ).toEqual([]);
   });
+
+  it('flags UNKNOWN_TABLE even when switching connection to an empty database (0 user objects, e.g. MSSQL master or fresh Postgres/SQLite)', () => {
+    const emptyMasterBundle: DatabaseSchemaBundle = {
+      database: 'master',
+      defaultSchema: 'dbo',
+      objects: [],
+    };
+
+    const diags = analyzeSqlDiagnostics('SELECT * FROM dbo.tbvSalesDetail;', {
+      dialect: 'mssql',
+      activeBundle: emptyMasterBundle,
+    });
+
+    expect(diags).toHaveLength(1);
+    expect(diags[0].code).toBe('UNKNOWN_TABLE');
+    expect(diags[0].message).toContain('tbvSalesDetail');
+    expect(diags[0].message).toContain('master');
+  });
+
+  it('flags UNKNOWN_DATABASE on USE <db>, 3-part <db>.<schema>.<table>, and MySQL <db>.<table> when switching to a connection without that database', () => {
+    // 1. Script starting with USE orion2602 switched to Local SQL Server (which only has master & emeeting_db)
+    const scriptWithUse = [
+      'USE orion2602;',
+      'SELECT * FROM dbo.tbvSalesDetail;',
+    ].join('\n');
+
+    const useDiags = analyzeSqlDiagnostics(scriptWithUse, {
+      dialect: 'mssql',
+      activeBundle: sampleBundle,
+      availableDatabases: ['master', 'emeeting_db'],
+    });
+
+    expect(useDiags.map((d) => d.code)).toContain('UNKNOWN_DATABASE');
+    expect(useDiags.map((d) => d.code)).toContain('UNKNOWN_TABLE');
+
+    // 2. 3-part cross-DB reference switched to a SQL Server connection without orion2602
+    const threePartDiags = analyzeSqlDiagnostics(
+      'SELECT * FROM orion2602.dbo.tbvSalesDetail;',
+      {
+        dialect: 'mssql',
+        activeBundle: sampleBundle,
+        availableDatabases: ['master', 'emeeting_db'],
+      }
+    );
+    expect(threePartDiags).toHaveLength(1);
+    expect(threePartDiags[0].code).toBe('UNKNOWN_DATABASE');
+    expect(threePartDiags[0].message).toContain('orion2602');
+
+    // 3. MSSQL 2-part dbo.users switched to a MySQL connection (where dbo is treated as a database name)
+    const mysqlBundle: DatabaseSchemaBundle = {
+      database: 'shop_db',
+      defaultSchema: 'shop_db',
+      objects: [
+        {
+          schema: 'shop_db',
+          name: 'users',
+          kind: 'table',
+          columns: [{ name: 'id', dataType: 'int' }],
+        },
+      ],
+    };
+    const dboOnMysqlDiags = analyzeSqlDiagnostics('SELECT * FROM dbo.users;', {
+      dialect: 'mysql',
+      activeBundle: mysqlBundle,
+      availableDatabases: ['information_schema', 'shop_db'],
+    });
+    expect(dboOnMysqlDiags).toHaveLength(1);
+    expect(dboOnMysqlDiags[0].code).toBe('UNKNOWN_DATABASE');
+    expect(dboOnMysqlDiags[0].message).toContain('dbo');
+  });
+
+  it('flags dialect-incompatible syntax immediately when switching connections across MSSQL, PostgreSQL, MySQL, and SQLite without false-positiving on Postgres arrays', () => {
+    const pgBundle: DatabaseSchemaBundle = {
+      database: 'app_db',
+      defaultSchema: 'public',
+      objects: [
+        {
+          schema: 'public',
+          name: 'users',
+          kind: 'table',
+          columns: [
+            { name: 'id', dataType: 'int4' },
+            { name: 'tags', dataType: 'text[]' },
+          ],
+        },
+      ],
+    };
+
+    // T-SQL SELECT TOP + [bracket] identifiers switched to PostgreSQL -> flags DIALECT_SYNTAX
+    const tsqlOnPg = analyzeSqlDiagnostics('SELECT TOP 50 [id] FROM [public].[users];', {
+      dialect: 'postgres',
+      activeBundle: pgBundle,
+      activeDatabase: 'app_db',
+    });
+    expect(tsqlOnPg.some((d) => d.code === 'DIALECT_SYNTAX')).toBe(true);
+
+    // Valid PostgreSQL array subscript & ARRAY[...] literal -> 0 errors!
+    const validPgArray = analyzeSqlDiagnostics(
+      'SELECT u.tags[1], ARRAY[1, 2] FROM public.users u;',
+      {
+        dialect: 'postgres',
+        activeBundle: pgBundle,
+        activeDatabase: 'app_db',
+      }
+    );
+    expect(validPgArray).toEqual([]);
+
+    // PostgreSQL cross-database 3-part query or USE statement -> flags DIALECT_SYNTAX
+    const pgCrossDb = analyzeSqlDiagnostics('SELECT * FROM other_db.public.users;', {
+      dialect: 'postgres',
+      activeBundle: pgBundle,
+      activeDatabase: 'app_db',
+    });
+    expect(pgCrossDb).toHaveLength(1);
+    expect(pgCrossDb[0].code).toBe('DIALECT_SYNTAX');
+
+    // MySQL backticks + LIMIT switched to MSSQL -> flags DIALECT_SYNTAX
+    const mysqlOnMssql = analyzeSqlDiagnostics('SELECT * FROM `users` LIMIT 10;', {
+      dialect: 'mssql',
+      activeBundle: sampleBundle,
+    });
+    expect(mysqlOnMssql.filter((d) => d.code === 'DIALECT_SYNTAX').length).toBeGreaterThanOrEqual(2);
+  });
 });

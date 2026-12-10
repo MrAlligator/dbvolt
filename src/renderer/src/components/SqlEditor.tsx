@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeSqlDiagnostics,
+  extractReferencedSqlDatabases,
   type SqlDiagnostic,
 } from '../../../shared/sql-diagnostics';
 import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
@@ -52,7 +53,11 @@ import {
   createSmartSqlCompletionSource,
   type SmartSqlCompletionConfig,
 } from '../sql/sql-completion';
-import { getWorkspaceStore, useWorkspaceStore } from '../store/workspace-store';
+import {
+  getWorkspaceStore,
+  pickPreferredDatabaseForConnection,
+  useWorkspaceStore,
+} from '../store/workspace-store';
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 
@@ -256,6 +261,7 @@ export function SqlEditor(): React.JSX.Element {
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const schemaBundleLoading = useWorkspaceStore((s) => s.schemaBundleLoading);
+  const explorerErrors = useWorkspaceStore((s) => s.explorerErrors);
   const disconnectedConnectionIds = useWorkspaceStore((s) => s.disconnectedConnectionIds);
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
@@ -282,15 +288,23 @@ export function SqlEditor(): React.JSX.Element {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const activeConn = connections.find((c) => c.id === activeTab?.connectionId) ?? null;
   const isDarkTheme = theme !== 'daylight';
+  const availableDbs = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
 
   const effectiveDb =
-    activeConn?.dialect === 'sqlite'
-      ? 'main'
-      : activeTab?.database || activeConn?.database || '';
+    pickPreferredDatabaseForConnection(
+      activeConn?.dialect,
+      activeTab?.database || activeConn?.database,
+      availableDbs
+    ) ?? '';
   const bundleKey =
     activeConn && effectiveDb ? `${activeConn.id}::${effectiveDb}` : '';
   const activeBundle = bundleKey ? schemaBundles[bundleKey] ?? null : null;
   const isIndexingSchema = bundleKey ? Boolean(schemaBundleLoading[bundleKey]) : false;
+  const targetConnError = activeConn
+    ? explorerErrors[`db:${activeConn.id}`] ||
+      (bundleKey ? explorerErrors[`bundle:${bundleKey}`] : '') ||
+      ''
+    : '';
 
   const isActiveConnDisconnected = Boolean(
     activeConn && disconnectedConnectionIds[activeConn.id]
@@ -325,6 +339,37 @@ export function SqlEditor(): React.JSX.Element {
       void loadSchemaBundle(activeConn.id, effectiveDb);
     }
   }, [activeConn, isActiveConnDisconnected, effectiveDb, loadSchemaBundle]);
+
+  // Preload schema bundles for any cross-database references (USE <db>, <db>.<schema>.<table>) that exist on the active connection
+  useEffect(() => {
+    if (
+      !activeConn ||
+      activeConn.dialect === 'sqlite' ||
+      isActiveConnDisconnected ||
+      !activeTab?.sql ||
+      availableDbs.length === 0
+    ) {
+      return;
+    }
+    const refDbs = extractReferencedSqlDatabases(activeTab.sql, activeConn.dialect);
+    for (const ref of refDbs) {
+      const matched = availableDbs.find((d) => d.toLowerCase() === ref.toLowerCase());
+      if (matched) {
+        const key = `${activeConn.id}::${matched}`;
+        if (!schemaBundles[key] && !schemaBundleLoading[key]) {
+          void loadSchemaBundle(activeConn.id, matched);
+        }
+      }
+    }
+  }, [
+    activeConn,
+    activeTab?.sql,
+    availableDbs,
+    isActiveConnDisconnected,
+    loadSchemaBundle,
+    schemaBundleLoading,
+    schemaBundles,
+  ]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -484,8 +529,13 @@ export function SqlEditor(): React.JSX.Element {
         const conn = state.connections.find((item) => item.id === tab?.connectionId) ?? null;
         const dialect = conn?.dialect ?? activeDialectRef.current;
 
+        const connDbs = conn ? state.databasesByConn[conn.id] ?? [] : [];
         const currentDb =
-          conn?.dialect === 'sqlite' ? 'main' : tab?.database || conn?.database || '';
+          pickPreferredDatabaseForConnection(
+            conn?.dialect,
+            tab?.database || conn?.database,
+            connDbs
+          ) ?? '';
         const currentKey = conn && currentDb ? `${conn.id}::${currentDb}` : '';
         const connPrefix = conn ? `${conn.id}::` : '';
         const bundlesByDb: Record<string, DatabaseSchemaBundle> = {};
@@ -496,12 +546,23 @@ export function SqlEditor(): React.JSX.Element {
             }
           }
         }
+        const resolvedActiveBundle = currentKey
+          ? state.schemaBundles[currentKey] ??
+            Object.entries(bundlesByDb).find(
+              ([k, b]) =>
+                k.toLowerCase() === currentDb.toLowerCase() ||
+                b?.database?.toLowerCase() === currentDb.toLowerCase()
+            )?.[1] ??
+            null
+          : null;
 
         const sel = view.state.selection.main;
         return analyzeSqlDiagnostics(view.state.doc.toString(), {
           dialect,
           language: state.language,
-          activeBundle: currentKey ? state.schemaBundles[currentKey] ?? null : null,
+          activeDatabase: currentDb || null,
+          availableDatabases: connDbs,
+          activeBundle: resolvedActiveBundle,
           bundlesByDb,
           activeCursorOffset: view.hasFocus && sel.empty ? sel.head : undefined,
         });
@@ -786,8 +847,10 @@ export function SqlEditor(): React.JSX.Element {
     activeBundle,
     activeConn?.dialect,
     activeConn?.id,
+    availableDbs,
     buildLiveDiagExtension,
     buildPlayGutterExtension,
+    databasesByConn,
     effectiveDb,
     language,
     schemaBundles,
@@ -837,7 +900,6 @@ export function SqlEditor(): React.JSX.Element {
     return <div className="flex-1" />;
   }
 
-  const availableDbs = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
   const hasSelection = Boolean(
     activeTab.selection &&
       activeTab.selection.to > activeTab.selection.from &&
@@ -971,7 +1033,7 @@ export function SqlEditor(): React.JSX.Element {
               </span>
               <CustomSelect
                 variant="ghost"
-                value={activeTab.database ?? ''}
+                value={effectiveDb || activeTab.database || ''}
                 options={databaseOptions}
                 placeholder={t.selectDatabasePlaceholder}
                 ariaLabel="Target database"
@@ -1004,6 +1066,32 @@ export function SqlEditor(): React.JSX.Element {
                   {activeBundle.objects.length}
                 </span>
               )}
+            </button>
+          )}
+
+          {targetConnError && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (!activeConn) return;
+                if (activeConn.dialect !== 'sqlite') {
+                  void loadDatabases(activeConn.id, true);
+                }
+                if (effectiveDb) {
+                  void loadSchemaBundle(activeConn.id, effectiveDb, true);
+                }
+              }}
+              title={targetConnError}
+              className="ml-1 flex h-6 max-w-[210px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                border: '1px solid rgba(248, 113, 113, 0.35)',
+                color: 'var(--status-err)',
+              }}
+            >
+              <AlertCircle className="h-3 w-3 shrink-0" />
+              <span className="truncate">{targetConnError}</span>
             </button>
           )}
 

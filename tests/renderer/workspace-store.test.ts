@@ -590,4 +590,78 @@ describe('workspace-store', () => {
     expect(harness.executedRequests).toHaveLength(2);
     expect(harness.executedRequests[1].sql).toBe(script);
   });
+
+  it('wakes disconnected target connection, resolves a preferred user database when conn.database is empty, and preloads schemaBundle on updateTabTarget', async () => {
+    (harness.api.connections.list as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        id: 'conn-1',
+        name: 'Local MSSQL',
+        dialect: 'mssql' as const,
+        host: 'localhost',
+        port: 1433,
+        database: 'Sales',
+        hasPassword: true,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+      {
+        id: 'conn-mysql',
+        name: 'Local MySQL',
+        dialect: 'mysql' as const,
+        host: '127.0.0.1',
+        port: 3306,
+        database: '',
+        hasPassword: true,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      },
+    ]);
+
+    (harness.api.explorer.listDatabases as ReturnType<typeof vi.fn>).mockImplementation(
+      async (connId: string) => {
+        if (connId === 'conn-mysql') {
+          return ['information_schema', 'mysql', 'performance_schema', 'shop_db'];
+        }
+        return ['Sales'];
+      }
+    );
+
+    const mockGetSchemaBundle = vi.fn(async (_connId: string, db: string) => ({
+      database: db,
+      defaultSchema: db,
+      objects: [
+        {
+          schema: db,
+          name: 'products',
+          kind: 'table' as const,
+          columns: [{ name: 'id', dataType: 'int' }],
+        },
+      ],
+    }));
+    harness.api.explorer.getSchemaBundle = mockGetSchemaBundle;
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: 'SELECT * FROM dbo.Orders;',
+    });
+
+    // Disconnect conn-mysql first, then select it in the tab's Connection dropdown
+    await store.getState().disconnectConnection('conn-mysql');
+    expect(store.getState().disconnectedConnectionIds['conn-mysql']).toBe(true);
+
+    await store.getState().updateTabTarget(tabId, 'conn-mysql');
+
+    // Wait for async database resolution & schema bundle preload
+    await vi.waitFor(() => {
+      expect(store.getState().disconnectedConnectionIds['conn-mysql']).toBeFalsy();
+      const updatedTab = store.getState().tabs.find((t) => t.id === tabId);
+      expect(updatedTab?.connectionId).toBe('conn-mysql');
+      expect(updatedTab?.database).toBe('shop_db');
+      expect(store.getState().schemaBundles['conn-mysql::shop_db']).toBeDefined();
+    });
+
+    expect(mockGetSchemaBundle).toHaveBeenCalledWith('conn-mysql', 'shop_db');
+  });
 });

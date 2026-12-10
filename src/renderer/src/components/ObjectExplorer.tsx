@@ -247,6 +247,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openObjectTab = useWorkspaceStore((s) => s.openObjectTab);
   const openDiagnosticTab = useWorkspaceStore((s) => s.openDiagnosticTab);
+  const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const runActiveQuery = useWorkspaceStore((s) => s.runActiveQuery);
 
@@ -1596,8 +1597,10 @@ export function ObjectExplorer(): React.JSX.Element {
                         <div
                           key={fkNodeKey}
                           data-tree-key={fkNodeKey}
-                          onClick={() => setSelectedNodeKey(fkNodeKey)}
-                          onDoubleClick={jumpRef}
+                          onClick={() => {
+                            setSelectedNodeKey(fkNodeKey);
+                            jumpRef();
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -1864,58 +1867,66 @@ export function ObjectExplorer(): React.JSX.Element {
                               openMenuAt(e.clientX, e.clientY);
                             }}
                             style={rowSelectionStyle(objNodeKey)}
-                            className="group flex items-center justify-between rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
+                            className="group flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
                           >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedNodeKey(objNodeKey);
-                                if (canExpandMeta) {
-                                  toggleNode(objNodeKey, () =>
-                                    void loadTableMetadataForTree(
-                                      conn,
-                                      dbName,
-                                      schemaName,
-                                      obj.name
-                                    )
-                                  );
-                                }
-                              }}
-                              onDoubleClick={() =>
-                                openObjectTab({
-                                  connectionId: conn.id,
-                                  database: dbName,
-                                  schema: schemaName,
-                                  name: obj.name,
-                                  objectKind: obj.kind,
-                                })
-                              }
-                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
-                            >
+                            <div className="flex min-w-0 flex-1 items-center gap-1">
                               {canExpandMeta ? (
-                                isObjOpen ? (
-                                  <ChevronDown
-                                    className="h-3 w-3 shrink-0"
-                                    style={{ color: 'var(--text-muted)' }}
-                                  />
-                                ) : (
-                                  <ChevronRight
-                                    className="h-3 w-3 shrink-0"
-                                    style={{ color: 'var(--text-muted)' }}
-                                  />
-                                )
+                                <button
+                                  type="button"
+                                  aria-label={
+                                    isObjOpen
+                                      ? `Collapse ${obj.name} columns`
+                                      : `Expand ${obj.name} columns`
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedNodeKey(objNodeKey);
+                                    toggleNode(objNodeKey, () =>
+                                      void loadTableMetadataForTree(
+                                        conn,
+                                        dbName,
+                                        schemaName,
+                                        obj.name
+                                      )
+                                    );
+                                  }}
+                                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--bg-active)]"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  {isObjOpen ? (
+                                    <ChevronDown className="h-3 w-3 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="h-3 w-3 shrink-0" />
+                                  )}
+                                </button>
                               ) : (
-                                <span className="w-3 shrink-0" />
+                                <span className="w-4 shrink-0" />
                               )}
-                              {renderObjectKindIcon(obj.kind)}
-                              <span className="truncate">{obj.name}</span>
-                              {isObjPinned && (
-                                <Pin
-                                  className="h-2.5 w-2.5 shrink-0"
-                                  style={{ color: '#fbbf24' }}
-                                />
-                              )}
-                            </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedNodeKey(objNodeKey);
+                                  openObjectTab({
+                                    connectionId: conn.id,
+                                    database: dbName,
+                                    schema: schemaName,
+                                    name: obj.name,
+                                    objectKind: obj.kind,
+                                  });
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+                              >
+                                {renderObjectKindIcon(obj.kind)}
+                                <span className="truncate">{obj.name}</span>
+                                {isObjPinned && (
+                                  <Pin
+                                    className="h-2.5 w-2.5 shrink-0"
+                                    style={{ color: '#fbbf24' }}
+                                  />
+                                )}
+                              </button>
+                            </div>
                             <button
                               type="button"
                               aria-label={`Actions for ${obj.name}`}
@@ -2029,6 +2040,17 @@ export function ObjectExplorer(): React.JSX.Element {
                     triggers.map((tr) => {
                       const trKey = `trig:${schCacheKey}::${tr.tableName}::${tr.name}`;
                       const openTr = (): void => {
+                        const existing = tabs.find(
+                          (tab) =>
+                            (!tab.tabType || tab.tabType === 'query') &&
+                            tab.title === `${tr.name}.sql` &&
+                            tab.connectionId === conn.id &&
+                            tab.database === dbName
+                        );
+                        if (existing) {
+                          setActiveTab(existing.id);
+                          return;
+                        }
                         openNewTab({
                           title: `${tr.name}.sql`,
                           connectionId: conn.id,
@@ -2064,8 +2086,10 @@ export function ObjectExplorer(): React.JSX.Element {
                           key={trKey}
                           type="button"
                           data-tree-key={trKey}
-                          onClick={() => setSelectedNodeKey(trKey)}
-                          onDoubleClick={openTr}
+                          onClick={() => {
+                            setSelectedNodeKey(trKey);
+                            openTr();
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -2649,6 +2673,16 @@ export function ObjectExplorer(): React.JSX.Element {
                 });
               }}
               onRunLinkedSql={(title, sql) => {
+                const existing = tabs.find(
+                  (tab) =>
+                    (!tab.tabType || tab.tabType === 'query') &&
+                    tab.title === title &&
+                    tab.connectionId === conn.id
+                );
+                if (existing) {
+                  setActiveTab(existing.id);
+                  return;
+                }
                 openNewTab({
                   title,
                   connectionId: conn.id,

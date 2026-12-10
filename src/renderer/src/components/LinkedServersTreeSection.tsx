@@ -293,8 +293,10 @@ export function LinkedServersTreeSection({
             fullQuerySql: selectSql,
           })
         }
-        onClick={() => setSelectedNodeKey(objKey)}
-        onDoubleClick={() => onRunLinkedSql(tabTitle, selectSql)}
+        onClick={() => {
+          setSelectedNodeKey(objKey);
+          onRunLinkedSql(tabTitle, selectSql);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();

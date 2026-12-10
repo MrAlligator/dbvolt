@@ -7,9 +7,11 @@ import type {
 } from './types';
 
 export type SqlDiagnosticCode =
+  | 'UNKNOWN_DATABASE'
   | 'UNKNOWN_TABLE'
   | 'UNKNOWN_ALIAS'
   | 'UNKNOWN_COLUMN'
+  | 'DIALECT_SYNTAX'
   | 'ORPHAN_CLAUSE'
   | 'TRAILING_COMMA'
   | 'UNCLOSED_STRING'
@@ -27,6 +29,8 @@ export interface SqlDiagnostic {
 export interface AnalyzeSqlDiagnosticsOptions {
   dialect?: DbDialect;
   language?: UiLanguage;
+  activeDatabase?: string | null;
+  availableDatabases?: string[];
   activeBundle?: DatabaseSchemaBundle | null;
   bundlesByDb?: Record<string, DatabaseSchemaBundle>;
   activeCursorOffset?: number;
@@ -452,12 +456,16 @@ function formatMessage(
 ): string {
   if (lang === 'id') {
     switch (code) {
+      case 'UNKNOWN_DATABASE':
+        return `Database '${arg1}' tidak ditemukan pada koneksi ini.`;
       case 'UNKNOWN_TABLE':
         return `Tabel atau view '${arg1}' tidak ditemukan di database '${arg2}'.`;
       case 'UNKNOWN_ALIAS':
         return `Alias atau tabel '${arg1}' tidak terdaftar pada kueri ini.`;
       case 'UNKNOWN_COLUMN':
         return `Kolom '${arg1}' tidak ditemukan pada tabel '${arg2}'.`;
+      case 'DIALECT_SYNTAX':
+        return arg2 || arg1;
       case 'ORPHAN_CLAUSE':
         return `Klausa '${arg1}' terputus dari kueri utama (cek tanda ';' di atasnya).`;
       case 'TRAILING_COMMA':
@@ -470,12 +478,16 @@ function formatMessage(
   }
 
   switch (code) {
+    case 'UNKNOWN_DATABASE':
+      return `Database '${arg1}' does not exist on this connection.`;
     case 'UNKNOWN_TABLE':
       return `Table or view '${arg1}' does not exist in database '${arg2}'.`;
     case 'UNKNOWN_ALIAS':
       return `Unknown table or alias '${arg1}' in this statement.`;
     case 'UNKNOWN_COLUMN':
       return `Column '${arg1}' does not exist on '${arg2}'.`;
+    case 'DIALECT_SYNTAX':
+      return arg1;
     case 'ORPHAN_CLAUSE':
       return `Unexpected '${arg1}' at start of statement (check for a premature ';' above).`;
     case 'TRAILING_COMMA':
@@ -485,6 +497,63 @@ function formatMessage(
     case 'UNMATCHED_PAREN':
       return `Unmatched parenthesis '${arg1}'.`;
   }
+}
+
+export function extractReferencedSqlDatabases(
+  doc: string,
+  dialect: DbDialect = 'mssql'
+): string[] {
+  if (!doc.trim() || dialect === 'sqlite') return [];
+  const found = new Map<string, string>();
+  const stmts = extractSqlStatementsWithRanges(doc, dialect);
+
+  for (const stmt of stmts) {
+    const tokens = tokenizeSliceWithOffsets(doc, stmt.from, stmt.to, dialect);
+    if (tokens.length === 0) continue;
+
+    if (tokens[0].kind === 'word' && tokens[0].upper === 'USE' && isIdentToken(tokens[1])) {
+      const db = stripQuotes(tokens[1].raw).trim();
+      if (db) found.set(db.toLowerCase(), db);
+    }
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tk = tokens[i];
+      if (
+        tk.kind === 'word' &&
+        (tk.upper === 'FROM' ||
+          tk.upper === 'JOIN' ||
+          tk.upper === 'APPLY' ||
+          tk.upper === 'UPDATE' ||
+          tk.upper === 'INTO' ||
+          tk.upper === 'USING')
+      ) {
+        let p = i + 1;
+        if (!isIdentToken(tokens[p])) continue;
+        const segs: string[] = [stripQuotes(tokens[p].raw)];
+        p++;
+        while (p < tokens.length && tokens[p].raw === '.') {
+          p++;
+          if (p < tokens.length && tokens[p].raw === '.') {
+            segs.push('');
+            p++;
+          }
+          if (p < tokens.length && isIdentToken(tokens[p])) {
+            segs.push(stripQuotes(tokens[p].raw));
+            p++;
+          } else {
+            break;
+          }
+        }
+        if (segs.length === 3 && segs[0]) {
+          found.set(segs[0].toLowerCase(), segs[0]);
+        } else if (dialect === 'mysql' && segs.length === 2 && segs[0]) {
+          found.set(segs[0].toLowerCase(), segs[0]);
+        }
+      }
+    }
+  }
+
+  return [...found.values()];
 }
 
 export function analyzeSqlDiagnostics(
@@ -515,6 +584,13 @@ export function analyzeSqlDiagnostics(
   const stmts = extractSqlStatementsWithRanges(doc, dialect);
   const diagnostics: SqlDiagnostic[] = [];
   const createdTablesInDoc = new Set<string>();
+  const availableDbSet =
+    options.availableDatabases && options.availableDatabases.length > 0
+      ? new Set(options.availableDatabases.map((d) => d.toLowerCase()))
+      : null;
+  const effectiveActiveDbName =
+    options.activeDatabase?.trim() || options.activeBundle?.database || '';
+  const effectiveActiveDbLower = effectiveActiveDbName.toLowerCase();
   let currentActiveBundle: DatabaseSchemaBundle | null | undefined = options.activeBundle;
 
   for (const stmt of stmts) {
@@ -523,8 +599,34 @@ export function analyzeSqlDiagnostics(
 
     // Track USE <database> context shifts across batches in the same script
     if (tokens[0].kind === 'word' && tokens[0].upper === 'USE' && isIdentToken(tokens[1])) {
-      const useDbLower = stripQuotes(tokens[1].raw).toLowerCase();
-      if (options.activeBundle?.database.toLowerCase() === useDbLower) {
+      const useDbClean = stripQuotes(tokens[1].raw);
+      const useDbLower = useDbClean.toLowerCase();
+      if (dialect === 'postgres' || dialect === 'sqlite') {
+        const engineLabel = dialect === 'postgres' ? 'PostgreSQL' : 'SQLite';
+        diagnostics.push({
+          from: tokens[0].from,
+          to: tokens[1].to,
+          line: lineAt(tokens[0].from),
+          severity: 'error',
+          code: 'DIALECT_SYNTAX',
+          message: formatMessage(
+            lang,
+            'DIALECT_SYNTAX',
+            `'USE ${useDbClean}' is not supported in ${engineLabel}.`,
+            `Perintah 'USE ${useDbClean}' tidak didukung pada ${engineLabel}.`
+          ),
+        });
+      } else if (availableDbSet && !availableDbSet.has(useDbLower)) {
+        diagnostics.push({
+          from: tokens[1].from,
+          to: tokens[1].to,
+          line: lineAt(tokens[1].from),
+          severity: 'error',
+          code: 'UNKNOWN_DATABASE',
+          message: formatMessage(lang, 'UNKNOWN_DATABASE', useDbClean),
+        });
+        // Keep currentActiveBundle intact so tables below are also checked against the active connection DB
+      } else if (options.activeBundle?.database.toLowerCase() === useDbLower) {
         currentActiveBundle = options.activeBundle;
       } else if (options.bundlesByDb) {
         const hit = Object.entries(options.bundlesByDb).find(
@@ -652,6 +754,121 @@ export function analyzeSqlDiagnostics(
             severity: 'error',
             code: 'TRAILING_COMMA',
             message: formatMessage(lang, 'TRAILING_COMMA', nxt.raw),
+          });
+        }
+      }
+    }
+
+    // 4b. Check dialect-incompatible syntax (quote styles, SELECT TOP vs LIMIT)
+    for (let idx = 0; idx < tokens.length; idx++) {
+      const tk = tokens[idx];
+
+      if (tk.kind === 'quotedIdent') {
+        if (tk.raw.startsWith('`') && (dialect === 'mssql' || dialect === 'postgres')) {
+          const engineLabel = dialect === 'mssql' ? 'SQL Server' : 'PostgreSQL';
+          diagnostics.push({
+            from: tk.from,
+            to: tk.to,
+            line: lineAt(tk.from),
+            severity: 'error',
+            code: 'DIALECT_SYNTAX',
+            message: formatMessage(
+              lang,
+              'DIALECT_SYNTAX',
+              `Backtick identifier ${tk.raw} is not valid in ${engineLabel}.`,
+              `Tanda kutip backtick ${tk.raw} tidak valid pada ${engineLabel}.`
+            ),
+          });
+        } else if (tk.raw.startsWith('[') && (dialect === 'mysql' || dialect === 'postgres')) {
+          const prev = idx > 0 ? tokens[idx - 1] : undefined;
+          const isPgArrayBracket =
+            dialect === 'postgres' &&
+            prev !== undefined &&
+            ((prev.kind === 'word' &&
+              !CLAUSE_STOPWORDS.has(prev.upper) &&
+              prev.upper !== 'DISTINCT' &&
+              prev.upper !== 'ALL' &&
+              prev.upper !== 'TOP') ||
+              (prev.kind === 'quotedIdent' && prev.raw.startsWith('"')) ||
+              (prev.kind === 'quotedIdent' && prev.raw.startsWith('[')) ||
+              prev.raw === ')');
+
+          if (!isPgArrayBracket) {
+            const engineLabel = dialect === 'mysql' ? 'MySQL' : 'PostgreSQL';
+            const expectedQuote = dialect === 'mysql' ? '`identifier`' : '"identifier"';
+            diagnostics.push({
+              from: tk.from,
+              to: tk.to,
+              line: lineAt(tk.from),
+              severity: 'error',
+              code: 'DIALECT_SYNTAX',
+              message: formatMessage(
+                lang,
+                'DIALECT_SYNTAX',
+                `Bracket identifier ${tk.raw} is not valid in ${engineLabel} (use ${expectedQuote}).`,
+                `Tanda kurung siku ${tk.raw} tidak valid pada ${engineLabel} (gunakan ${expectedQuote}).`
+              ),
+            });
+          }
+        }
+      }
+
+      if (tk.kind === 'word' && tk.upper === 'SELECT' && dialect !== 'mssql') {
+        let topIdx = idx + 1;
+        if (
+          tokens[topIdx]?.kind === 'word' &&
+          (tokens[topIdx].upper === 'DISTINCT' || tokens[topIdx].upper === 'ALL')
+        ) {
+          topIdx++;
+        }
+        const topTok = tokens[topIdx];
+        const afterTop = tokens[topIdx + 1];
+        if (
+          topTok?.kind === 'word' &&
+          topTok.upper === 'TOP' &&
+          afterTop &&
+          (afterTop.kind === 'number' || afterTop.raw === '(')
+        ) {
+          const endIdx =
+            afterTop.raw === '('
+              ? Math.min(tokens.length - 1, Math.max(topIdx + 1, skipBalancedParens(tokens, topIdx + 1) - 1))
+              : topIdx + 1;
+          diagnostics.push({
+            from: topTok.from,
+            to: tokens[endIdx].to,
+            line: lineAt(topTok.from),
+            severity: 'error',
+            code: 'DIALECT_SYNTAX',
+            message: formatMessage(
+              lang,
+              'DIALECT_SYNTAX',
+              `'SELECT TOP' is SQL Server syntax; use 'LIMIT' in ${dialect.toUpperCase()}.`,
+              `'SELECT TOP' adalah sintaks SQL Server; gunakan 'LIMIT' pada ${dialect.toUpperCase()}.`
+            ),
+          });
+        }
+      }
+
+      if (tk.kind === 'word' && tk.upper === 'LIMIT' && dialect === 'mssql') {
+        const nxt = tokens[idx + 1];
+        if (
+          nxt &&
+          (nxt.kind === 'number' ||
+            (nxt.kind === 'word' && nxt.raw.startsWith('@')) ||
+            nxt.raw === '(')
+        ) {
+          diagnostics.push({
+            from: tk.from,
+            to: nxt.to,
+            line: lineAt(tk.from),
+            severity: 'error',
+            code: 'DIALECT_SYNTAX',
+            message: formatMessage(
+              lang,
+              'DIALECT_SYNTAX',
+              `'LIMIT' is not supported in SQL Server; use 'SELECT TOP' or 'OFFSET ... FETCH'.`,
+              `'LIMIT' tidak didukung pada SQL Server; gunakan 'SELECT TOP' atau 'OFFSET ... FETCH'.`
+            ),
           });
         }
       }
@@ -808,30 +1025,100 @@ export function analyzeSqlDiagnostics(
         segments.some((seg) => SYSTEM_SCHEMAS.has(seg.toLowerCase()));
 
       let resolvedForColumns: SchemaBundleObject | null = null;
+      const touchesLiveCursor =
+        !endsWithSemicolon &&
+        options.activeCursorOffset !== undefined &&
+        options.activeCursorOffset >= chainFrom &&
+        options.activeCursorOffset <= chainTo;
 
-      if (!isTvf && !cteNames.has(bareLower) && !isSystemOrTemp && segments.length <= 3) {
-        const { ownerBundle, matchedObject } = resolveObjectInBundles(
-          segments,
-          dialect,
-          currentActiveBundle,
-          options.bundlesByDb
-        );
-
-        if (matchedObject) {
-          resolvedForColumns = matchedObject.columns.length > 0 ? matchedObject : null;
-        } else if (
-          validateExistence &&
-          !createdTablesInDoc.has(bareLower) &&
-          ownerBundle &&
-          ownerBundle.objects.length > 0
-        ) {
-          const touchesLiveCursor =
-            !endsWithSemicolon &&
-            options.activeCursorOffset !== undefined &&
-            options.activeCursorOffset >= chainFrom &&
-            options.activeCursorOffset <= chainTo;
-
+      if (!isTvf && !cteNames.has(bareLower) && !isSystemOrTemp) {
+        if (segments.length >= 4) {
+          if (dialect !== 'mssql' && !touchesLiveCursor) {
+            diagnostics.push({
+              from: chainFrom,
+              to: chainTo,
+              line: lineAt(chainFrom),
+              severity: 'error',
+              code: 'DIALECT_SYNTAX',
+              message: formatMessage(
+                lang,
+                'DIALECT_SYNTAX',
+                `4-part object reference '${doc.slice(chainFrom, chainTo)}' is only supported in SQL Server.`,
+                `Referensi objek 4-bagian '${doc.slice(chainFrom, chainTo)}' hanya didukung pada SQL Server.`
+              ),
+            });
+          }
+        } else if (segments.length === 3 && (dialect === 'mysql' || dialect === 'sqlite')) {
           if (!touchesLiveCursor) {
+            const engineLabel = dialect === 'mysql' ? 'MySQL' : 'SQLite';
+            diagnostics.push({
+              from: chainFrom,
+              to: chainTo,
+              line: lineAt(chainFrom),
+              severity: 'error',
+              code: 'DIALECT_SYNTAX',
+              message: formatMessage(
+                lang,
+                'DIALECT_SYNTAX',
+                `3-part object reference '${doc.slice(chainFrom, chainTo)}' is not supported in ${engineLabel}.`,
+                `Referensi objek 3-bagian '${doc.slice(chainFrom, chainTo)}' tidak didukung pada ${engineLabel}.`
+              ),
+            });
+          }
+        } else if (
+          segments.length === 3 &&
+          dialect === 'postgres' &&
+          effectiveActiveDbLower &&
+          segments[0].toLowerCase() !== effectiveActiveDbLower
+        ) {
+          if (!touchesLiveCursor) {
+            diagnostics.push({
+              from: chainFrom,
+              to: chainTo,
+              line: lineAt(chainFrom),
+              severity: 'error',
+              code: 'DIALECT_SYNTAX',
+              message: formatMessage(
+                lang,
+                'DIALECT_SYNTAX',
+                `Cross-database reference '${segments[0]}' is not allowed in PostgreSQL (active database: '${effectiveActiveDbName}').`,
+                `Referensi lintas database '${segments[0]}' tidak diizinkan pada PostgreSQL (database aktif: '${effectiveActiveDbName}').`
+              ),
+            });
+          }
+        } else if (
+          ((segments.length === 3 && dialect === 'mssql' && segments[0].toLowerCase() !== 'tempdb') ||
+            (segments.length === 2 && dialect === 'mysql')) &&
+          availableDbSet &&
+          segments[0] &&
+          !availableDbSet.has(segments[0].toLowerCase())
+        ) {
+          if (!touchesLiveCursor) {
+            diagnostics.push({
+              from: chainFrom,
+              to: chainTo,
+              line: lineAt(chainFrom),
+              severity: 'error',
+              code: 'UNKNOWN_DATABASE',
+              message: formatMessage(lang, 'UNKNOWN_DATABASE', segments[0]),
+            });
+          }
+        } else {
+          const { ownerBundle, matchedObject } = resolveObjectInBundles(
+            segments,
+            dialect,
+            currentActiveBundle,
+            options.bundlesByDb
+          );
+
+          if (matchedObject) {
+            resolvedForColumns = matchedObject.columns.length > 0 ? matchedObject : null;
+          } else if (
+            validateExistence &&
+            !createdTablesInDoc.has(bareLower) &&
+            ownerBundle &&
+            !touchesLiveCursor
+          ) {
             diagnostics.push({
               from: chainFrom,
               to: chainTo,
