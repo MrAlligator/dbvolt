@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   listUnindexedDatabases,
+  matchExplorerName,
   searchCatalogBundles,
 } from '../../src/renderer/src/utils/explorer-search';
 import type { ConnectionProfile, DatabaseSchemaBundle } from '../../src/shared/types';
@@ -123,5 +124,69 @@ describe('explorer-search: Global Catalog Search across schemas, routines, and c
       { connectionId: 'c1', database: 'hrms_db' },
       { connectionId: 'c1', database: 'sales_db' },
     ]);
+  });
+
+  it('matches both users and user_access in similar mode while matching ONLY users in exact mode (with optional case sensitivity)', () => {
+    // Similar mode (default, case-insensitive): "users" matches users, USERS, user_access, access_user, app_users
+    const exactHit = matchExplorerName('users', 'users', { mode: 'similar' });
+    const upperHit = matchExplorerName('USERS', 'users', { mode: 'similar' });
+    const subseqHit = matchExplorerName('user_access', 'users', { mode: 'similar' });
+    const multiTokenHit = matchExplorerName('access_user', 'users', { mode: 'similar' });
+    const substrHit = matchExplorerName('app_users', 'users', { mode: 'similar' });
+
+    expect(exactHit.matched).toBe(true);
+    expect(upperHit.matched).toBe(true);
+    expect(subseqHit.matched).toBe(true);
+    expect(multiTokenHit.matched).toBe(true);
+    expect(substrHit.matched).toBe(true);
+    // Exact name ranks higher than fuzzy letter match
+    expect(exactHit.score).toBeGreaterThan(subseqHit.score);
+
+    // Rejects noisy unrelated scatter
+    expect(matchExplorerName('business_partners', 'users', { mode: 'similar' }).matched).toBe(false);
+    expect(matchExplorerName('assets', 'users', { mode: 'similar' }).matched).toBe(false);
+
+    // Exact mode (case-insensitive by default): ONLY "users" / "USERS" match!
+    expect(matchExplorerName('users', 'users', { mode: 'exact' }).matched).toBe(true);
+    expect(matchExplorerName('USERS', 'users', { mode: 'exact' }).matched).toBe(true);
+    expect(matchExplorerName('user_access', 'users', { mode: 'exact' }).matched).toBe(false);
+    expect(matchExplorerName('app_users', 'users', { mode: 'exact' }).matched).toBe(false);
+
+    // Case-sensitive toggle ON ("Aa"): "USERS" rejected when searching lowercase "users"
+    expect(
+      matchExplorerName('USERS', 'users', { mode: 'exact', caseSensitive: true }).matched
+    ).toBe(false);
+    expect(
+      matchExplorerName('users', 'users', { mode: 'exact', caseSensitive: true }).matched
+    ).toBe(true);
+
+    // searchCatalogBundles respects exact vs similar mode
+    const userBundles: Record<string, DatabaseSchemaBundle> = {
+      'c1::asset_db': {
+        database: 'asset_db',
+        defaultSchema: 'dbo',
+        objects: [
+          { schema: 'dbo', name: 'user_access', kind: 'table', columns: [] },
+          { schema: 'dbo', name: 'users', kind: 'table', columns: [] },
+          { schema: 'dbo', name: 'business_partners', kind: 'table', columns: [] },
+        ],
+      },
+    };
+
+    const similarHits = searchCatalogBundles({
+      query: 'users',
+      connections,
+      schemaBundles: userBundles,
+      mode: 'similar',
+    });
+    expect(similarHits.map((h) => h.objectName)).toEqual(['users', 'user_access']);
+
+    const exactHits = searchCatalogBundles({
+      query: 'users',
+      connections,
+      schemaBundles: userBundles,
+      mode: 'exact',
+    });
+    expect(exactHits.map((h) => h.objectName)).toEqual(['users']);
   });
 });

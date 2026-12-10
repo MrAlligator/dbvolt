@@ -19,6 +19,10 @@ import { quoteIdent } from '../../../shared/sql-mutations';
 import type { ConnectionProfile } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
 import type { DragMetaPayload } from '../utils/explorer-actions';
+import {
+  matchExplorerName,
+  type ExplorerSearchOptions,
+} from '../utils/explorer-search';
 import type { KeyboardTreeNodeDescriptor } from '../utils/explorer-tree-model';
 import {
   fetchLinkedCatalogs,
@@ -47,6 +51,8 @@ export interface LinkedServersTreeSectionProps {
   isConnectedLoaded: boolean;
   isDisconnected: boolean;
   lowerFilter: string;
+  filterQuery?: string;
+  searchOptions?: ExplorerSearchOptions;
   expanded: Record<string, boolean>;
   toggleNode: (key: string, onExpand?: () => void) => void;
   setSelectedNodeKey: (key: string) => void;
@@ -70,6 +76,8 @@ export function LinkedServersTreeSection({
   isConnectedLoaded,
   isDisconnected,
   lowerFilter,
+  filterQuery,
+  searchOptions,
   expanded,
   toggleNode,
   setSelectedNodeKey,
@@ -550,11 +558,13 @@ export function LinkedServersTreeSection({
                               ? t.treeDefaultCatalogLabel
                               : cat;
                           const rawObjs = objectsByCatalog[catMapKey] ?? [];
-                          const filteredObjs = lowerFilter
+                          const activeQuery = (filterQuery ?? lowerFilter).trim();
+                          const filteredObjs = activeQuery
                             ? rawObjs.filter(
                                 (o) =>
-                                  o.name.toLowerCase().includes(lowerFilter) ||
-                                  o.schema.toLowerCase().includes(lowerFilter)
+                                  matchExplorerName(o.name, activeQuery, searchOptions).matched ||
+                                  (searchOptions?.mode !== 'exact' &&
+                                    matchExplorerName(o.schema, activeQuery, searchOptions).matched)
                               )
                             : rawObjs;
 
@@ -677,11 +687,13 @@ export function LinkedServersTreeSection({
                       (() => {
                         const directKey = `${srv.name}::${LINKED_DEFAULT_CATALOG_SENTINEL}`;
                         const rawObjs = objectsByCatalog[directKey] ?? [];
-                        const filteredObjs = lowerFilter
+                        const activeQuery = (filterQuery ?? lowerFilter).trim();
+                        const filteredObjs = activeQuery
                           ? rawObjs.filter(
                               (o) =>
-                                o.name.toLowerCase().includes(lowerFilter) ||
-                                o.schema.toLowerCase().includes(lowerFilter)
+                                matchExplorerName(o.name, activeQuery, searchOptions).matched ||
+                                (searchOptions?.mode !== 'exact' &&
+                                  matchExplorerName(o.schema, activeQuery, searchOptions).matched)
                             )
                           : rawObjs;
 

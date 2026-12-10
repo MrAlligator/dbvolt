@@ -97,4 +97,22 @@ describe('explorer-tree categorization', () => {
     const mysqlFn = buildNewObjectTemplateSql('mysql', 'shop', 'function');
     expect(mysqlFn).toContain('CREATE FUNCTION `shop`.`fn_new_function`');
   });
+
+  it('filters category objects using Similar (users + user_access) vs Exact (users only) modes', () => {
+    const objs: SchemaObjectSummary[] = [
+      { schema: 'dbo', name: 'user_access', kind: 'table' },
+      { schema: 'dbo', name: 'users', kind: 'table' },
+      { schema: 'dbo', name: 'business_partners', kind: 'table' },
+    ];
+
+    const similarGroups = groupSchemaObjectsByCategory(objs, 'mssql', 'users', {
+      mode: 'similar',
+    });
+    expect(similarGroups[0].items.map((i) => i.name)).toEqual(['users', 'user_access']);
+
+    const exactGroups = groupSchemaObjectsByCategory(objs, 'mssql', 'users', {
+      mode: 'exact',
+    });
+    expect(exactGroups[0].items.map((i) => i.name)).toEqual(['users']);
+  });
 });

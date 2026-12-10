@@ -51,6 +51,12 @@ export interface TranslationDictionary {
   refreshConnections: string;
   filterPlaceholder: string;
   toggleFilter: string;
+  searchModeSimilar: string;
+  searchModeSimilarHint: string;
+  searchModeExact: string;
+  searchModeExactHint: string;
+  searchMatchCaseHint: string;
+  clearSearchBtn: string;
   noConnectionsTitle: string;
   noConnectionsHint: string;
   addConnectionBtn: string;
@@ -477,8 +483,14 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     connectionsHeader: 'Connections',
     collapseAll: 'Collapse All',
     refreshConnections: 'Refresh All',
-    filterPlaceholder: 'Filter tables, views, routines...',
-    toggleFilter: 'Filter Objects',
+    filterPlaceholder: 'Search tables, views, routines...',
+    toggleFilter: 'Search Objects',
+    searchModeSimilar: 'Similar',
+    searchModeSimilarHint: 'Match similar letter content & names (e.g. users and user_access)',
+    searchModeExact: 'Exact',
+    searchModeExactHint: 'Match exact object name only (e.g. users only)',
+    searchMatchCaseHint: 'Match uppercase / lowercase (Aa)',
+    clearSearchBtn: 'Clear search',
     noConnectionsTitle: 'No connections yet',
     noConnectionsHint: 'Connect SQL Server, PostgreSQL, MySQL, or SQLite to explore schemas.',
     addConnectionBtn: 'New Connection',
@@ -913,7 +925,13 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     collapseAll: 'Tutup Semua Pohon',
     refreshConnections: 'Muat Ulang',
     filterPlaceholder: 'Cari tabel, view, prosedur...',
-    toggleFilter: 'Saring Objek',
+    toggleFilter: 'Cari Objek',
+    searchModeSimilar: 'Mirip',
+    searchModeSimilarHint: 'Cocokkan kemiripan kandungan huruf (mis. users dan user_access)',
+    searchModeExact: 'Sama Persis',
+    searchModeExactHint: 'Hanya tampilkan nama yang sama persis (mis. users saja)',
+    searchMatchCaseHint: 'Bedakan huruf besar / kecil (Aa)',
+    clearSearchBtn: 'Hapus pencarian',
     noConnectionsTitle: 'Belum ada koneksi',
     noConnectionsHint: 'Hubungkan SQL Server, PostgreSQL, MySQL, atau SQLite untuk mulai bekerja.',
     addConnectionBtn: 'Koneksi Baru',

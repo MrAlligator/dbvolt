@@ -71,8 +71,11 @@ import {
 } from '../utils/explorer-export';
 import {
   listUnindexedDatabases,
+  matchExplorerName,
   searchCatalogBundles,
   type CatalogSearchHit,
+  type ExplorerSearchMode,
+  type ExplorerSearchOptions,
 } from '../utils/explorer-search';
 import {
   computeKeyboardTreeAction,
@@ -258,8 +261,14 @@ export function ObjectExplorer(): React.JSX.Element {
       ? activeTab
       : null;
 
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(true);
   const [filterText, setFilterText] = useState('');
+  const [searchMode, setSearchMode] = useState<ExplorerSearchMode>(() =>
+    loadStoredJson<ExplorerSearchMode>('dbvolt.explorer.searchMode.v1', 'similar')
+  );
+  const [caseSensitive, setCaseSensitive] = useState<boolean>(() =>
+    loadStoredJson<boolean>('dbvolt.explorer.caseSensitive.v1', false)
+  );
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() =>
     loadStoredJson<Record<string, boolean>>(EXPANDED_STORAGE_KEY, {})
   );
@@ -460,7 +469,12 @@ export function ObjectExplorer(): React.JSX.Element {
     };
   }, [menu]);
 
+  const didMountFilterRef = useRef(false);
   useEffect(() => {
+    if (!didMountFilterRef.current) {
+      didMountFilterRef.current = true;
+      return;
+    }
     if (filterOpen) {
       filterInputRef.current?.focus();
     }
@@ -1057,17 +1071,102 @@ export function ObjectExplorer(): React.JSX.Element {
     [connections]
   );
 
-  // Feature 2: Global Catalog Search across loaded SchemaBundles
-  const lowerFilter = filterText.trim().toLowerCase();
+  // Feature 2: Global Catalog Search & Match Mode Options
+  const trimmedFilter = filterText.trim();
+  const lowerFilter = trimmedFilter.toLowerCase();
+  const hasActiveFilter = trimmedFilter.length > 0;
+  const searchOptions = useMemo<ExplorerSearchOptions>(
+    () => ({ mode: searchMode, caseSensitive }),
+    [searchMode, caseSensitive]
+  );
+
+  const handleSetSearchMode = (next: ExplorerSearchMode): void => {
+    setSearchMode(next);
+    saveStoredJson('dbvolt.explorer.searchMode.v1', next);
+  };
+
+  const handleToggleCaseSensitive = (): void => {
+    setCaseSensitive((prev) => {
+      const next = !prev;
+      saveStoredJson('dbvolt.explorer.caseSensitive.v1', next);
+      return next;
+    });
+  };
+
+  const getEffectiveSchemaObjects = (
+    conn: ConnectionProfile,
+    dbName: string,
+    schemaName: string
+  ): SchemaObjectSummary[] => {
+    const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
+    const direct = objectsBySchema[schCacheKey];
+    if (direct !== undefined) {
+      return direct;
+    }
+    const bundle = schemaBundles[`${conn.id}::${dbName}`];
+    if (!bundle) {
+      return [];
+    }
+    const usesSchemas = dialectUsesSchemas(conn.dialect);
+    return bundle.objects
+      .filter((o) => !usesSchemas || !o.schema || o.schema.toLowerCase() === schemaName.toLowerCase())
+      .map((o) => ({
+        schema: o.schema || schemaName,
+        name: o.name,
+        kind: o.kind,
+      }));
+  };
+
+  const getEffectiveSchemasForDb = (conn: ConnectionProfile, dbName: string): string[] => {
+    const dbCacheKey = `${conn.id}::${dbName}`;
+    const direct = schemasByDb[dbCacheKey];
+    if (direct && direct.length > 0) {
+      return direct;
+    }
+    const bundle = schemaBundles[dbCacheKey];
+    if (!bundle) {
+      return [];
+    }
+    const set = new Set<string>();
+    if (bundle.defaultSchema) {
+      set.add(bundle.defaultSchema);
+    }
+    for (const obj of bundle.objects) {
+      if (obj.schema) set.add(obj.schema);
+    }
+    return [...set];
+  };
+
+  const schemaHasSearchMatches = (
+    conn: ConnectionProfile,
+    dbName: string,
+    schemaName: string
+  ): boolean => {
+    const objs = getEffectiveSchemaObjects(conn, dbName, schemaName);
+    if (objs.some((o) => matchExplorerName(o.name, trimmedFilter, searchOptions).matched)) {
+      return true;
+    }
+    const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
+    const trigs = triggersBySchema[schCacheKey] ?? [];
+    return trigs.some(
+      (tr) =>
+        matchExplorerName(tr.name, trimmedFilter, searchOptions).matched ||
+        (searchMode !== 'exact' &&
+          matchExplorerName(tr.tableName, trimmedFilter, searchOptions).matched)
+    );
+  };
+
   const catalogHits = useMemo(
     () =>
       searchCatalogBundles({
         query: filterText,
         connections,
         schemaBundles,
+        mode: searchMode,
+        caseSensitive,
         limit: 50,
       }),
-    [filterText, connections, schemaBundles]
+    [filterText, connections, schemaBundles, searchMode, caseSensitive]
   );
 
   const unindexedDatabases = useMemo(
@@ -1644,17 +1743,25 @@ export function ObjectExplorer(): React.JSX.Element {
     parentNodeKey: string
   ): React.JSX.Element => {
     const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
-    const rawObjects = objectsBySchema[schCacheKey] ?? [];
+    const rawObjects = getEffectiveSchemaObjects(conn, dbName, schemaName);
     const objLoading = explorerLoading[`obj:${schCacheKey}`];
-    const groups = groupSchemaObjectsByCategory(rawObjects, conn.dialect, filterText);
+    const groups = groupSchemaObjectsByCategory(
+      rawObjects,
+      conn.dialect,
+      filterText,
+      searchOptions
+    );
     const triggers = (triggersBySchema[schCacheKey] ?? []).filter(
       (tr) =>
-        !lowerFilter ||
-        tr.name.toLowerCase().includes(lowerFilter) ||
-        tr.tableName.toLowerCase().includes(lowerFilter)
+        !hasActiveFilter ||
+        matchExplorerName(tr.name, trimmedFilter, searchOptions).matched ||
+        (searchMode !== 'exact' &&
+          matchExplorerName(tr.tableName, trimmedFilter, searchOptions).matched)
     );
     const trigNodeKey = `catnode:${schCacheKey}::trigger`;
-    const isTrigOpen = lowerFilter ? triggers.length > 0 : Boolean(expanded[trigNodeKey]);
+    const isTrigOpen = hasActiveFilter ? triggers.length > 0 : Boolean(expanded[trigNodeKey]);
+    const totalMatchedInSchema =
+      groups.reduce((acc, g) => acc + g.count, 0) + triggers.length;
 
     if (objLoading && rawObjects.length === 0) {
       return (
@@ -1664,11 +1771,22 @@ export function ObjectExplorer(): React.JSX.Element {
       );
     }
 
+    if (hasActiveFilter && totalMatchedInSchema === 0) {
+      return (
+        <div className="px-2 py-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {t.noMatchingObjects}
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-0.5">
         {groups.map((group) => {
+          if (hasActiveFilter && group.count === 0) {
+            return null;
+          }
           const catNodeKey = `catnode:${schCacheKey}::${group.kind}`;
-          const isCatOpen = lowerFilter ? group.count > 0 : Boolean(expanded[catNodeKey]);
+          const isCatOpen = hasActiveFilter ? group.count > 0 : Boolean(expanded[catNodeKey]);
 
           registerVisibleNode({
             key: catNodeKey,
@@ -1678,16 +1796,18 @@ export function ObjectExplorer(): React.JSX.Element {
             onToggle: () => toggleNode(catNodeKey),
           });
 
-          const sortedItems = [...group.items].sort((a, b) => {
-            const aPin = Boolean(
-              pinnedMap[`pin:obj:${conn.id}::${dbName}::${schemaName}::${a.kind}::${a.name}`]
-            );
-            const bPin = Boolean(
-              pinnedMap[`pin:obj:${conn.id}::${dbName}::${schemaName}::${b.kind}::${b.name}`]
-            );
-            if (aPin !== bPin) return aPin ? -1 : 1;
-            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-          });
+          const sortedItems = hasActiveFilter
+            ? group.items
+            : [...group.items].sort((a, b) => {
+                const aPin = Boolean(
+                  pinnedMap[`pin:obj:${conn.id}::${dbName}::${schemaName}::${a.kind}::${a.name}`]
+                );
+                const bPin = Boolean(
+                  pinnedMap[`pin:obj:${conn.id}::${dbName}::${schemaName}::${b.kind}::${b.name}`]
+                );
+                if (aPin !== bPin) return aPin ? -1 : 1;
+                return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+              });
 
           return (
             <div key={group.kind}>
@@ -1961,7 +2081,7 @@ export function ObjectExplorer(): React.JSX.Element {
         })}
 
         {/* Triggers Category Folder */}
-        {(() => {
+        {(!hasActiveFilter || triggers.length > 0) && (() => {
           const toggleTrigs = (): void =>
             toggleNode(trigNodeKey, () =>
               void loadSchemaTriggersForTree(conn, dbName, schemaName)
@@ -2136,8 +2256,26 @@ export function ObjectExplorer(): React.JSX.Element {
     parentGroupKey: string | null
   ): React.JSX.Element => {
     const connKey = `conn:${conn.id}`;
-    const isConnOpen = Boolean(expanded[connKey]) && !disconnectedConnectionIds[conn.id];
     const rawDbs = databasesByConn[conn.id] ?? [];
+    const usesSchemas = dialectUsesSchemas(conn.dialect);
+    const connHasSearchHit =
+      hasActiveFilter &&
+      !disconnectedConnectionIds[conn.id] &&
+      (matchExplorerName(conn.name, trimmedFilter, searchOptions).matched ||
+        rawDbs.some((dbName) => {
+          if (matchExplorerName(dbName, trimmedFilter, searchOptions).matched) return true;
+          const implicitSch = conn.dialect === 'sqlite' ? 'main' : dbName;
+          return usesSchemas
+            ? getEffectiveSchemasForDb(conn, dbName).some((s) =>
+                schemaHasSearchMatches(conn, dbName, s)
+              )
+            : schemaHasSearchMatches(conn, dbName, implicitSch);
+        }) ||
+        catalogHits.some((h) => h.connectionId === conn.id));
+
+    const isConnOpen =
+      (Boolean(expanded[connKey]) || connHasSearchHit) &&
+      !disconnectedConnectionIds[conn.id];
     const sortedDbs = [...rawDbs].sort((a, b) => {
       const aPin = Boolean(pinnedMap[`pin:db:${conn.id}::${a}`]);
       const bPin = Boolean(pinnedMap[`pin:db:${conn.id}::${b}`]);
@@ -2147,7 +2285,6 @@ export function ObjectExplorer(): React.JSX.Element {
 
     const dbLoading = explorerLoading[`db:${conn.id}`];
     const dbErr = explorerErrors[`db:${conn.id}`];
-    const usesSchemas = dialectUsesSchemas(conn.dialect);
     const isConnectedLoaded =
       databasesByConn[conn.id] !== undefined &&
       !dbErr &&
@@ -2158,7 +2295,7 @@ export function ObjectExplorer(): React.JSX.Element {
     const dbsGroupKey = `dbsgroup:${conn.id}`;
     const adminGroupKey = `admingroup:${conn.id}`;
     const sysGroupKey = `sysgroup:${conn.id}`;
-    const isDbsGroupOpen = expanded[dbsGroupKey] ?? true;
+    const isDbsGroupOpen = connHasSearchHit ? true : (expanded[dbsGroupKey] ?? true);
     const isAdminGroupOpen = Boolean(expanded[adminGroupKey]);
     const isSysGroupOpen = Boolean(expanded[sysGroupKey]);
 
@@ -2380,10 +2517,36 @@ export function ObjectExplorer(): React.JSX.Element {
                       {sortedDbs.map((dbName) => {
                         const dbCacheKey = `${conn.id}::${dbName}`;
                         const dbNodeKey = `dbnode:${dbCacheKey}`;
-                        const isDbOpen = Boolean(expanded[dbNodeKey]);
-                        const schemas = schemasByDb[dbCacheKey] ?? [];
+                        const schemas = getEffectiveSchemasForDb(conn, dbName);
                         const schLoading = explorerLoading[`sch:${dbCacheKey}`];
                         const implicitSchema = conn.dialect === 'sqlite' ? 'main' : dbName;
+                        const dbHasLoadedCatalog =
+                          Boolean(schemaBundles[dbCacheKey]) ||
+                          (usesSchemas
+                            ? schemas.some(
+                                (s) => objectsBySchema[`${conn.id}::${dbName}::${s}`] !== undefined
+                              )
+                            : objectsBySchema[`${conn.id}::${dbName}::${implicitSchema}`] !==
+                              undefined);
+                        const dbHasObjectHit = usesSchemas
+                          ? schemas.some((s) => schemaHasSearchMatches(conn, dbName, s))
+                          : schemaHasSearchMatches(conn, dbName, implicitSchema);
+                        const dbNameHit =
+                          hasActiveFilter &&
+                          matchExplorerName(dbName, trimmedFilter, searchOptions).matched;
+
+                        if (
+                          hasActiveFilter &&
+                          dbHasLoadedCatalog &&
+                          !dbHasObjectHit &&
+                          !dbNameHit
+                        ) {
+                          return null;
+                        }
+
+                        const isDbOpen = hasActiveFilter
+                          ? dbHasObjectHit || Boolean(expanded[dbNodeKey])
+                          : Boolean(expanded[dbNodeKey]);
                         const isActiveDb =
                           (activeTab?.connectionId === conn.id && activeTab.database === dbName) ||
                           (!activeTab && conn.database === dbName);
@@ -2537,7 +2700,23 @@ export function ObjectExplorer(): React.JSX.Element {
                                     {schemas.map((schemaName) => {
                                       const schCacheKey = `${conn.id}::${dbName}::${schemaName}`;
                                       const schNodeKey = `schnode:${schCacheKey}`;
-                                      const isSchOpen = Boolean(expanded[schNodeKey]);
+                                      const schHasLoadedObjs =
+                                        objectsBySchema[schCacheKey] !== undefined ||
+                                        Boolean(schemaBundles[dbCacheKey]);
+                                      const schHasHit =
+                                        hasActiveFilter &&
+                                        schemaHasSearchMatches(conn, dbName, schemaName);
+                                      if (
+                                        hasActiveFilter &&
+                                        schHasLoadedObjs &&
+                                        !schHasHit &&
+                                        !dbNameHit
+                                      ) {
+                                        return null;
+                                      }
+                                      const isSchOpen = hasActiveFilter
+                                        ? schHasHit || Boolean(expanded[schNodeKey])
+                                        : Boolean(expanded[schNodeKey]);
                                       const schDragSql = formatDragSqlIdentifier({
                                         dialect: conn.dialect,
                                         kind: 'schema',
@@ -2657,6 +2836,8 @@ export function ObjectExplorer(): React.JSX.Element {
               isConnectedLoaded={isConnectedLoaded}
               isDisconnected={Boolean(disconnectedConnectionIds[conn.id])}
               lowerFilter={lowerFilter}
+              filterQuery={trimmedFilter}
+              searchOptions={searchOptions}
               expanded={expanded}
               toggleNode={toggleNode}
               setSelectedNodeKey={setSelectedNodeKey}
@@ -3093,33 +3274,128 @@ export function ObjectExplorer(): React.JSX.Element {
       >
       {filterOpen && (
         <div
-          className="border-b px-2.5 py-1.5"
-          style={{ borderColor: 'var(--border-hairline)' }}
+          className="space-y-1.5 border-b px-2.5 py-2"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderColor: 'var(--border-hairline)',
+          }}
         >
           <div className="relative flex items-center">
             <Search
               className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
-              style={{ color: 'var(--text-muted)' }}
+              style={{ color: hasActiveFilter ? 'var(--accent-text)' : 'var(--text-muted)' }}
             />
             <input
               ref={filterInputRef}
-              type="search"
+              type="text"
               aria-label={t.filterPlaceholder}
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && filterText) {
+                  e.preventDefault();
+                  setFilterText('');
+                }
+              }}
               placeholder={t.filterPlaceholder}
-              className="w-full rounded-lg py-1 pr-2.5 pl-7 text-xs focus:outline-none"
+              className="w-full rounded-lg py-1.5 pr-14 pl-7 text-xs focus:outline-none"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: `1px solid ${
+                  hasActiveFilter ? 'var(--accent)' : 'var(--border-hairline)'
+                }`,
+                color: 'var(--text-primary)',
+              }}
+            />
+
+            <div className="absolute right-1.5 flex items-center gap-0.5">
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterText('');
+                    filterInputRef.current?.focus();
+                  }}
+                  aria-label={t.clearSearchBtn}
+                  title={`${t.clearSearchBtn} (Esc)`}
+                  className="flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-pressed={caseSensitive}
+                onClick={handleToggleCaseSensitive}
+                title={t.searchMatchCaseHint}
+                className="flex h-5 items-center justify-center rounded px-1 font-mono-tabular text-[10.5px] font-bold transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: caseSensitive ? 'var(--accent-soft)' : undefined,
+                  color: caseSensitive ? 'var(--accent-text)' : 'var(--text-muted)',
+                }}
+              >
+                Aa
+              </button>
+            </div>
+          </div>
+
+          {/* Search Accuracy Mode Toggle: Similar / Letter Content (~) vs Exact (=) */}
+          <div className="flex items-center justify-between gap-1.5">
+            <div
+              className="grid flex-1 grid-cols-2 rounded-lg p-0.5 text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--bg-control)',
                 border: '1px solid var(--border-hairline)',
               }}
-            />
+            >
+              <button
+                type="button"
+                aria-pressed={searchMode === 'similar'}
+                onClick={() => handleSetSearchMode('similar')}
+                title={t.searchModeSimilarHint}
+                className="flex items-center justify-center gap-1 rounded-md px-2 py-0.5 transition-colors"
+                style={{
+                  backgroundColor:
+                    searchMode === 'similar' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    searchMode === 'similar'
+                      ? 'var(--accent-text)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                <span className="font-mono-tabular font-bold">≈</span>
+                <span className="truncate">{t.searchModeSimilar}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={searchMode === 'exact'}
+                onClick={() => handleSetSearchMode('exact')}
+                title={t.searchModeExactHint}
+                className="flex items-center justify-center gap-1 rounded-md px-2 py-0.5 transition-colors"
+                style={{
+                  backgroundColor:
+                    searchMode === 'exact' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    searchMode === 'exact'
+                      ? 'var(--accent-text)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                <span className="font-mono-tabular font-bold">=</span>
+                <span className="truncate">{t.searchModeExact}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Feature 2: Global Catalog Search Panel across Schemas, Objects, & Columns */}
-      {lowerFilter.length >= 2 && (catalogHits.length > 0 || unindexedDatabases.length > 0) && (
+      {hasActiveFilter &&
+        (searchMode === 'exact' || lowerFilter.length >= 2) &&
+        (catalogHits.length > 0 || unindexedDatabases.length > 0) && (
         <div
           className="max-h-52 shrink-0 overflow-y-auto border-b px-2 py-1.5"
           style={{

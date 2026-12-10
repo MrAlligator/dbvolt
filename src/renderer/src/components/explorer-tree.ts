@@ -1,5 +1,9 @@
 import { qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
 import type { DbDialect, SchemaObjectSummary } from '../../../shared/types';
+import {
+  matchExplorerName,
+  type ExplorerSearchOptions,
+} from '../utils/explorer-search';
 
 export type ExplorerCategoryKind = SchemaObjectSummary['kind'];
 
@@ -23,30 +27,43 @@ export function getCategoriesForDialect(dialect: DbDialect): ExplorerCategoryKin
 export function groupSchemaObjectsByCategory(
   objects: SchemaObjectSummary[],
   dialect: DbDialect,
-  filterText: string
+  filterText: string,
+  searchOptions?: ExplorerSearchOptions
 ): ExplorerCategoryGroup[] {
   const categories = getCategoriesForDialect(dialect);
-  const lowerFilter = filterText.trim().toLowerCase();
+  const trimmedFilter = filterText.trim();
 
-  const buckets = new Map<ExplorerCategoryKind, SchemaObjectSummary[]>();
+  const buckets = new Map<
+    ExplorerCategoryKind,
+    Array<{ item: SchemaObjectSummary; score: number }>
+  >();
   for (const cat of categories) {
     buckets.set(cat, []);
   }
 
   for (const obj of objects) {
-    if (lowerFilter && !obj.name.toLowerCase().includes(lowerFilter)) {
-      continue;
+    let score = 0;
+    if (trimmedFilter) {
+      const res = matchExplorerName(obj.name, trimmedFilter, searchOptions);
+      if (!res.matched) {
+        continue;
+      }
+      score = res.score;
     }
     const bucket = buckets.get(obj.kind);
     if (bucket) {
-      bucket.push(obj);
+      bucket.push({ item: obj, score });
     }
   }
 
   return categories.map((kind) => {
-    const items = (buckets.get(kind) ?? []).sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-    );
+    const entries = (buckets.get(kind) ?? []).sort((a, b) => {
+      if (trimmedFilter && a.score !== b.score) {
+        return b.score - a.score;
+      }
+      return a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base' });
+    });
+    const items = entries.map((e) => e.item);
     return {
       kind,
       items,
