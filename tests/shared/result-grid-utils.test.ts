@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import {
+  classifyResultCellValue,
+  computeAutoColumnWidths,
+  computeFullFitColumnWidth,
+  computeSelectionAggregates,
+  filterAndSortResultRows,
+  formatCompactDataType,
+} from '../../src/shared/result-grid-utils';
+
+describe('result-grid-utils', () => {
+  it('sizes narrow numeric ID columns compactly and wide text columns up to maxWidth', () => {
+    const cols = [
+      { name: 'id', dataType: 'int', isPrimaryKey: true },
+      { name: 'description', dataType: 'nvarchar(500)' },
+      { name: 'meta', dataType: 'sql_variant' },
+    ];
+    const rows = [
+      [1, 'A long project description explaining Trial vs Live database migration steps', 'ok'],
+      [2, 'Short', null],
+    ];
+    const widths = computeAutoColumnWidths(cols, rows);
+    expect(widths[0]).toBeGreaterThanOrEqual(64);
+    expect(widths[0]).toBeLessThan(115);
+    expect(widths[1]).toBeGreaterThan(220);
+    expect(widths[1]).toBeLessThanOrEqual(340);
+
+    const fullFit = computeFullFitColumnWidth(cols[1], rows, 1);
+    expect(fullFit).toBeGreaterThanOrEqual(widths[1]);
+    expect(fullFit).toBeLessThanOrEqual(520);
+
+    expect(formatCompactDataType('sql_variant')).toBe('variant');
+    expect(formatCompactDataType('character varying(255)')).toBe('varchar(255)');
+    expect(formatCompactDataType('timestamp without time zone')).toBe('timestamp');
+  });
+
+  it('classifies cell types including JSON objects/arrays and filters + sorts original row indices stably', () => {
+    const cols = [
+      { name: 'id', dataType: 'int' },
+      { name: 'payload', dataType: 'nvarchar' },
+    ];
+    const rows = [
+      [10, '{"role":"admin"}'],
+      [2, 'plain text'],
+      [25, '{"role":"staff"}'],
+    ];
+    expect(classifyResultCellValue('{"role":"admin"}', 'nvarchar')).toBe('json');
+    expect(classifyResultCellValue('[1, 2, 3]', 'text')).toBe('json');
+    expect(classifyResultCellValue(25, 'int')).toBe('number');
+    expect(classifyResultCellValue(true, 'bit')).toBe('boolean');
+    expect(classifyResultCellValue('2026-12-10 19:40:00', 'datetime')).toBe('date');
+    expect(classifyResultCellValue(null, 'int')).toBe('null');
+
+    const filtered = filterAndSortResultRows(rows, [0, 1], cols, 'role', {
+      colIdx: 0,
+      dir: 'desc',
+    });
+    expect(filtered).toEqual([2, 0]);
+  });
+
+  it('computes Excel-style aggregates while skipping unsafe >53-bit integer strings from floating-point sum', () => {
+    const agg = computeSelectionAggregates([10, '20.5', null, 'hello', '9007199254740993']);
+    expect(agg).toEqual({
+      count: 5,
+      nonNullCount: 4,
+      nullCount: 1,
+      numericCount: 2,
+      sum: 30.5,
+      avg: 15.25,
+      min: 10,
+      max: 20.5,
+    });
+  });
+});
