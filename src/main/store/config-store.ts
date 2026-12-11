@@ -9,6 +9,8 @@ import type {
   DbDialect,
   MssqlAuthType,
   OpenTabDraft,
+  QueryHistoryInput,
+  QueryHistoryItem,
   SavedQueryInput,
   SavedQueryItem,
 } from '../../shared/types';
@@ -126,6 +128,22 @@ export class ConfigStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS query_history (
+        id TEXT PRIMARY KEY,
+        sql_text TEXT NOT NULL,
+        connection_id TEXT,
+        connection_name TEXT,
+        database_name TEXT,
+        dialect TEXT,
+        duration_ms INTEGER NOT NULL,
+        row_count INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        error_message TEXT,
+        executed_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_query_history_executed_at
+        ON query_history (executed_at DESC);
     `);
 
     const cols = this.db
@@ -402,6 +420,96 @@ export class ConfigStore {
 
   deleteSavedQuery(id: string): void {
     this.db.prepare('DELETE FROM saved_queries WHERE id = ?').run(id);
+  }
+
+  listQueryHistory(limit = 300): QueryHistoryItem[] {
+    const safeLimit = Math.max(1, Math.min(300, Math.floor(limit)));
+    const rows = this.db
+      .prepare('SELECT * FROM query_history ORDER BY executed_at DESC LIMIT ?')
+      .all(safeLimit) as Array<{
+      id: string;
+      sql_text: string;
+      connection_id: string | null;
+      connection_name: string | null;
+      database_name: string | null;
+      dialect: DbDialect | null;
+      duration_ms: number;
+      row_count: number;
+      status: 'ok' | 'error';
+      error_message: string | null;
+      executed_at: string;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      sql: r.sql_text,
+      connectionId: r.connection_id,
+      connectionName: r.connection_name,
+      database: r.database_name,
+      dialect: r.dialect,
+      durationMs: r.duration_ms,
+      rowCount: r.row_count,
+      status: r.status === 'error' ? 'error' : 'ok',
+      errorMessage: r.error_message ?? null,
+      executedAt: r.executed_at,
+    }));
+  }
+
+  addQueryHistory(input: QueryHistoryInput): QueryHistoryItem {
+    const id = randomUUID();
+    const executedAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `
+        INSERT INTO query_history (
+          id, sql_text, connection_id, connection_name, database_name, dialect,
+          duration_ms, row_count, status, error_message, executed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `
+      )
+      .run(
+        id,
+        input.sql,
+        input.connectionId ?? null,
+        input.connectionName ?? null,
+        input.database ?? null,
+        input.dialect ?? null,
+        Math.max(0, Math.round(input.durationMs)),
+        Math.max(0, Math.round(input.rowCount)),
+        input.status === 'error' ? 'error' : 'ok',
+        input.errorMessage ?? null,
+        executedAt
+      );
+
+    // Cap stored history at 300 entries (newest first)
+    this.db
+      .prepare(
+        `
+        DELETE FROM query_history
+        WHERE id NOT IN (
+          SELECT id FROM query_history ORDER BY executed_at DESC LIMIT 300
+        )
+      `
+      )
+      .run();
+
+    return {
+      id,
+      sql: input.sql,
+      connectionId: input.connectionId ?? null,
+      connectionName: input.connectionName ?? null,
+      database: input.database ?? null,
+      dialect: input.dialect ?? null,
+      durationMs: Math.max(0, Math.round(input.durationMs)),
+      rowCount: Math.max(0, Math.round(input.rowCount)),
+      status: input.status === 'error' ? 'error' : 'ok',
+      errorMessage: input.errorMessage ?? null,
+      executedAt,
+    };
+  }
+
+  clearQueryHistory(): void {
+    this.db.prepare('DELETE FROM query_history').run();
   }
 
   close(): void {

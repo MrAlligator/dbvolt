@@ -189,6 +189,16 @@ export function App(): React.JSX.Element {
         return;
       }
 
+      if (mod && e.shiftKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        store.setSidebarMode(
+          !store.sidebarCollapsed && store.sidebarMode === 'history'
+            ? 'explorer'
+            : 'history'
+        );
+        return;
+      }
+
       if (mod && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
         store.toggleSidebar();

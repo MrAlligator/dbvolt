@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsLeft,
+  Clock,
   Columns3,
   Database,
   Folder,
@@ -96,6 +97,7 @@ import {
 import { ExplorerContextMenu } from './ExplorerContextMenu';
 import { LinkedServersTreeSection } from './LinkedServersTreeSection';
 import { QueryVaultPane } from './QueryVaultPane';
+import { QueryHistoryPane } from './QueryHistoryPane';
 import {
   buildExplorerMenuEntries,
   getDiagnosticNodeLabel,
@@ -3160,6 +3162,23 @@ export function ObjectExplorer(): React.JSX.Element {
               </span>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setSidebarMode('history')}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors"
+            style={{
+              backgroundColor:
+                sidebarMode === 'history' ? 'var(--bg-elevated)' : 'transparent',
+              color:
+                sidebarMode === 'history'
+                  ? 'var(--text-primary)'
+                  : 'var(--text-muted)',
+            }}
+          >
+            <Clock className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+            <span>{t.historyNavTab}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-0.5" style={{ color: 'var(--text-muted)' }}>
@@ -3262,6 +3281,17 @@ export function ObjectExplorer(): React.JSX.Element {
         }
       >
         <QueryVaultPane />
+      </div>
+
+      {/* Mode C: Query Execution History */}
+      <div
+        className={
+          sidebarMode === 'history'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'hidden'
+        }
+      >
+        <QueryHistoryPane />
       </div>
 
       {/* Mode A: Database Object Explorer Tree (kept mounted to preserve scroll/expanded nodes) */}

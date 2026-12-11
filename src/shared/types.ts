@@ -191,6 +191,23 @@ export interface SavedQueryInput {
   pinned?: boolean;
 }
 
+export interface QueryHistoryInput {
+  sql: string;
+  connectionId: string | null;
+  connectionName: string | null;
+  database: string | null;
+  dialect: DbDialect | null;
+  durationMs: number;
+  rowCount: number;
+  status: 'ok' | 'error';
+  errorMessage?: string | null;
+}
+
+export interface QueryHistoryItem extends QueryHistoryInput {
+  id: string;
+  executedAt: string;
+}
+
 export interface DbVoltApi {
   connections: {
     list(): Promise<ConnectionProfile[]>;
@@ -239,6 +256,11 @@ export interface DbVoltApi {
     list(): Promise<SavedQueryItem[]>;
     save(input: SavedQueryInput): Promise<SavedQueryItem>;
     delete(id: string): Promise<void>;
+  };
+  history?: {
+    list(limit?: number): Promise<QueryHistoryItem[]>;
+    add(input: QueryHistoryInput): Promise<QueryHistoryItem>;
+    clear(): Promise<void>;
   };
   files: {
     openSql(): Promise<{ filePath: string; content: string } | null>;

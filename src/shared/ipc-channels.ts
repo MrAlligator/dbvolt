@@ -28,6 +28,10 @@ export const IPC_CHANNELS = {
   SAVED_QUERIES_SAVE: 'savedQueries:save',
   SAVED_QUERIES_DELETE: 'savedQueries:delete',
 
+  QUERY_HISTORY_LIST: 'queryHistory:list',
+  QUERY_HISTORY_ADD: 'queryHistory:add',
+  QUERY_HISTORY_CLEAR: 'queryHistory:clear',
+
   FILES_OPEN_SQL: 'files:openSql',
   FILES_SAVE_SQL: 'files:saveSql',
 

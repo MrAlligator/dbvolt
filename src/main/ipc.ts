@@ -15,6 +15,7 @@ import type {
   ObjectRowCountRequest,
   OpenTabDraft,
   QueryExecutionRequest,
+  QueryHistoryInput,
   SavedQueryInput,
   SchemaObjectSummary,
   ScriptKind,
@@ -113,6 +114,18 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.SAVED_QUERIES_DELETE, async (_evt, id: string) => {
     deps.store.deleteSavedQuery(id);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_HISTORY_LIST, async (_evt, limit?: number) => {
+    return deps.store.listQueryHistory(limit);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_HISTORY_ADD, async (_evt, input: QueryHistoryInput) => {
+    return deps.store.addQueryHistory(input);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.QUERY_HISTORY_CLEAR, async () => {
+    deps.store.clearQueryHistory();
   });
 
   ipcMain.handle(IPC_CHANNELS.EXPLORER_LIST_DATABASES, async (_evt, connectionId: string) => {

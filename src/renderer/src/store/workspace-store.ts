@@ -30,6 +30,8 @@ import type {
   ForeignKeyRef,
   OpenTabDraft,
   QueryExecutionResult,
+  QueryHistoryInput,
+  QueryHistoryItem,
   RowLimitOption,
   SavedQueryItem,
   SchemaObjectSummary,
@@ -94,7 +96,7 @@ export function pickPreferredDatabaseForConnection(
   return null;
 }
 
-export type SidebarMode = 'explorer' | 'vault';
+export type SidebarMode = 'explorer' | 'vault' | 'history';
 
 export type EditorGroupId = 'left' | 'right';
 
@@ -221,6 +223,7 @@ export interface WorkspaceState {
   initialized: boolean;
   connections: ConnectionProfile[];
   savedQueries: SavedQueryItem[];
+  queryHistory: QueryHistoryItem[];
   lastVaultSaveFlash: number;
   vaultSaveModal: {
     open: boolean;
@@ -424,6 +427,8 @@ export interface WorkspaceState {
   ): Promise<void>;
   confirmPendingDangerousRun(): Promise<void>;
   dismissPendingDangerousRun(): void;
+  clearQueryHistory(): Promise<void>;
+  insertSqlIntoActiveTab(sql: string): void;
   reRunResultTab(
     tabId: string,
     resultTabId?: string | null,
@@ -852,6 +857,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     initialized: false,
     connections: [],
     savedQueries: [],
+    queryHistory: [],
     lastVaultSaveFlash: 0,
     vaultSaveModal: {
       open: false,
@@ -893,10 +899,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     async bootstrap(): Promise<void> {
       const api = getApi();
-      const [connections, drafts, savedQueries] = await Promise.all([
+      const [connections, drafts, savedQueries, queryHistory] = await Promise.all([
         api.connections.list(),
         api.tabs.listDrafts(),
         listVaultQueriesWithFallback(api),
+        api.history ? api.history.list(300).catch(() => [] as QueryHistoryItem[]) : Promise.resolve([] as QueryHistoryItem[]),
       ]);
 
       const meaningfulDrafts = drafts.filter(
@@ -946,6 +953,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         initialized: true,
         connections,
         savedQueries,
+        queryHistory,
         tabs,
         activeTabId: firstId,
         splitGroupOpen: false,
@@ -2394,6 +2402,25 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       const execTabId = isCrossTargetRun
         ? `${tab.id}::rerun::${Date.now()}`
         : tab.id;
+      const targetConnProfile =
+        state.connections.find((c) => c.id === (targetConnId ?? tab.connectionId)) ?? null;
+      const recordHistory = async (entryInput: QueryHistoryInput): Promise<void> => {
+        try {
+          const api = getApi();
+          const savedItem: QueryHistoryItem = api.history
+            ? await api.history.add(entryInput)
+            : {
+                ...entryInput,
+                id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                executedAt: new Date().toISOString(),
+              };
+          set((s) => ({
+            queryHistory: [savedItem, ...s.queryHistory].slice(0, 300),
+          }));
+        } catch {
+          // Non-fatal: history logging must not interrupt query result delivery
+        }
+      };
       try {
         const res = await getApi().query.execute({
           tabId: execTabId,
@@ -2433,6 +2460,20 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             };
           }),
         }));
+
+        const totalRows = res.resultSets.reduce((sum, rs) => sum + rs.rows.length, 0);
+        const firstErr = res.messages.find((m) => m.level === 'error')?.text ?? null;
+        await recordHistory({
+          sql: sqlToRun,
+          connectionId: targetConnProfile?.id ?? targetConnId ?? tab.connectionId ?? null,
+          connectionName: targetConnProfile?.name ?? null,
+          database: res.activeDatabase ?? targetDatabase ?? tab.database ?? null,
+          dialect: targetConnProfile?.dialect ?? null,
+          durationMs: res.totalElapsedMs,
+          rowCount: totalRows > 0 ? totalRows : res.totalAffectedRows,
+          status: hasErrors ? 'error' : 'ok',
+          errorMessage: firstErr,
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const errResult: QueryExecutionResult = {
@@ -2469,6 +2510,17 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             };
           }),
         }));
+        await recordHistory({
+          sql: sqlToRun,
+          connectionId: targetConnProfile?.id ?? targetConnId ?? tab.connectionId ?? null,
+          connectionName: targetConnProfile?.name ?? null,
+          database: targetDatabase ?? tab.database ?? null,
+          dialect: targetConnProfile?.dialect ?? null,
+          durationMs: 0,
+          rowCount: 0,
+          status: 'error',
+          errorMessage: msg,
+        });
       } finally {
         if (isCrossTargetRun) {
           void getApi().query.closeTabSession(execTabId).catch(() => undefined);
@@ -3339,6 +3391,30 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       });
       set({ activeTabId: newId });
       await get().runActiveQuery();
+    },
+
+    async clearQueryHistory(): Promise<void> {
+      const api = getApi();
+      if (api.history) {
+        await api.history.clear();
+      }
+      set({ queryHistory: [] });
+    },
+
+    insertSqlIntoActiveTab(sql: string): void {
+      const state = get();
+      const activeId = state.activeTabId;
+      const activeTab = state.tabs.find(
+        (t) => t.id === activeId && t.tabType === 'query'
+      );
+      if (!activeTab) {
+        state.openNewTab({ sql });
+        return;
+      }
+      const nextSql = activeTab.sql.trim()
+        ? `${activeTab.sql.replace(/\s+$/, '')}\n\n${sql}`
+        : sql;
+      state.updateTabSql(activeTab.id, nextSql);
     },
   };
   });

@@ -1050,4 +1050,26 @@ describe('workspace-store', () => {
     expect(harness.executedRequests).toHaveLength(1);
     expect(harness.executedRequests[0].sql).toBe('DELETE FROM dbo.Orders;');
   });
+
+  it('records executed queries into queryHistory and allows clearing history', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: 'SELECT 1 AS ok;',
+    });
+
+    await store.getState().runTabQuery(tabId);
+    expect(store.getState().queryHistory).toHaveLength(1);
+    expect(store.getState().queryHistory[0]).toMatchObject({
+      sql: 'SELECT 1 AS ok;',
+      connectionId: 'conn-1',
+      database: 'Sales',
+      status: 'ok',
+    });
+
+    await store.getState().clearQueryHistory();
+    expect(store.getState().queryHistory).toHaveLength(0);
+  });
 });

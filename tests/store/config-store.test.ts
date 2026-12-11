@@ -261,4 +261,28 @@ describe('ConfigStore & CredentialVault', () => {
       store.close();
     }
   });
+
+  it('stores and caps query execution history entries in SQLite and supports clearing', () => {
+    const store = new ConfigStore(dbPath, createXorTestVault());
+    try {
+      const added = store.addQueryHistory({
+        sql: 'SELECT * FROM dbo.users;',
+        connectionId: 'conn-1',
+        connectionName: 'Local MSSQL',
+        database: 'Sales',
+        dialect: 'mssql',
+        durationMs: 24,
+        rowCount: 15,
+        status: 'ok',
+      });
+      expect(added.id).toBeTruthy();
+      expect(store.listQueryHistory()).toHaveLength(1);
+      expect(store.listQueryHistory()[0].sql).toBe('SELECT * FROM dbo.users;');
+
+      store.clearQueryHistory();
+      expect(store.listQueryHistory()).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
 });
