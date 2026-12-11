@@ -1,6 +1,7 @@
 import {
   AI_PROVIDER_DEFAULTS,
   extractSqlFromAiResponse,
+  normalizeAiBaseUrl,
   type AiAskRequest,
   type AiAskResponse,
   type AiSettingsConfig,
@@ -13,8 +14,18 @@ export async function callAiAssistant(args: {
 }): Promise<AiAskResponse> {
   const { config, apiKey, req } = args;
   const providerMeta = AI_PROVIDER_DEFAULTS[config.provider];
-  const baseUrl = (config.baseUrl || providerMeta.defaultBaseUrl).replace(/\/+$/, '');
-  const model = config.model || providerMeta.defaultModel;
+  const baseUrl = normalizeAiBaseUrl(config.provider, config.baseUrl);
+  const model = (config.model || providerMeta.defaultModel).trim();
+  const extraHeaders: Record<string, string> = {};
+  for (const h of config.customHeaders ?? []) {
+    if (h.key?.trim()) {
+      extraHeaders[h.key.trim()] = h.value ?? '';
+    }
+  }
+  const maxTokens =
+    config.maxOutputTokens && config.maxOutputTokens >= 256
+      ? Math.min(1_000_000, Math.round(config.maxOutputTokens))
+      : undefined;
 
   if (providerMeta.requiresKey && !apiKey?.trim()) {
     throw new Error(
@@ -44,13 +55,14 @@ export async function callAiAssistant(args: {
     const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey ?? '')}`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...extraHeaders },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: req.messages.map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: m.content }],
         })),
+        ...(maxTokens ? { generationConfig: { maxOutputTokens: maxTokens } } : {}),
       }),
     });
     if (!res.ok) {
@@ -72,10 +84,11 @@ export async function callAiAssistant(args: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey ?? '',
         'anthropic-version': '2023-06-01',
+        ...extraHeaders,
       },
       body: JSON.stringify({
         model,
-        max_tokens: 2048,
+        max_tokens: maxTokens ?? 2048,
         system: systemPrompt,
         messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
       }),
@@ -93,11 +106,17 @@ export async function callAiAssistant(args: {
   }
 
   // OpenAI & Ollama (OpenAI-compatible /v1/chat/completions)
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...extraHeaders,
+  };
   if (apiKey?.trim()) {
     headers['Authorization'] = `Bearer ${apiKey.trim()}`;
   }
-  const res = await fetch(`${baseUrl}/chat/completions`, {
+  const chatUrl = /\/chat\/completions$/i.test(baseUrl)
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
+  const res = await fetch(chatUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -106,6 +125,7 @@ export async function callAiAssistant(args: {
         { role: 'system', content: systemPrompt },
         ...req.messages.map((m) => ({ role: m.role, content: m.content })),
       ],
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
       temperature: 0.2,
     }),
   });

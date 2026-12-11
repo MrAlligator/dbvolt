@@ -2,21 +2,32 @@ import type { DatabaseSchemaBundle, DbDialect } from './types';
 
 export type AiProviderKind = 'openai' | 'gemini' | 'anthropic' | 'ollama';
 
+export interface AiCustomHeader {
+  key: string;
+  value: string;
+}
+
 export interface AiSettingsConfig {
+  configName?: string;
   provider: AiProviderKind;
   model: string;
   baseUrl: string;
   hasApiKey: boolean;
   includeSchemaContext: boolean;
+  maxOutputTokens?: number | null;
+  customHeaders?: AiCustomHeader[];
 }
 
 export interface AiSettingsInput {
+  configName?: string;
   provider: AiProviderKind;
   model: string;
   baseUrl: string;
   apiKey?: string;
   keepExistingApiKey?: boolean;
   includeSchemaContext: boolean;
+  maxOutputTokens?: number | null;
+  customHeaders?: AiCustomHeader[];
 }
 
 export interface AiChatMessage {
@@ -70,12 +81,40 @@ export const AI_PROVIDER_DEFAULTS: Record<
 };
 
 export const DEFAULT_AI_SETTINGS: AiSettingsConfig = {
+  configName: 'Default',
   provider: 'openai',
   model: AI_PROVIDER_DEFAULTS.openai.defaultModel,
   baseUrl: AI_PROVIDER_DEFAULTS.openai.defaultBaseUrl,
   hasApiKey: false,
   includeSchemaContext: true,
+  maxOutputTokens: null,
+  customHeaders: [],
 };
+
+export function normalizeAiBaseUrl(
+  provider: AiProviderKind,
+  rawBaseUrl: string
+): string {
+  const defaultUrl = AI_PROVIDER_DEFAULTS[provider].defaultBaseUrl;
+  const trimmed = (rawBaseUrl || defaultUrl).trim().replace(/\/+$/, '');
+  if (!trimmed) return defaultUrl;
+
+  if (provider === 'gemini') {
+    if (/\/v1(?:beta|alpha)?$/i.test(trimmed)) return trimmed;
+    return `${trimmed}/v1beta`;
+  }
+
+  if (provider === 'anthropic') {
+    if (/\/v1$/i.test(trimmed)) return trimmed;
+    return `${trimmed}/v1`;
+  }
+
+  // OpenAI / OpenAI-compatible / Ollama
+  if (/\/v1$/i.test(trimmed) || /\/chat\/completions$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed}/v1`;
+}
 
 export function buildCompactSchemaContext(
   bundle: DatabaseSchemaBundle | null | undefined,

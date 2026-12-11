@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_AI_SETTINGS,
+  type AiCustomHeader,
   type AiProviderKind,
   type AiSettingsConfig,
   type AiSettingsInput,
@@ -153,14 +154,31 @@ export class ConfigStore {
 
       CREATE TABLE IF NOT EXISTS ai_settings (
         id TEXT PRIMARY KEY,
+        config_name TEXT,
         provider TEXT NOT NULL,
         model TEXT NOT NULL,
         base_url TEXT NOT NULL,
         encrypted_api_key TEXT,
         include_schema_context INTEGER NOT NULL DEFAULT 1,
+        max_output_tokens INTEGER,
+        custom_headers_json TEXT,
         updated_at TEXT NOT NULL
       );
     `);
+
+    const aiCols = this.db
+      .prepare('PRAGMA table_info(ai_settings)')
+      .all() as Array<{ name: string }>;
+    const existingAiCols = new Set(aiCols.map((c) => c.name));
+    if (!existingAiCols.has('config_name')) {
+      this.db.exec('ALTER TABLE ai_settings ADD COLUMN config_name TEXT;');
+    }
+    if (!existingAiCols.has('max_output_tokens')) {
+      this.db.exec('ALTER TABLE ai_settings ADD COLUMN max_output_tokens INTEGER;');
+    }
+    if (!existingAiCols.has('custom_headers_json')) {
+      this.db.exec('ALTER TABLE ai_settings ADD COLUMN custom_headers_json TEXT;');
+    }
 
     const cols = this.db
       .prepare('PRAGMA table_info(connections)')
@@ -533,23 +551,37 @@ export class ConfigStore {
       .prepare('SELECT * FROM ai_settings WHERE id = ?')
       .get('default') as
       | {
+          config_name?: string | null;
           provider: AiProviderKind;
           model: string;
           base_url: string;
           encrypted_api_key: string | null;
           include_schema_context: number;
+          max_output_tokens?: number | null;
+          custom_headers_json?: string | null;
         }
       | undefined;
 
     if (!row) {
       return { ...DEFAULT_AI_SETTINGS };
     }
+    let customHeaders: AiCustomHeader[] = [];
+    if (row.custom_headers_json) {
+      try {
+        customHeaders = JSON.parse(row.custom_headers_json) as AiCustomHeader[];
+      } catch {
+        customHeaders = [];
+      }
+    }
     return {
+      configName: row.config_name || 'Default',
       provider: row.provider,
       model: row.model,
       baseUrl: row.base_url,
       hasApiKey: Boolean(row.encrypted_api_key),
       includeSchemaContext: row.include_schema_context !== 0,
+      maxOutputTokens: row.max_output_tokens ?? null,
+      customHeaders,
     };
   }
 
@@ -558,26 +590,13 @@ export class ConfigStore {
       .prepare('SELECT * FROM ai_settings WHERE id = ?')
       .get('default') as
       | {
-          provider: AiProviderKind;
-          model: string;
-          base_url: string;
           encrypted_api_key: string | null;
-          include_schema_context: number;
         }
       | undefined;
 
-    if (!row) {
-      return { config: { ...DEFAULT_AI_SETTINGS } };
-    }
     return {
-      config: {
-        provider: row.provider,
-        model: row.model,
-        baseUrl: row.base_url,
-        hasApiKey: Boolean(row.encrypted_api_key),
-        includeSchemaContext: row.include_schema_context !== 0,
-      },
-      apiKey: row.encrypted_api_key
+      config: this.getAiSettings(),
+      apiKey: row?.encrypted_api_key
         ? this.vault.decrypt(row.encrypted_api_key)
         : undefined,
     };
@@ -600,24 +619,31 @@ export class ConfigStore {
       .prepare(
         `
         INSERT INTO ai_settings (
-          id, provider, model, base_url, encrypted_api_key, include_schema_context, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          id, config_name, provider, model, base_url, encrypted_api_key,
+          include_schema_context, max_output_tokens, custom_headers_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
+          config_name = excluded.config_name,
           provider = excluded.provider,
           model = excluded.model,
           base_url = excluded.base_url,
           encrypted_api_key = excluded.encrypted_api_key,
           include_schema_context = excluded.include_schema_context,
+          max_output_tokens = excluded.max_output_tokens,
+          custom_headers_json = excluded.custom_headers_json,
           updated_at = excluded.updated_at
       `
       )
       .run(
         'default',
+        input.configName?.trim() || 'Default',
         input.provider,
         input.model.trim(),
         input.baseUrl.trim(),
         encryptedKey,
         input.includeSchemaContext ? 1 : 0,
+        input.maxOutputTokens ?? null,
+        JSON.stringify(input.customHeaders ?? []),
         now
       );
 

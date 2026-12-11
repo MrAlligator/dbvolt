@@ -3,6 +3,7 @@ import {
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
   extractSqlFromAiResponse,
+  normalizeAiBaseUrl,
 } from '../../src/shared/ai-assistant';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
@@ -61,6 +62,21 @@ describe('ai-assistant helpers', () => {
 
     expect(extractSqlFromAiResponse(md)).toBe(
       'SELECT u.id, ur.role_name\nFROM dbo.users u\nJOIN dbo.user_role ur ON u.role_id = ur.id;'
+    );
+  });
+
+  it('normalizes provider endpoints missing /v1beta or /v1 suffixes', () => {
+    expect(normalizeAiBaseUrl('gemini', 'https://generativelanguage.googleapis.com')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta'
+    );
+    expect(normalizeAiBaseUrl('gemini', 'https://generativelanguage.googleapis.com/v1beta/')).toBe(
+      'https://generativelanguage.googleapis.com/v1beta'
+    );
+    expect(normalizeAiBaseUrl('openai', 'https://api.openai.com')).toBe(
+      'https://api.openai.com/v1'
+    );
+    expect(normalizeAiBaseUrl('ollama', 'http://127.0.0.1:11434')).toBe(
+      'http://127.0.0.1:11434/v1'
     );
   });
 });
