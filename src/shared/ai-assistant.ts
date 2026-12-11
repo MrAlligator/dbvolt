@@ -240,3 +240,34 @@ export function extractSqlFromAiResponse(text: string): string | null {
   }
   return null;
 }
+
+export type AiResponseSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'sql'; lang: string; code: string };
+
+/** Splits an AI markdown response into explanation prose and fenced SQL/code blocks. */
+export function splitAiResponseSegments(content: string): AiResponseSegment[] {
+  const segments: AiResponseSegment[] = [];
+  const fenceRegex = /```([a-zA-Z0-9_-]*)\s*\r?\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = fenceRegex.exec(content)) !== null) {
+    const before = content.slice(lastIndex, match.index).trim();
+    if (before) {
+      segments.push({ kind: 'text', text: before });
+    }
+    const lang = (match[1] || 'sql').toUpperCase();
+    const code = (match[2] || '').trim();
+    if (code) {
+      segments.push({ kind: 'sql', lang, code });
+    }
+    lastIndex = fenceRegex.lastIndex;
+  }
+
+  const tail = content.slice(lastIndex).trim();
+  if (tail) {
+    segments.push({ kind: 'text', text: tail });
+  }
+  return segments;
+}

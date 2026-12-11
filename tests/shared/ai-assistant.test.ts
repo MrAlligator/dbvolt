@@ -7,6 +7,7 @@ import {
   extractSqlFromAiResponse,
   findMentionQueryAtCursor,
   normalizeAiBaseUrl,
+  splitAiResponseSegments,
 } from '../../src/shared/ai-assistant';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
@@ -98,5 +99,21 @@ describe('ai-assistant helpers', () => {
     expect(mentions.databases).toEqual(['emeeting_db']);
     expect(buildAiSkillInstruction('seed')).toContain('INSERT');
     expect(buildAiSkillInstruction('optimize')).toContain('index');
+  });
+
+  it('splits AI responses into separate explanation text and SQL query segments', () => {
+    const md = [
+      'Berikut penjelasan singkat query ini:',
+      '```sql',
+      'SELECT * FROM dbo.users;',
+      '```',
+      'Gunakan indeks pada `role_id` untuk performa lebih baik.',
+    ].join('\n');
+
+    expect(splitAiResponseSegments(md)).toEqual([
+      { kind: 'text', text: 'Berikut penjelasan singkat query ini:' },
+      { kind: 'sql', lang: 'SQL', code: 'SELECT * FROM dbo.users;' },
+      { kind: 'text', text: 'Gunakan indeks pada `role_id` untuk performa lebih baik.' },
+    ]);
   });
 });

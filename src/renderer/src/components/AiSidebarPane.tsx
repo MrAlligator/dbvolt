@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  Copy,
   CornerDownLeft,
   Database,
   Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
+  FileText,
   Loader2,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Send,
   Settings2,
@@ -25,6 +29,7 @@ import {
   DEFAULT_AI_SETTINGS,
   extractMentionedTargets,
   findMentionQueryAtCursor,
+  splitAiResponseSegments,
   type AiChatMessage,
   type AiModelOption,
   type AiProviderKind,
@@ -36,6 +41,45 @@ import { useWorkspaceStore } from '../store/workspace-store';
 
 interface ThreadEntry extends AiChatMessage {
   extractedSql?: string | null;
+}
+
+const AI_SIDEBAR_WIDTH_KEY = 'dbvolt.aiSidebarWidth';
+const MIN_AI_WIDTH = 320;
+const MAX_AI_WIDTH = 760;
+const DEFAULT_AI_WIDTH = 380;
+const WIDE_AI_WIDTH = 560;
+
+function loadSavedAiWidth(): number {
+  try {
+    const raw = localStorage.getItem(AI_SIDEBAR_WIDTH_KEY);
+    if (!raw) return DEFAULT_AI_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_AI_WIDTH;
+    return Math.max(MIN_AI_WIDTH, Math.min(MAX_AI_WIDTH, parsed));
+  } catch {
+    return DEFAULT_AI_WIDTH;
+  }
+}
+
+function renderInlineCode(text: string): React.ReactNode {
+  const parts = text.split(/(`[^`\r\n]+`)/g);
+  return parts.map((part, i) =>
+    part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+      <code
+        key={i}
+        className="rounded px-1 py-0.2 font-mono text-[10.5px]"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--accent-text)',
+        }}
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <React.Fragment key={i}>{part}</React.Fragment>
+    )
+  );
 }
 
 export function AiSidebarPane(): React.JSX.Element {
@@ -84,7 +128,55 @@ export function AiSidebarPane(): React.JSX.Element {
   const [thread, setThread] = useState<ThreadEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSavedAiWidth());
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [thread.length, loading]);
+
+  const startResize = (e: React.MouseEvent): void => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    let latestW = startW;
+    const onMove = (ev: MouseEvent): void => {
+      latestW = Math.max(MIN_AI_WIDTH, Math.min(MAX_AI_WIDTH, startW + (startX - ev.clientX)));
+      setSidebarWidth(latestW);
+    };
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      try {
+        localStorage.setItem(AI_SIDEBAR_WIDTH_KEY, String(latestW));
+      } catch {
+        // Ignore storage error
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const toggleWideWidth = (): void => {
+    const nextW = sidebarWidth >= 480 ? DEFAULT_AI_WIDTH : WIDE_AI_WIDTH;
+    setSidebarWidth(nextW);
+    try {
+      localStorage.setItem(AI_SIDEBAR_WIDTH_KEY, String(nextW));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const copySqlBlock = (key: string, sql: string): void => {
+    void navigator.clipboard?.writeText(sql).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? null : cur));
+      }, 1500);
+    });
+  };
 
   const refreshModels = async (
     prov = aiConfig.provider,
@@ -314,16 +406,26 @@ export function AiSidebarPane(): React.JSX.Element {
   return (
     <aside
       aria-label={t.aiAssistantTitle}
-      className="flex h-full w-[360px] shrink-0 flex-col border-l"
+      className="relative flex h-full shrink-0 flex-col border-l"
       style={{
+        width: `${sidebarWidth}px`,
         backgroundColor: 'var(--bg-panel)',
         borderColor: 'var(--border-hairline)',
         color: 'var(--text-primary)',
       }}
     >
+      {/* Left-edge drag resizer */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title={language === 'id' ? 'Geser untuk ubah lebar panel AI' : 'Drag to resize AI panel'}
+        onMouseDown={startResize}
+        className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize transition-colors hover:bg-amber-400/40"
+      />
+
       {/* Sidebar Header */}
       <div
-        className="flex h-[36px] shrink-0 items-center justify-between gap-2 border-b px-3"
+        className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b px-3"
         style={{
           backgroundColor: 'var(--bg-tabstrip)',
           borderColor: 'var(--border-hairline)',
@@ -345,12 +447,34 @@ export function AiSidebarPane(): React.JSX.Element {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={toggleWideWidth}
+            title={
+              sidebarWidth >= 480
+                ? language === 'id'
+                  ? 'Perkecil lebar panel'
+                  : 'Compact panel width'
+                : language === 'id'
+                  ? 'Lebarkan panel AI'
+                  : 'Expand panel width'
+            }
+            aria-label="Toggle AI panel width"
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {sidebarWidth >= 480 ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
           {thread.length > 0 && !showSettings && (
             <button
               type="button"
               onClick={() => setThread([])}
-              title="Clear chat"
+              title={language === 'id' ? 'Bersihkan chat' : 'Clear chat'}
               className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-muted)' }}
             >
@@ -573,8 +697,11 @@ export function AiSidebarPane(): React.JSX.Element {
         <>
           {/* Skill Mode + Target Database Selector */}
           <div
-            className="space-y-1.5 border-b px-3 py-2"
-            style={{ borderColor: 'var(--border-hairline)' }}
+            className="space-y-2 border-b px-3 py-2.5"
+            style={{
+              backgroundColor: 'var(--bg-tabstrip)',
+              borderColor: 'var(--border-hairline)',
+            }}
           >
             <div className="flex flex-wrap items-center gap-1">
               {AI_SKILL_OPTIONS.map((sk) => {
@@ -584,7 +711,7 @@ export function AiSidebarPane(): React.JSX.Element {
                     key={sk.id}
                     type="button"
                     onClick={() => setSkillMode(sk.id)}
-                    className="rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+                    className="rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors"
                     style={{
                       backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-control)',
                       border: `1px solid ${
@@ -601,12 +728,12 @@ export function AiSidebarPane(): React.JSX.Element {
 
             {activeConn && (
               <div className="flex items-center gap-1.5 text-[11px]">
-                <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <select
                   value={activeTargetDb ?? ''}
                   onChange={(e) => setSelectedDbOverride(e.target.value || null)}
                   aria-label="Target AI Database"
-                  className="min-w-0 flex-1 rounded-md px-2 py-0.5 font-mono text-[11px] outline-none"
+                  className="min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
                   style={{
                     backgroundColor: 'var(--bg-control)',
                     border: '1px solid var(--border-hairline)',
@@ -633,7 +760,7 @@ export function AiSidebarPane(): React.JSX.Element {
                       setSkillMode('optimize');
                       void sendPrompt('Fix the reported SQL error in the current query.');
                     }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium"
                     style={{
                       backgroundColor: 'rgba(248, 113, 113, 0.14)',
                       color: 'var(--status-err)',
@@ -648,14 +775,14 @@ export function AiSidebarPane(): React.JSX.Element {
           </div>
 
           {/* Chat Thread */}
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
             {thread.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center px-3 py-8 text-center">
-                <Bot className="mb-2 h-7 w-7 opacity-40" style={{ color: 'var(--accent-text)' }} />
-                <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+              <div className="flex h-full flex-col items-center justify-center px-4 py-8 text-center">
+                <Bot className="mb-2.5 h-8 w-8 opacity-40" style={{ color: 'var(--accent-text)' }} />
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {t.aiEmptyTitle}
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                <p className="mt-1.5 max-w-[280px] text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                   {t.aiEmptyHint}
                 </p>
                 {!aiConfig.hasApiKey && AI_PROVIDER_DEFAULTS[aiConfig.provider].requiresKey && (
@@ -674,71 +801,164 @@ export function AiSidebarPane(): React.JSX.Element {
                 )}
               </div>
             ) : (
-              thread.map((msg, idx) => (
-                <div
-                  key={idx}
-                  className="rounded-xl p-2.5"
-                  style={{
-                    backgroundColor:
-                      msg.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-control)',
-                    border: '1px solid var(--border-hairline)',
-                  }}
-                >
+              thread.map((msg, idx) => {
+                if (msg.role === 'user') {
+                  return (
+                    <div key={idx} className="flex justify-end">
+                      <div
+                        className="max-w-[90%] rounded-xl rounded-tr-sm px-3 py-2"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          border: '1px solid var(--btn-primary-border)',
+                        }}
+                      >
+                        <div
+                          className="mb-1 text-[10px] font-semibold uppercase tracking-wide"
+                          style={{ color: 'var(--accent-text)' }}
+                        >
+                          You
+                        </div>
+                        <div className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed">
+                          {msg.content}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const segments = splitAiResponseSegments(msg.content);
+                const hasSqlSegment = segments.some((s) => s.kind === 'sql');
+                const hasTextSegment = segments.some((s) => s.kind === 'text');
+
+                return (
                   <div
-                    className="mb-1 text-[10px] font-semibold uppercase tracking-wide"
+                    key={idx}
+                    className="space-y-2 rounded-xl p-2.5"
                     style={{
-                      color:
-                        msg.role === 'user' ? 'var(--accent-text)' : 'var(--text-muted)',
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
                     }}
                   >
-                    {msg.role === 'user' ? 'You' : 'AI'}
-                  </div>
-                  <div className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed">
-                    {msg.content}
-                  </div>
-                  {msg.extractedSql && (
-                    <div
-                      className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2"
-                      style={{ borderColor: 'var(--border-hairline)' }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => insertSqlIntoActiveTab(msg.extractedSql!)}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                        style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          border: '1px solid var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
+                    <div className="flex items-center gap-1.5">
+                      <Bot className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                      <span
+                        className="text-[10px] font-semibold uppercase tracking-wide"
+                        style={{ color: 'var(--text-muted)' }}
                       >
-                        <CornerDownLeft className="h-3 w-3" />
-                        <span>{t.historyInsertSql}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openNewTab({
-                            title: 'AI Query.sql',
-                            connectionId: activeConn?.id ?? null,
-                            database: effectiveDb,
-                            sql: msg.extractedSql!,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                        style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          border: '1px solid var(--border-hairline)',
-                          color: 'var(--accent-text)',
-                        }}
-                      >
-                        <FilePlus2 className="h-3 w-3" />
-                        <span>{t.historyOpenNewTab}</span>
-                      </button>
+                        AI
+                      </span>
                     </div>
-                  )}
-                </div>
-              ))
+
+                    <div className="space-y-2">
+                      {segments.map((seg, sIdx) => {
+                        if (seg.kind === 'text') {
+                          return (
+                            <div
+                              key={sIdx}
+                              className="rounded-lg px-2.5 py-2"
+                              style={{
+                                backgroundColor: 'var(--bg-panel)',
+                                border: '1px solid var(--border-hairline)',
+                              }}
+                            >
+                              {hasSqlSegment && hasTextSegment && (
+                                <div
+                                  className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  <FileText className="h-3 w-3" />
+                                  <span>{language === 'id' ? 'Penjelasan' : 'Explanation'}</span>
+                                </div>
+                              )}
+                              <div className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed">
+                                {renderInlineCode(seg.text)}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        const blockKey = `${idx}-${sIdx}`;
+                        const isCopied = copiedKey === blockKey;
+                        return (
+                          <div
+                            key={sIdx}
+                            className="overflow-hidden rounded-lg border"
+                            style={{
+                              backgroundColor: 'var(--bg-app)',
+                              borderColor: 'var(--btn-primary-border)',
+                            }}
+                          >
+                            <div
+                              className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
+                              style={{
+                                backgroundColor: 'var(--bg-tabstrip)',
+                                borderColor: 'var(--border-hairline)',
+                              }}
+                            >
+                              <span
+                                className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase"
+                                style={{ color: 'var(--accent-text)' }}
+                              >
+                                <FileCode2 className="h-3 w-3" />
+                                <span>{seg.lang || 'SQL'}</span>
+                              </span>
+
+                              <div className="flex flex-wrap items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => copySqlBlock(blockKey, seg.code)}
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                  title={language === 'id' ? 'Salin SQL' : 'Copy SQL'}
+                                >
+                                  {isCopied ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                  <span>{isCopied ? (language === 'id' ? 'Disalin' : 'Copied') : 'Copy'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => insertSqlIntoActiveTab(seg.code)}
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  <CornerDownLeft className="h-3 w-3" />
+                                  <span>{t.historyInsertSql}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openNewTab({
+                                      title: 'AI Query.sql',
+                                      connectionId: activeConn?.id ?? null,
+                                      database: activeTargetDb,
+                                      sql: seg.code,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{ color: 'var(--accent-text)' }}
+                                >
+                                  <FilePlus2 className="h-3 w-3" />
+                                  <span>{t.historyOpenNewTab}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <pre
+                              className="overflow-x-auto p-2.5 font-mono text-[11.5px] leading-relaxed select-text"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <code>{seg.code}</code>
+                            </pre>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })
             )}
 
             {loading && (
@@ -760,6 +980,7 @@ export function AiSidebarPane(): React.JSX.Element {
                 {error}
               </div>
             )}
+            <div ref={threadEndRef} />
           </div>
 
           {/* Antigravity-style Active Model Selector Bar + Attached Context + Input Box */}
