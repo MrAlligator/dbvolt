@@ -3,14 +3,17 @@ import {
   Bot,
   Check,
   CornerDownLeft,
+  Database,
   Eye,
   EyeOff,
+  FileCode2,
   FilePlus2,
   Loader2,
   RefreshCw,
   Send,
   Settings2,
   Sparkles,
+  Table2,
   Trash2,
   Wand2,
   X,
@@ -19,6 +22,8 @@ import {
   AI_PROVIDER_DEFAULTS,
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
+  extractMentionedTargets,
+  findMentionQueryAtCursor,
   type AiChatMessage,
   type AiModelOption,
   type AiProviderKind,
@@ -36,7 +41,11 @@ export function AiSidebarPane(): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const connections = useWorkspaceStore((s) => s.connections);
+  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
+  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
+  const aiAttachedContext = useWorkspaceStore((s) => s.aiAttachedContext);
+  const clearAiAttachedContext = useWorkspaceStore((s) => s.clearAiAttachedContext);
   const setAiSidebarOpen = useWorkspaceStore((s) => s.setAiSidebarOpen);
   const insertSqlIntoActiveTab = useWorkspaceStore((s) => s.insertSqlIntoActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -65,6 +74,8 @@ export function AiSidebarPane(): React.JSX.Element {
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [prompt, setPrompt] = useState('');
+  const [cursorOffset, setCursorOffset] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
   const [thread, setThread] = useState<ThreadEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,10 +126,83 @@ export function AiSidebarPane(): React.JSX.Element {
       .catch(() => undefined);
   }, []);
 
-  const schemaContext = useMemo(
-    () => buildCompactSchemaContext(bundle, dialect),
-    [bundle, dialect]
+  const activeTargetDb = aiAttachedContext?.database || effectiveDb;
+  const activeBundle =
+    activeConn && activeTargetDb
+      ? schemaBundles[`${activeConn.id}::${activeTargetDb}`] ?? bundle
+      : bundle;
+
+  const mentionHit = useMemo(
+    () => findMentionQueryAtCursor(prompt, cursorOffset),
+    [prompt, cursorOffset]
   );
+
+  const mentionItems = useMemo(() => {
+    if (!mentionHit) return [];
+    const q = mentionHit.query.toLowerCase();
+    const items: Array<{ kind: 'db' | 'table'; insert: string; label: string; sub?: string }> = [];
+
+    const dbs = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
+    for (const db of dbs) {
+      if (!q || db.toLowerCase().includes(q) || `db:${db.toLowerCase()}`.includes(q)) {
+        items.push({ kind: 'db', insert: `@db:${db} `, label: `@db:${db}`, sub: 'Database' });
+      }
+    }
+
+    for (const obj of activeBundle?.objects ?? []) {
+      if (obj.kind !== 'table' && obj.kind !== 'view') continue;
+      const full = `${obj.schema}.${obj.name}`;
+      if (!q || obj.name.toLowerCase().includes(q) || full.toLowerCase().includes(q)) {
+        items.push({ kind: 'table', insert: `@${full} `, label: `@${full}`, sub: obj.kind });
+      }
+    }
+
+    return items.slice(0, 12);
+  }, [mentionHit, activeConn, databasesByConn, activeBundle]);
+
+  const applyMention = (item: { kind: 'db' | 'table'; insert: string; label: string }): void => {
+    if (!mentionHit) return;
+    const before = prompt.slice(0, mentionHit.start);
+    const after = prompt.slice(cursorOffset);
+    const next = `${before}${item.insert}${after}`;
+    const nextPos = before.length + item.insert.length;
+    setPrompt(next);
+    setCursorOffset(nextPos);
+    setMentionIdx(0);
+    if (item.kind === 'db' && activeConn) {
+      const dbName = item.label.replace(/^@db:/, '');
+      void loadSchemaBundle(activeConn.id, dbName);
+    }
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
+
+  const schemaContext = useMemo(() => {
+    const mentioned = extractMentionedTargets(prompt);
+    const priorityTables = [
+      ...(aiAttachedContext?.tableRefs ?? []),
+      ...mentioned.tables,
+    ];
+    const parts: string[] = [];
+    const primaryCtx = buildCompactSchemaContext(activeBundle, dialect, 45, priorityTables);
+    if (primaryCtx) parts.push(primaryCtx);
+    if (activeConn) {
+      for (const db of mentioned.databases) {
+        if (db.toLowerCase() === (activeTargetDb ?? '').toLowerCase()) continue;
+        const otherBundle = schemaBundles[`${activeConn.id}::${db}`];
+        if (otherBundle) {
+          parts.push(buildCompactSchemaContext(otherBundle, dialect, 25, priorityTables));
+        } else {
+          parts.push(`Mentioned Database: ${db}`);
+        }
+      }
+    }
+    return parts.join('\n\n');
+  }, [activeBundle, dialect, prompt, aiAttachedContext, activeConn, activeTargetDb, schemaBundles]);
 
   const tableCount = useMemo(
     () => bundle?.objects.filter((o) => o.kind === 'table' || o.kind === 'view').length ?? 0,
@@ -183,12 +267,14 @@ export function AiSidebarPane(): React.JSX.Element {
           'AI Assistant API is not available yet. Please restart npm run dev.'
         );
       }
+      const effectiveSqlForAi =
+        aiAttachedContext?.sql?.trim() || selectedSql.trim() || currentSql;
       const res = await api.ai.ask({
         messages: nextThread.map((m) => ({ role: m.role, content: m.content })),
         dialect,
-        database: effectiveDb,
+        database: activeTargetDb,
         schemaContext,
-        currentSql: selectedSql.trim() || currentSql,
+        currentSql: effectiveSqlForAi,
         errorMessage: lastError ?? undefined,
       });
       setThread((prev) => [
@@ -607,14 +693,96 @@ export function AiSidebarPane(): React.JSX.Element {
             )}
           </div>
 
-          {/* Antigravity-style Active Model Selector Bar + Input Box */}
+          {/* Antigravity-style Active Model Selector Bar + Attached Context + Input Box */}
           <div
-            className="border-t p-2.5 space-y-2"
+            className="relative border-t p-2.5 space-y-2"
             style={{
               backgroundColor: 'var(--bg-tabstrip)',
               borderColor: 'var(--border-hairline)',
             }}
           >
+            {mentionItems.length > 0 && (
+              <div
+                role="listbox"
+                className="dbvolt-pane-enter absolute right-2.5 bottom-full left-2.5 z-50 mb-1 max-h-48 overflow-y-auto rounded-xl p-1 shadow-2xl"
+                style={{
+                  backgroundColor: 'var(--bg-popover)',
+                  border: '1px solid var(--border-popover)',
+                }}
+              >
+                {mentionItems.map((item, idx) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMention(item);
+                    }}
+                    onMouseEnter={() => setMentionIdx(idx)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors"
+                    style={{
+                      backgroundColor: idx === mentionIdx ? 'var(--accent-soft)' : 'transparent',
+                      color: idx === mentionIdx ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                      {item.kind === 'db' ? (
+                        <Database className="h-3 w-3 shrink-0 text-amber-400" />
+                      ) : (
+                        <Table2 className="h-3 w-3 shrink-0 text-sky-400" />
+                      )}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.sub && (
+                      <span className="shrink-0 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {item.sub}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {aiAttachedContext && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[10.5px]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  border: '1px solid var(--btn-primary-border)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {aiAttachedContext.sql && (
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <FileCode2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {aiAttachedContext.label || 'Selected SQL'} ({aiAttachedContext.sql.split(/\r?\n/).length}L)
+                      </span>
+                    </span>
+                  )}
+                  {(aiAttachedContext.tableRefs ?? []).map((tbl) => (
+                    <span key={tbl} className="rounded bg-black/20 px-1.5 py-0.2 font-mono">
+                      @{tbl}
+                    </span>
+                  ))}
+                  {aiAttachedContext.database && (
+                    <span className="rounded bg-black/20 px-1.5 py-0.2 font-mono">
+                      @db:{aiAttachedContext.database}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={clearAiAttachedContext}
+                  className="rounded p-0.5 hover:bg-white/10"
+                  title="Detach context"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-1.5">
               <select
                 value={aiConfig.model}
@@ -675,14 +843,38 @@ export function AiSidebarPane(): React.JSX.Element {
                 ref={inputRef}
                 rows={2}
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  setCursorOffset(e.target.selectionStart ?? e.target.value.length);
+                  setMentionIdx(0);
+                }}
+                onClick={(e) =>
+                  setCursorOffset(e.currentTarget.selectionStart ?? prompt.length)
+                }
                 onKeyDown={(e) => {
+                  if (mentionItems.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i + 1) % mentionItems.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i - 1 + mentionItems.length) % mentionItems.length);
+                      return;
+                    }
+                    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                      e.preventDefault();
+                      applyMention(mentionItems[mentionIdx] ?? mentionItems[0]);
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void sendPrompt();
                   }
                 }}
-                placeholder={t.aiPromptPlaceholder}
+                placeholder={`${t.aiPromptPlaceholder} (@ table / db)`}
                 className="min-w-0 flex-1 resize-none rounded-xl px-2.5 py-2 text-xs outline-none"
                 style={{
                   backgroundColor: 'var(--bg-control)',

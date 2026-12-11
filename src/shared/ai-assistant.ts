@@ -131,12 +131,23 @@ export function normalizeAiBaseUrl(
 export function buildCompactSchemaContext(
   bundle: DatabaseSchemaBundle | null | undefined,
   dialect: DbDialect,
-  maxTables = 45
+  maxTables = 45,
+  priorityTables: string[] = []
 ): string {
   if (!bundle || bundle.objects.length === 0) return '';
-  const tables = bundle.objects
-    .filter((o) => o.kind === 'table' || o.kind === 'view')
-    .slice(0, maxTables);
+  const allTables = bundle.objects.filter(
+    (o) => o.kind === 'table' || o.kind === 'view'
+  );
+  const prioritySet = new Set(priorityTables.map((t) => t.toLowerCase()));
+  const sorted = [...allTables].sort((a, b) => {
+    const aFull = `${a.schema}.${a.name}`.toLowerCase();
+    const bFull = `${b.schema}.${b.name}`.toLowerCase();
+    const aHit = prioritySet.has(aFull) || prioritySet.has(a.name.toLowerCase());
+    const bHit = prioritySet.has(bFull) || prioritySet.has(b.name.toLowerCase());
+    if (aHit !== bHit) return aHit ? -1 : 1;
+    return 0;
+  });
+  const tables = sorted.slice(0, maxTables);
 
   const lines: string[] = [`Database: ${bundle.database} (${dialect})`];
   for (const tbl of tables) {
@@ -156,6 +167,39 @@ export function buildCompactSchemaContext(
     lines.push(`- ${tbl.schema}.${tbl.name} (${colSummary})`);
   }
   return lines.join('\n');
+}
+
+export function findMentionQueryAtCursor(
+  text: string,
+  cursorOffset: number
+): { start: number; query: string } | null {
+  const prefix = text.slice(0, Math.max(0, Math.min(cursorOffset, text.length)));
+  const m = /(?:^|\s)@([A-Za-z0-9_.:-]*)$/.exec(prefix);
+  if (!m) return null;
+  const atIndex = prefix.lastIndexOf('@');
+  if (atIndex < 0) return null;
+  return { start: atIndex, query: m[1] ?? '' };
+}
+
+export function extractMentionedTargets(text: string): {
+  tables: string[];
+  databases: string[];
+} {
+  const tables: string[] = [];
+  const databases: string[] = [];
+  const re = /(?:^|\s)@([A-Za-z0-9_.:-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const token = m[1];
+    if (!token) continue;
+    if (token.toLowerCase().startsWith('db:')) {
+      const db = token.slice(3).trim();
+      if (db && !databases.includes(db)) databases.push(db);
+    } else if (!tables.includes(token)) {
+      tables.push(token);
+    }
+  }
+  return { tables, databases };
 }
 
 export function extractSqlFromAiResponse(text: string): string | null {

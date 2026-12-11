@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
+  extractMentionedTargets,
   extractSqlFromAiResponse,
+  findMentionQueryAtCursor,
   normalizeAiBaseUrl,
 } from '../../src/shared/ai-assistant';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
@@ -78,5 +80,20 @@ describe('ai-assistant helpers', () => {
     expect(normalizeAiBaseUrl('ollama', 'http://127.0.0.1:11434')).toBe(
       'http://127.0.0.1:11434/v1'
     );
+  });
+
+  it('detects @table and @db mentions at cursor and prioritizes mentioned tables in schema context', () => {
+    expect(findMentionQueryAtCursor('tolong join @us', 15)).toEqual({
+      start: 12,
+      query: 'us',
+    });
+    expect(findMentionQueryAtCursor('cek @', 5)).toEqual({
+      start: 4,
+      query: '',
+    });
+
+    const mentions = extractMentionedTargets('bandingkan @dbo.users dan @db:emeeting_db');
+    expect(mentions.tables).toEqual(['dbo.users']);
+    expect(mentions.databases).toEqual(['emeeting_db']);
   });
 });

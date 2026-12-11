@@ -236,6 +236,12 @@ export interface WorkspaceState {
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
   aiSidebarOpen: boolean;
+  aiAttachedContext: {
+    sql?: string;
+    label?: string;
+    tableRefs?: string[];
+    database?: string | null;
+  } | null;
   settingsOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
@@ -325,6 +331,13 @@ export interface WorkspaceState {
   setSidebarMode(mode: SidebarMode): void;
   setAiSidebarOpen(open: boolean): void;
   toggleAiSidebar(): void;
+  openAiWithContext(ctx: {
+    sql?: string;
+    label?: string;
+    tableRefs?: string[];
+    database?: string | null;
+  }): void;
+  clearAiAttachedContext(): void;
   setSettingsOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
@@ -875,6 +888,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
     aiSidebarOpen: false,
+    aiAttachedContext: null,
     settingsOpen: false,
     initialized: false,
     connections: [],
@@ -1093,6 +1107,29 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     toggleAiSidebar(): void {
       set((s) => ({ aiSidebarOpen: !s.aiSidebarOpen }));
+    },
+
+    openAiWithContext(ctx): void {
+      set((s) => {
+        const prev = s.aiAttachedContext;
+        const mergedTables = [
+          ...(prev?.tableRefs ?? []),
+          ...(ctx.tableRefs ?? []),
+        ].filter((v, idx, arr) => arr.indexOf(v) === idx);
+        return {
+          aiSidebarOpen: true,
+          aiAttachedContext: {
+            sql: ctx.sql !== undefined ? ctx.sql : prev?.sql,
+            label: ctx.label !== undefined ? ctx.label : prev?.label,
+            tableRefs: mergedTables,
+            database: ctx.database !== undefined ? ctx.database : prev?.database,
+          },
+        };
+      });
+    },
+
+    clearAiAttachedContext(): void {
+      set({ aiAttachedContext: null });
     },
 
     setSettingsOpen(open: boolean): void {

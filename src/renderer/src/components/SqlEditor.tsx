@@ -1011,8 +1011,16 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           },
           {
             key: 'Mod-k',
-            run: () => {
-              getWorkspaceStore().getState().toggleAiSidebar();
+            run: (view) => {
+              const store = getWorkspaceStore().getState();
+              const sel = view.state.selection.main;
+              const selected =
+                sel.to > sel.from ? view.state.doc.sliceString(sel.from, sel.to).trim() : '';
+              if (selected) {
+                store.openAiWithContext({ sql: selected, label: 'Selected SQL' });
+              } else {
+                store.toggleAiSidebar();
+              }
               return true;
             },
           },
@@ -1957,7 +1965,18 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             explicitSql: ctxMenu.targetSql,
           });
         }}
-        onAskAi={() => getWorkspaceStore().getState().setAiSidebarOpen(true)}
+        onAskAi={() => {
+          const store = getWorkspaceStore().getState();
+          if (ctxMenu.targetSql.trim()) {
+            store.openAiWithContext({
+              sql: ctxMenu.targetSql.trim(),
+              label: ctxMenu.hasSelection ? 'Selected SQL' : 'Query Statement',
+              database: effectiveDb || activeTab.database,
+            });
+          } else {
+            store.setAiSidebarOpen(true);
+          }
+        }}
         onCut={() => {
           const view = viewRef.current;
           if (!view || !ctxMenu.hasSelection) return;

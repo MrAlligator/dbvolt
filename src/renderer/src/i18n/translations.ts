@@ -678,6 +678,7 @@ export interface TranslationDictionary {
   aiSettingsDesc: string;
   aiSaveConfigBtn: string;
   aiSavedToast: string;
+  ctxAddToAi: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1369,6 +1370,7 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     aiSettingsDesc: 'Connect OpenAI, Gemini, Anthropic Claude, or a local Ollama server. API keys are encrypted locally.',
     aiSaveConfigBtn: 'Save AI Settings',
     aiSavedToast: 'Saved',
+    ctxAddToAi: 'Add to AI',
   },
 
   id: {
@@ -2061,6 +2063,7 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     aiSettingsDesc: 'Sambungkan OpenAI, Gemini, Anthropic Claude, atau Ollama lokal. API key terenkripsi lokal.',
     aiSaveConfigBtn: 'Simpan Pengaturan AI',
     aiSavedToast: 'Tersimpan',
+    ctxAddToAi: 'Tambahkan ke AI',
   },
 };
 

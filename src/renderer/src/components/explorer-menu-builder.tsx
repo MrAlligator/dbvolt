@@ -37,6 +37,7 @@ import {
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Table2,
   Trash2,
   Unplug,
@@ -303,6 +304,12 @@ export interface ExplorerMenuBuilderDeps {
     sql?: string;
     title?: string;
   }) => string;
+  openAiWithContext?: (ctx: {
+    sql?: string;
+    label?: string;
+    tableRefs?: string[];
+    database?: string | null;
+  }) => void;
   openDiagnosticView: (conn: ConnectionProfile, database: string, kind: DiagnosticKind) => void;
   openConnectionModal: (editing?: ConnectionProfile | null, presetGroup?: string) => void;
   duplicateConnection: (id: string) => Promise<ConnectionProfile | null>;
@@ -902,6 +909,20 @@ export function buildExplorerMenuEntries(
             },
           ]
         : []),
+      ...(deps.openAiWithContext
+        ? [
+            {
+              kind: 'item' as const,
+              id: 'add-to-ai-db',
+              label: t.ctxAddToAi,
+              icon: <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
+              onSelect: () => {
+                void deps.loadSchemaBundle(c.id, db);
+                deps.openAiWithContext?.({ database: db });
+              },
+            },
+          ]
+        : []),
       {
         kind: 'item',
         id: 'new-query-db',
@@ -1395,6 +1416,23 @@ export function buildExplorerMenuEntries(
                     schema: sch,
                     table: obj.name,
                   }),
+              },
+            ]
+          : []),
+        ...(deps.openAiWithContext
+          ? [
+              {
+                kind: 'item' as const,
+                id: 'add-to-ai-tbl',
+                label: t.ctxAddToAi,
+                icon: <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
+                onSelect: () => {
+                  void deps.loadSchemaBundle(c.id, db);
+                  deps.openAiWithContext?.({
+                    database: db,
+                    tableRefs: [`${sch}.${obj.name}`],
+                  });
+                },
               },
             ]
           : []),

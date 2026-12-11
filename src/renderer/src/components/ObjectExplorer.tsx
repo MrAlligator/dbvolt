@@ -253,6 +253,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openObjectTab = useWorkspaceStore((s) => s.openObjectTab);
   const openDiagramTab = useWorkspaceStore((s) => s.openDiagramTab);
+  const openAiWithContext = useWorkspaceStore((s) => s.openAiWithContext);
   const openDiagnosticTab = useWorkspaceStore((s) => s.openDiagnosticTab);
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
@@ -1239,6 +1240,7 @@ export function ObjectExplorer(): React.JSX.Element {
     openNewTab,
     openObjectTab,
     openDiagramTab,
+    openAiWithContext,
     openDiagnosticView,
     openConnectionModal,
     duplicateConnection,
