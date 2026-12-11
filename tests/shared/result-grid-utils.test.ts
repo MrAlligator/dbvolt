@@ -102,11 +102,11 @@ describe('result-grid-utils', () => {
     });
 
     expect(three.cappedAtMaxRows).toBe(false);
-    expect(three.viewportHeightPx).toBe(36 + 3 * 30);
+    expect(three.viewportHeightPx).toBe(36 + 3 * 32);
     expect(ten.cappedAtMaxRows).toBe(false);
-    expect(ten.viewportHeightPx).toBe(36 + 10 * 30);
+    expect(ten.viewportHeightPx).toBe(36 + 10 * 32);
     expect(fiveHundred.cappedAtMaxRows).toBe(true);
-    expect(fiveHundred.viewportHeightPx).toBe(36 + 10 * 30 + 9);
+    expect(fiveHundred.viewportHeightPx).toBe(36 + 10 * 32 + 9);
     expect(zero.viewportHeightPx).toBeGreaterThanOrEqual(72);
   });
 });

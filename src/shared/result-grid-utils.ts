@@ -5,13 +5,13 @@ export const MAX_AUTO_RESULT_ROWS = 10;
 export function getResultRowHeight(fontScale: UiFontScale): number {
   switch (fontScale) {
     case 'compact':
-      return 27;
+      return 29;
     case 'large':
-      return 33;
+      return 35;
     case 'xlarge':
-      return 36;
+      return 38;
     default:
-      return 30;
+      return 32;
   }
 }
 

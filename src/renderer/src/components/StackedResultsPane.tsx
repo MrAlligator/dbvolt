@@ -65,7 +65,6 @@ export function StackedResultsPane({
   const setActiveResultTab = useWorkspaceStore((s) => s.setActiveResultTab);
   const togglePinResultTab = useWorkspaceStore((s) => s.togglePinResultTab);
   const closeResultTab = useWorkspaceStore((s) => s.closeResultTab);
-  const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
   const reRunResultTab = useWorkspaceStore((s) => s.reRunResultTab);
   const toggleResultsMaximized = useWorkspaceStore((s) => s.toggleResultsMaximized);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
@@ -461,13 +460,17 @@ export function StackedResultsPane({
             </div>
           ) : secondaryResultEntry ? (
             <div
-              className={`dbvolt-rows-enter flex h-full ${
-                canRenderSideBySide ? 'flex-row overflow-hidden' : 'flex-col'
+              className={`dbvolt-rows-enter flex ${
+                canRenderSideBySide ? 'h-full flex-row overflow-hidden' : 'flex-col'
               }`}
             >
               {/* Left / Primary Result Tab */}
               <div
-                className="flex min-w-0 flex-col overflow-hidden"
+                className={
+                  canRenderSideBySide
+                    ? 'flex min-w-0 flex-col overflow-y-auto overflow-x-hidden'
+                    : 'flex min-w-0 flex-col'
+                }
                 style={
                   canRenderSideBySide
                     ? { width: `${Math.round(resultSplitRatio * 100)}%` }
@@ -494,8 +497,7 @@ export function StackedResultsPane({
                     rowLimit={activeTab.rowLimit}
                     isRunning={activeTab.isRunning}
                     onChangeRowLimit={(nextLimit) => {
-                      updateTabRowLimit(activeTab.id, nextLimit);
-                      void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                      void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                     }}
                     onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                     t={t}
@@ -517,9 +519,11 @@ export function StackedResultsPane({
 
               {/* Right / Secondary Compare Result Tab */}
               <div
-                className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
-                  canRenderSideBySide ? '' : 'border-t'
-                }`}
+                className={
+                  canRenderSideBySide
+                    ? 'flex min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden'
+                    : 'flex min-w-0 flex-col border-t'
+                }
                 style={{ borderColor: 'var(--border-hairline)' }}
               >
                 <div
@@ -599,10 +603,9 @@ export function StackedResultsPane({
                       resultsMaximized={resultsMaximized}
                       isUserResized={isUserResized}
                       rowLimit={activeTab.rowLimit}
-                      isRunning={secondaryResultEntry.isRunning}
+                      isRunning={activeTab.isRunning || secondaryResultEntry.isRunning}
                       onChangeRowLimit={(nextLimit) => {
-                        updateTabRowLimit(activeTab.id, nextLimit);
-                        void reRunResultTab(activeTab.id, secondaryResultEntry.id);
+                        void reRunResultTab(activeTab.id, secondaryResultEntry.id, nextLimit);
                       }}
                       onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                       t={t}
@@ -636,8 +639,7 @@ export function StackedResultsPane({
                   rowLimit={activeTab.rowLimit}
                   isRunning={activeTab.isRunning}
                   onChangeRowLimit={(nextLimit) => {
-                    updateTabRowLimit(activeTab.id, nextLimit);
-                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
                   onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[0].index)}
                   t={t}
@@ -674,8 +676,7 @@ export function StackedResultsPane({
                   rowLimit={activeTab.rowLimit}
                   isRunning={activeTab.isRunning}
                   onChangeRowLimit={(nextLimit) => {
-                    updateTabRowLimit(activeTab.id, nextLimit);
-                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
                   onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[1].index)}
                   t={t}
@@ -686,7 +687,7 @@ export function StackedResultsPane({
             <div
               className={
                 canRenderSideBySide && result.resultSets.length > 2
-                  ? 'dbvolt-rows-enter grid grid-cols-1 gap-px md:grid-cols-2'
+                  ? 'dbvolt-rows-enter grid grid-cols-2 gap-px'
                   : 'dbvolt-rows-enter flex h-full flex-col'
               }
               style={
@@ -715,8 +716,7 @@ export function StackedResultsPane({
                   rowLimit={activeTab.rowLimit}
                   isRunning={activeTab.isRunning}
                   onChangeRowLimit={(nextLimit) => {
-                    updateTabRowLimit(activeTab.id, nextLimit);
-                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
                   onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                   t={t}

@@ -24,7 +24,8 @@ export function classifyToolbarDensity(
  */
 export function useElementWidth(
   ref: RefObject<HTMLElement | null>,
-  fallbackWidth = 1024
+  fallbackWidth = 1024,
+  reobserveKey?: unknown
 ): number {
   const [width, setWidth] = useState<number>(() => {
     if (typeof window !== 'undefined' && window.innerWidth > 0) {
@@ -38,9 +39,10 @@ export function useElementWidth(
     if (!el) return;
 
     const measure = (): void => {
-      const rectW = el.getBoundingClientRect().width || el.clientWidth;
-      if (rectW > 0) {
-        setWidth((prev) => (Math.abs(prev - rectW) >= 1 ? Math.round(rectW) : prev));
+      // clientWidth subtracts any vertical scrollbar width so overflow math stays exact
+      const nextW = el.clientWidth || el.getBoundingClientRect().width;
+      if (nextW > 0) {
+        setWidth((prev) => (Math.abs(prev - nextW) >= 1 ? Math.round(nextW) : prev));
       }
     };
 
@@ -50,7 +52,8 @@ export function useElementWidth(
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver((entries) => {
         const entry = entries[0];
-        const nextW = entry?.contentRect?.width ?? el.getBoundingClientRect().width;
+        const nextW =
+          el.clientWidth || entry?.contentRect?.width || el.getBoundingClientRect().width;
         if (nextW > 0) {
           setWidth((prev) => (Math.abs(prev - nextW) >= 1 ? Math.round(nextW) : prev));
         }
@@ -63,7 +66,7 @@ export function useElementWidth(
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [ref]);
+  }, [ref, reobserveKey]);
 
   return width;
 }

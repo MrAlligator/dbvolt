@@ -367,7 +367,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const triggerPrimarySave = useWorkspaceStore((s) => s.triggerPrimarySave);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openSaveToVaultModal = useWorkspaceStore((s) => s.openSaveToVaultModal);
-  const cancelActiveQuery = useWorkspaceStore((s) => s.cancelActiveQuery);
+  const cancelTabQuery = useWorkspaceStore((s) => s.cancelTabQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [multiDbOpen, setMultiDbOpen] = useState(false);
@@ -1345,7 +1345,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               <button
                 type="button"
                 aria-label={t.cancelQuery}
-                onClick={() => void cancelActiveQuery()}
+                onClick={() => void cancelTabQuery(activeTab.id)}
                 className="flex h-7 w-7 items-center justify-center rounded-md transition-colors"
                 style={{
                   backgroundColor: 'rgba(248, 113, 113, 0.14)',
@@ -1767,7 +1767,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         onRunRowCount={() => {
           const countSql = wrapSqlAsCountQuery(ctxMenu.targetSql);
           if (!countSql) return;
-          void getWorkspaceStore().getState().runActiveQuery({
+          void getWorkspaceStore().getState().runTabQuery(activeTab.id, {
             inNewResultTab: true,
             overrideSql: countSql,
             overrideTitle: 'COUNT(*)',

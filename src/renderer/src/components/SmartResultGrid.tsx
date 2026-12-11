@@ -307,7 +307,7 @@ export function SmartResultGrid({
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
-  const viewportWidth = useElementWidth(scrollParentRef, 720);
+  const viewportWidth = useElementWidth(scrollParentRef, 720, !collapsed);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
   const vkRef = useRef<HTMLDivElement | null>(null);
 
@@ -1334,15 +1334,6 @@ export function SmartResultGrid({
               applyLabel={t.applyRowLimitBtn}
               ariaLabel={t.rowLimitLabel}
               onChange={(next) => {
-                if (
-                  pendingTargetChangeCount > 0 &&
-                  typeof window !== 'undefined' &&
-                  typeof window.confirm === 'function'
-                ) {
-                  if (!window.confirm(t.resDirtyOverwriteConfirm)) {
-                    return;
-                  }
-                }
                 onChangeRowLimit(next);
               }}
             />

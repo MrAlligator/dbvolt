@@ -957,4 +957,77 @@ describe('workspace-store', () => {
     tab = store.getState().tabs.find((t) => t.id === tabId)!;
     expect(tab.splitSecondaryResultTabId).toBeNull();
   });
+
+  it('keeps activeTabId synchronized with activeGroupId when opening an already-open saved query across split groups', async () => {
+    const store = createWorkspaceStore({
+      ...harness.api,
+      savedQueries: {
+        list: vi.fn(async () => [
+          {
+            id: 'sq-1',
+            title: 'Orders Audit',
+            sql: 'SELECT 1;',
+            connectionId: 'conn-1',
+            database: 'Sales',
+            pinned: false,
+            createdAt: '2026-12-11T00:00:00.000Z',
+            updatedAt: '2026-12-11T00:00:00.000Z',
+          },
+        ]),
+        save: vi.fn(),
+        delete: vi.fn(async () => undefined),
+      },
+    });
+    await store.getState().bootstrap();
+
+    const leftSavedId = store.getState().openSavedQueryInTab('sq-1')!;
+    store.getState().splitEditorRight(leftSavedId);
+    expect(store.getState().activeGroupId).toBe('right');
+    expect(store.getState().activeTabId).toBe(store.getState().activeTabByGroup.right);
+
+    // Re-opening the saved query that lives in 'left' must focus 'left' too
+    store.getState().openSavedQueryInTab('sq-1');
+    expect(store.getState().activeGroupId).toBe('left');
+    expect(store.getState().activeTabByGroup.left).toBe(leftSavedId);
+    expect(store.getState().activeTabId).toBe(leftSavedId);
+  });
+
+  it('reRunResultTab preserves selectionStartLine and routes per-DB Multi-DB tabs to their target database without mutating limit on cancel', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: '-- line 1\n-- line 2\nSELECT * FROM dbo.Orders;',
+    });
+    const selFrom = store.getState().tabs[0].sql.indexOf('SELECT * FROM dbo.Orders;');
+    store.getState().updateTabSelection(tabId, {
+      from: selFrom,
+      to: store.getState().tabs[0].sql.length,
+    });
+    await store.getState().runTabQuery(tabId);
+    expect(harness.executedRequests[0].selectionStartLine).toBe(3);
+
+    const rtId = store.getState().tabs[0].activeResultTabId!;
+    await store.getState().reRunResultTab(tabId, rtId, 300);
+    expect(harness.executedRequests[1].selectionStartLine).toBe(3);
+    expect(harness.executedRequests[1].rowLimit).toBe(300);
+
+    // Multi-DB per-DB result tab remembers its own target database when re-run
+    await store.getState().runMultiTargetQueryForTab(tabId, {
+      targets: [
+        { connectionId: 'conn-1', database: 'TrialDb' },
+        { connectionId: 'conn-1', database: 'LiveDb' },
+      ],
+    });
+    const rts = store.getState().tabs.find((t) => t.id === tabId)!.resultTabs!;
+    const liveRt = rts.find((rt) => rt.title.includes('LiveDb'))!;
+    expect(liveRt).toBeTruthy();
+
+    await store.getState().reRunResultTab(tabId, liveRt.id, 50);
+    const lastReq = harness.executedRequests[harness.executedRequests.length - 1];
+    expect(lastReq.database).toBe('LiveDb');
+    expect(lastReq.rowLimit).toBe(50);
+  });
 });

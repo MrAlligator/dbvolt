@@ -93,6 +93,10 @@ export function App(): React.JSX.Element {
         }
       }
 
+      if (e.defaultPrevented) {
+        return;
+      }
+
       if (e.key === 'F5') {
         e.preventDefault();
         void store.runActiveQuery({ mode: e.shiftKey ? 'all' : 'smart' });

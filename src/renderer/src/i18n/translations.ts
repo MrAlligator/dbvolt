@@ -1752,7 +1752,7 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     duplicateTabRightMenu: 'Buka Salinan di Grup Kanan',
     closeTabMenu: 'Tutup Tab',
     closeOthersInGroupMenu: 'Tutup Tab Lain di Grup Ini',
-    splitResultsSideBySideBtn: 'Jejejerkan Hasil (Kiri | Kanan)',
+    splitResultsSideBySideBtn: 'Jejerkan Hasil (Kiri | Kanan)',
     stackResultsBtn: 'Tumpuk Hasil (Atas | Bawah)',
     splitResultTabHint: 'Bandingkan bersebelahan',
     closeSplitResultHint: 'Tutup panel hasil sebelah',

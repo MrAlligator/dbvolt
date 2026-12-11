@@ -123,6 +123,8 @@ export interface QueryResultTabItem {
     sql: string;
     selectionStartLine: number;
     title?: string;
+    connectionId?: string | null;
+    database?: string | null;
   };
   multiDbComparison?: {
     outcomes: MultiDbTargetOutcome[];
@@ -387,9 +389,18 @@ export interface WorkspaceState {
       inNewResultTab?: boolean;
       overrideSql?: string;
       overrideTitle?: string;
+      overrideStartLine?: number;
+      overrideConnectionId?: string | null;
+      overrideDatabase?: string | null;
+      skipDirtyConfirm?: boolean;
     }
   ): Promise<void>;
-  reRunResultTab(tabId: string, resultTabId?: string | null): Promise<void>;
+  reRunResultTab(
+    tabId: string,
+    resultTabId?: string | null,
+    nextRowLimit?: RowLimitOption
+  ): Promise<void>;
+  cancelTabQuery(tabId: string): Promise<void>;
   runMultiTargetQuery(opts: {
     targets: MultiDbTargetSpec[];
     mode?: 'smart' | 'all';
@@ -2174,6 +2185,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
       if (opts?.overrideSql && opts.overrideSql.trim().length > 0) {
         sqlToRun = opts.overrideSql;
+        if (opts.overrideStartLine && opts.overrideStartLine >= 1) {
+          selectionStartLine = opts.overrideStartLine;
+        }
       } else if (explicitRange) {
         const slice = tab.sql.slice(explicitRange.from, explicitRange.to);
         if (slice.trim().length > 0) {
@@ -2227,11 +2241,21 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         ? Math.max(tab.nextResultSeq ?? 1, existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1)
         : activeEntry.seq;
       const targetResultTabId = shouldCreateNewResultTab ? nextResultTabId() : activeEntry.id;
+      const targetConnId =
+        opts?.overrideConnectionId !== undefined ? opts.overrideConnectionId : tab.connectionId;
+      const targetDatabase =
+        opts?.overrideDatabase !== undefined ? opts.overrideDatabase : tab.database;
+      const isCrossTargetRun =
+        Boolean(targetConnId) &&
+        (targetConnId !== tab.connectionId ||
+          (targetDatabase ?? '') !== (tab.database ?? ''));
+
       if (!shouldCreateNewResultTab) {
         const hasStagedEdits =
           hasDirtyResultGridForTab(tab.id, targetResultTabId) ||
           hasDirtyResultGridForTab(tab.id, 'default');
         if (
+          !opts?.skipDirtyConfirm &&
           hasStagedEdits &&
           typeof window !== 'undefined' &&
           typeof window.confirm === 'function'
@@ -2259,6 +2283,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
                 sql: sqlToRun,
                 selectionStartLine,
                 title: opts?.overrideTitle,
+                connectionId: targetConnId,
+                database: targetDatabase,
               },
             },
           ]
@@ -2272,6 +2298,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
                     sql: sqlToRun,
                     selectionStartLine,
                     title: opts?.overrideTitle,
+                    connectionId: targetConnId,
+                    database: targetDatabase,
                   },
                 }
               : rt
@@ -2303,11 +2331,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         };
       });
 
+      const execTabId = isCrossTargetRun
+        ? `${tab.id}::rerun::${Date.now()}`
+        : tab.id;
       try {
         const res = await getApi().query.execute({
-          tabId: tab.id,
-          connectionId: tab.connectionId,
-          database: tab.database ?? undefined,
+          tabId: execTabId,
+          connectionId: targetConnId ?? tab.connectionId,
+          database: targetDatabase ?? undefined,
           sql: sqlToRun,
           selectionStartLine,
           rowLimit: tab.rowLimit,
@@ -2332,8 +2363,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               isRunning: false,
               resultsHidden: false,
               resultTabs: updatedResultTabs,
-              hasOpenTransaction: res.hasOpenTransaction,
-              database: res.activeDatabase ?? t.database,
+              hasOpenTransaction: isCrossTargetRun
+                ? t.hasOpenTransaction
+                : res.hasOpenTransaction,
+              database: isCrossTargetRun ? t.database : res.activeDatabase ?? t.database,
               ...(isStillActiveResultTab
                 ? { result: res, activeSubView: nextView }
                 : {}),
@@ -2376,13 +2409,21 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             };
           }),
         }));
+      } finally {
+        if (isCrossTargetRun) {
+          void getApi().query.closeTabSession(execTabId).catch(() => undefined);
+        }
       }
     },
 
-    async reRunResultTab(tabId: string, resultTabId?: string | null): Promise<void> {
+    async reRunResultTab(
+      tabId: string,
+      resultTabId?: string | null,
+      nextRowLimit?: RowLimitOption
+    ): Promise<void> {
       const state = get();
       const tab = state.tabs.find((t) => t.id === tabId);
-      if (!tab || tab.isRunning || !tab.connectionId) {
+      if (!tab || tab.isRunning) {
         return;
       }
       const targetRtId = resultTabId ?? tab.activeResultTabId ?? null;
@@ -2399,7 +2440,32 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (!fallbackSql || !fallbackSql.trim()) {
         return;
       }
+      const effectiveConnId = entry?.lastRunRequest?.connectionId ?? tab.connectionId;
+      if (!effectiveConnId) {
+        return;
+      }
 
+      // Single atomic dirty confirmation before mutating rowLimit or unpinning
+      const hasStagedEdits =
+        (targetRtId ? hasDirtyResultGridForTab(tabId, targetRtId) : false) ||
+        hasDirtyResultGridForTab(tabId, 'default');
+      if (
+        hasStagedEdits &&
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function'
+      ) {
+        if (!window.confirm(getTranslations(state.language).resDirtyOverwriteConfirm)) {
+          return;
+        }
+      }
+      if (targetRtId) {
+        clearResultGridStatesForPrefix(`${tabId}::${targetRtId}::`);
+      }
+      clearResultGridStatesForPrefix(`${tabId}::default::`);
+
+      if (nextRowLimit !== undefined) {
+        get().updateTabRowLimit(tabId, nextRowLimit);
+      }
       if (targetRtId && tab.activeResultTabId !== targetRtId) {
         get().setActiveResultTab(tabId, targetRtId);
       }
@@ -2410,7 +2476,17 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       await get().runTabQuery(tabId, {
         overrideSql: fallbackSql,
         overrideTitle: entry?.lastRunRequest?.title,
+        overrideStartLine: entry?.lastRunRequest?.selectionStartLine,
+        overrideConnectionId: entry?.lastRunRequest?.connectionId,
+        overrideDatabase: entry?.lastRunRequest?.database,
+        skipDirtyConfirm: true,
       });
+    },
+
+    async cancelTabQuery(tabId: string): Promise<void> {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab || !tab.isRunning) return;
+      await getApi().query.cancel(tab.id);
     },
 
     async runMultiTargetQuery(opts): Promise<void> {
@@ -2514,6 +2590,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           isRunning: true,
           activeSubView: 'results' as const,
           result: null,
+          lastRunRequest: {
+            sql: sqlToRun,
+            selectionStartLine,
+            title: ts.label,
+            connectionId: ts.spec.connectionId,
+            database: ts.spec.database,
+          },
         })),
         ...(compareTabId
           ? [
@@ -2746,7 +2829,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       const tab = state.tabs.find((t) => t.id === tabId);
       if (!tab) return;
 
-      set({ activeTabId: tabId, pendingUnsavedCloseTabId: null });
+      get().setActiveTab(tabId);
+      set({ pendingUnsavedCloseTabId: null });
 
       if (!tab.tabType || tab.tabType === 'query') {
         if (tab.savedQueryId || tab.filePath) {
@@ -3005,7 +3089,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
       const alreadyOpen = state.tabs.find((t) => t.savedQueryId === savedId);
       if (alreadyOpen) {
-        set({ activeTabId: alreadyOpen.id });
+        get().setActiveTab(alreadyOpen.id);
         return alreadyOpen.id;
       }
 
