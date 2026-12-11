@@ -639,6 +639,16 @@ export interface TranslationDictionary {
   objTriggerDdlHeader: string;
   objPrimaryKeyBadge: string;
   objIndexBadge: string;
+  rowCtxCopyCell: string;
+  rowCtxCopyRowJson: string;
+  rowCtxCopyRowInsert: string;
+  rowCtxInspectRow: string;
+  rowCtxFilterByCell: string;
+  rowCtxEditCell: string;
+  rowCtxSetNull: string;
+  rowCtxDuplicateRow: string;
+  rowCtxDeleteRow: string;
+  rowCtxRestoreRow: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1291,6 +1301,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     objTriggerDdlHeader: 'Definition',
     objPrimaryKeyBadge: 'Primary Key',
     objIndexBadge: 'Index',
+    rowCtxCopyCell: 'Copy Cell Value',
+    rowCtxCopyRowJson: 'Copy Row as JSON',
+    rowCtxCopyRowInsert: 'Copy Row as SQL INSERT',
+    rowCtxInspectRow: 'Inspect Row',
+    rowCtxFilterByCell: 'Filter by Cell Value',
+    rowCtxEditCell: 'Edit Cell',
+    rowCtxSetNull: 'Set Cell to NULL',
+    rowCtxDuplicateRow: 'Duplicate Row as Draft',
+    rowCtxDeleteRow: 'Mark Row for Delete',
+    rowCtxRestoreRow: 'Restore Row',
   },
 
   id: {
@@ -1944,6 +1964,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     objTriggerDdlHeader: 'Definisi',
     objPrimaryKeyBadge: 'Primary Key',
     objIndexBadge: 'Index',
+    rowCtxCopyCell: 'Salin Nilai Sel',
+    rowCtxCopyRowJson: 'Salin Baris sebagai JSON',
+    rowCtxCopyRowInsert: 'Salin Baris sebagai SQL INSERT',
+    rowCtxInspectRow: 'Inspeksi Baris',
+    rowCtxFilterByCell: 'Filter Berdasarkan Sel Ini',
+    rowCtxEditCell: 'Edit Sel',
+    rowCtxSetNull: 'Set Sel ke NULL',
+    rowCtxDuplicateRow: 'Duplikat Baris ke Draft',
+    rowCtxDeleteRow: 'Tandai Hapus Baris',
+    rowCtxRestoreRow: 'Batalkan Hapus Baris',
   },
 };
 

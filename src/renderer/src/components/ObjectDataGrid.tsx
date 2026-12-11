@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Copy,
+  Edit3,
+  FileCode2,
   Filter,
   Info,
   KeyRound,
@@ -19,6 +23,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { formatResultSetSqlInsert } from '../../../shared/export-formatters';
 import {
   MAX_OBJECT_PAGE_SIZE,
   OBJECT_PAGE_SIZE_PRESETS,
@@ -207,6 +212,29 @@ export function ObjectDataGrid({
     colName: string;
     text: string;
   } | null>(null);
+
+  const [rowCtxMenu, setRowCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    rIdx: number;
+    col: ColumnMeta;
+    cellVal: CellValue;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!rowCtxMenu?.open) return;
+    const close = (): void => setRowCtxMenu(null);
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [rowCtxMenu?.open]);
 
   // Virtual Key support for PK-less tables (like DBX's yellow Virtual Key pill)
   const [virtualKeyCols, setVirtualKeyCols] = useState<string[]>(
@@ -1160,6 +1188,19 @@ export function ObjectDataGrid({
                     return (
                       <td
                         key={col.name}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelectedRowIdx(rIdx);
+                          setSelectedDraftId(null);
+                          setRowCtxMenu({
+                            open: true,
+                            x: e.clientX,
+                            y: e.clientY,
+                            rIdx,
+                            col,
+                            cellVal,
+                          });
+                        }}
                         onDoubleClick={() => {
                           if (!canEditExistingRows || col.isComputed || isDeleted) return;
                           setEditingCell({
@@ -1500,6 +1541,242 @@ export function ObjectDataGrid({
         }
         onConfirmExecute={handleExecuteMutations}
       />
+
+      {rowCtxMenu?.open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="menu"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="dbvolt-pane-enter fixed z-[100] w-60 rounded-xl p-1.5 text-xs shadow-2xl"
+            style={{
+              left: `${Math.max(8, Math.min(rowCtxMenu.x, window.innerWidth - 248))}px`,
+              top: `${Math.max(8, Math.min(rowCtxMenu.y, window.innerHeight - 320))}px`,
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const text = rowCtxMenu.cellVal === null ? 'NULL' : String(rowCtxMenu.cellVal);
+                void navigator.clipboard.writeText(text).catch(() => undefined);
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <span className="truncate">{t.rowCtxCopyCell}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const row = rows[rowCtxMenu.rIdx] ?? [];
+                const rowPatch = cellEdits[rowCtxMenu.rIdx] ?? {};
+                const obj: Record<string, CellValue> = {};
+                columns.forEach((c, idx) => {
+                  obj[c.name] = Object.prototype.hasOwnProperty.call(rowPatch, c.name)
+                    ? rowPatch[c.name]
+                    : row[idx] ?? null;
+                });
+                void navigator.clipboard
+                  .writeText(JSON.stringify(obj, null, 2))
+                  .catch(() => undefined);
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+              <span className="truncate">{t.rowCtxCopyRowJson}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const row = rows[rowCtxMenu.rIdx] ?? [];
+                const rowPatch = cellEdits[rowCtxMenu.rIdx] ?? {};
+                const effectiveRow = columns.map((c, idx) =>
+                  Object.prototype.hasOwnProperty.call(rowPatch, c.name)
+                    ? rowPatch[c.name]
+                    : row[idx] ?? null
+                );
+                const sql = formatResultSetSqlInsert(
+                  {
+                    index: 0,
+                    columns,
+                    rows: [effectiveRow],
+                    truncated: false,
+                    elapsedMs: 0,
+                    sourceTable: { schema: target.schema, table: target.name },
+                  },
+                  {
+                    dialect: connection.dialect,
+                    tableName: `${target.schema}.${target.name}`,
+                  }
+                );
+                void navigator.clipboard.writeText(sql).catch(() => undefined);
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.rowCtxCopyRowInsert}</span>
+            </button>
+
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const row = rows[rowCtxMenu.rIdx] ?? [];
+                inspectGridRow({
+                  columns,
+                  row,
+                  rowIndex: (page - 1) * pageSize + rowCtxMenu.rIdx + 1,
+                  tableLabel: target.name,
+                });
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />
+              <span className="truncate">{t.rowCtxInspectRow}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const colQ = quoteIdent(connection.dialect, rowCtxMenu.col.name);
+                const clause =
+                  rowCtxMenu.cellVal === null
+                    ? `${colQ} IS NULL`
+                    : typeof rowCtxMenu.cellVal === 'number'
+                      ? `${colQ} = ${rowCtxMenu.cellVal}`
+                      : typeof rowCtxMenu.cellVal === 'boolean'
+                        ? `${colQ} = ${rowCtxMenu.cellVal ? 1 : 0}`
+                        : `${colQ} = '${String(rowCtxMenu.cellVal).replace(/'/g, "''")}'`;
+                setWhereInput(clause);
+                setAppliedWhere(clause);
+                setPage(1);
+                void fetchData({ nextPage: 1, nextWhere: clause, resetTotalCount: true });
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Filter className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.rowCtxFilterByCell}</span>
+            </button>
+
+            {isTable && (
+              <>
+                <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+                {canEditExistingRows &&
+                  !rowCtxMenu.col.isComputed &&
+                  !deletedRowIndices.has(rowCtxMenu.rIdx) && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setEditingCell({
+                            kind: 'existing',
+                            rowKey: rowCtxMenu.rIdx,
+                            colName: rowCtxMenu.col.name,
+                            text: rowCtxMenu.cellVal === null ? '' : String(rowCtxMenu.cellVal),
+                          });
+                          setRowCtxMenu(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{t.rowCtxEditCell}</span>
+                      </button>
+
+                      {rowCtxMenu.col.nullable !== false && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setCellEdits((prev) => ({
+                              ...prev,
+                              [rowCtxMenu.rIdx]: {
+                                ...(prev[rowCtxMenu.rIdx] ?? {}),
+                                [rowCtxMenu.col.name]: null,
+                              },
+                            }));
+                            setRowCtxMenu(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                          <span className="truncate">{t.rowCtxSetNull}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const row = rows[rowCtxMenu.rIdx] ?? [];
+                    const rowPatch = cellEdits[rowCtxMenu.rIdx] ?? {};
+                    const valuesByCol: Record<string, CellValue | undefined> = {};
+                    columns.forEach((c, idx) => {
+                      if (c.isAutoIncrement || c.isComputed) return;
+                      valuesByCol[c.name] = Object.prototype.hasOwnProperty.call(rowPatch, c.name)
+                        ? rowPatch[c.name]
+                        : row[idx] ?? null;
+                    });
+                    const tempId = `ins-${Date.now()}-${insertedRows.length + 1}`;
+                    setInsertedRows((prev) => [{ tempId, valuesByCol }, ...prev]);
+                    setSelectedDraftId(tempId);
+                    setSelectedRowIdx(null);
+                    setRowCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+                  <span className="truncate">{t.rowCtxDuplicateRow}</span>
+                </button>
+
+                {canEditExistingRows && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const targetRIdx = rowCtxMenu.rIdx;
+                      setDeletedRowIndices((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(targetRIdx)) next.delete(targetRIdx);
+                        else next.add(targetRIdx);
+                        return next;
+                      });
+                      setRowCtxMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-400 transition-colors hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {deletedRowIndices.has(rowCtxMenu.rIdx)
+                        ? t.rowCtxRestoreRow
+                        : t.rowCtxDeleteRow}
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
