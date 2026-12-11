@@ -45,6 +45,8 @@ export function StackedResultsPane(): React.JSX.Element {
   const setActiveResultTab = useWorkspaceStore((s) => s.setActiveResultTab);
   const togglePinResultTab = useWorkspaceStore((s) => s.togglePinResultTab);
   const closeResultTab = useWorkspaceStore((s) => s.closeResultTab);
+  const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
+  const reRunResultTab = useWorkspaceStore((s) => s.reRunResultTab);
   const toggleResultsMaximized = useWorkspaceStore((s) => s.toggleResultsMaximized);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
@@ -335,7 +337,7 @@ export function StackedResultsPane(): React.JSX.Element {
                 ? Math.min(8, Math.max(3, result.resultSets[0].columns.length))
                 : 5
             }
-            rowCount={8}
+            rowCount={6}
           />
         ) : multiDbComparison ? (
           <MultiDbCompareView outcomes={multiDbComparison.outcomes} t={t} />
@@ -365,6 +367,13 @@ export function StackedResultsPane(): React.JSX.Element {
                   connectionName={activeConn?.name}
                   hasOpenTransaction={activeTab.hasOpenTransaction}
                   totalGrids={result.resultSets.length}
+                  resultsMaximized={resultsMaximized}
+                  rowLimit={activeTab.rowLimit}
+                  isRunning={activeTab.isRunning}
+                  onChangeRowLimit={(nextLimit) => {
+                    updateTabRowLimit(activeTab.id, nextLimit);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                  }}
                   onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                   t={t}
                 />

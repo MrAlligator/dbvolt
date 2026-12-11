@@ -43,6 +43,7 @@ import {
   classifyResultCellValue,
   computeAutoColumnWidths,
   computeFullFitColumnWidth,
+  computeResultViewportHeight,
   computeSelectionAggregates,
   filterAndSortResultRows,
   formatCompactDataType,
@@ -55,6 +56,7 @@ import type {
   ColumnMeta,
   ConnectionEnvironment,
   DbDialect,
+  RowLimitOption,
 } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -73,6 +75,7 @@ import { CellValueViewerModal } from './CellValueViewerModal';
 import { FkLookupPopover } from './FkLookupPopover';
 import { ResultCellContextMenu, type RowCopyFormat } from './ResultCellContextMenu';
 import { ResultExportMenu } from './ResultExportMenu';
+import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
 const GUTTER_WIDTH = 52;
@@ -161,6 +164,11 @@ export interface SmartResultGridProps {
   connectionName?: string;
   hasOpenTransaction: boolean;
   totalGrids: number;
+  resultsMaximized?: boolean;
+  isUserResized?: boolean;
+  rowLimit?: RowLimitOption;
+  isRunning?: boolean;
+  onChangeRowLimit?: (next: RowLimitOption) => void;
   onDismiss: () => void;
   t: TranslationDictionary;
 }
@@ -182,6 +190,11 @@ export function SmartResultGrid({
   connectionName,
   hasOpenTransaction,
   totalGrids,
+  resultsMaximized = false,
+  isUserResized = false,
+  rowLimit,
+  isRunning = false,
+  onChangeRowLimit,
   onDismiss,
   t,
 }: SmartResultGridProps): React.JSX.Element {
@@ -292,6 +305,7 @@ export function SmartResultGrid({
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const viewportWidth = useElementWidth(scrollParentRef, 720);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
   const vkRef = useRef<HTMLDivElement | null>(null);
 
@@ -1214,7 +1228,18 @@ export function SmartResultGrid({
     [getColWidth, orderedVisibleColIndices]
   );
 
-  const gridMaxHeight = totalGrids > 1 ? '310px' : '100%';
+  const isFreeHeight = resultsMaximized || isUserResized;
+  const totalDisplayRows =
+    filteredRowIndices.length + (isSingleTableQuery ? stagedInserts.length : 0);
+  const { viewportHeightPx } = useMemo(
+    () =>
+      computeResultViewportHeight({
+        rowCount: totalDisplayRows,
+        fontScale,
+        hasHorizontalOverflow: totalTableWidth > viewportWidth,
+      }),
+    [fontScale, totalDisplayRows, totalTableWidth, viewportWidth]
+  );
   const activeEditingColMeta = editingState ? enrichedColumns[editingState.colIdx] : null;
 
   return (
@@ -1222,8 +1247,8 @@ export function SmartResultGrid({
       className="flex flex-col border-b"
       style={{
         borderColor: 'var(--border-hairline)',
-        flex: totalGrids === 1 && !collapsed ? '1 1 0%' : '0 0 auto',
-        minHeight: totalGrids === 1 && !collapsed ? 0 : undefined,
+        flex: isFreeHeight && totalGrids === 1 && !collapsed ? '1 1 0%' : '0 0 auto',
+        minHeight: isFreeHeight && totalGrids === 1 && !collapsed ? 0 : undefined,
       }}
     >
       {/* 1. Neat Single-Rail Result Grid Action Toolbar */}
@@ -1288,6 +1313,33 @@ export function SmartResultGrid({
             >
               {t.cappedAtLimit}
             </span>
+          )}
+
+          {onChangeRowLimit && rowLimit !== undefined && (
+            <RowLimitControl
+              value={rowLimit}
+              disabled={isRunning}
+              compact={toolbarDensity !== 'wide'}
+              align="left"
+              labelPrefix={toolbarDensity === 'wide' ? t.rowLimitLabel : undefined}
+              rowsUnit={t.rowsUnit}
+              noLimitLabel={t.noLimit}
+              customPlaceholder={t.customRowLimitPlaceholder}
+              applyLabel={t.applyRowLimitBtn}
+              ariaLabel={t.rowLimitLabel}
+              onChange={(next) => {
+                if (
+                  pendingTargetChangeCount > 0 &&
+                  typeof window !== 'undefined' &&
+                  typeof window.confirm === 'function'
+                ) {
+                  if (!window.confirm(t.resDirtyOverwriteConfirm)) {
+                    return;
+                  }
+                }
+                onChangeRowLimit(next);
+              }}
+            />
           )}
         </div>
 
@@ -1769,10 +1821,17 @@ export function SmartResultGrid({
             }
           }}
           className="overflow-auto font-mono-tabular focus:outline-none select-none"
-          style={{
-            maxHeight: gridMaxHeight,
-            flex: totalGrids === 1 ? '1 1 0%' : undefined,
-          }}
+          style={
+            isFreeHeight
+              ? {
+                  maxHeight: totalGrids > 1 ? '340px' : '100%',
+                  flex: totalGrids === 1 ? '1 1 0%' : undefined,
+                }
+              : {
+                  height: `${viewportHeightPx}px`,
+                  maxHeight: `${viewportHeightPx}px`,
+                }
+          }
         >
           <div style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}>
             {/* Sticky Column Header */}

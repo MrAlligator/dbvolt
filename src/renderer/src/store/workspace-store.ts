@@ -117,6 +117,11 @@ export interface QueryResultTabItem {
   isRunning: boolean;
   activeSubView: 'results' | 'messages';
   result: QueryExecutionResult | null;
+  lastRunRequest?: {
+    sql: string;
+    selectionStartLine: number;
+    title?: string;
+  };
   multiDbComparison?: {
     outcomes: MultiDbTargetOutcome[];
     sqlSnippet: string;
@@ -355,6 +360,7 @@ export interface WorkspaceState {
     overrideSql?: string;
     overrideTitle?: string;
   }): Promise<void>;
+  reRunResultTab(tabId: string, resultTabId?: string | null): Promise<void>;
   runMultiTargetQuery(opts: {
     targets: MultiDbTargetSpec[];
     mode?: 'smart' | 'all';
@@ -1836,11 +1842,25 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               isRunning: true,
               activeSubView: 'results',
               result: null,
+              lastRunRequest: {
+                sql: sqlToRun,
+                selectionStartLine,
+                title: opts?.overrideTitle,
+              },
             },
           ]
         : existingResultTabs.map((rt) =>
             rt.id === targetResultTabId
-              ? { ...rt, title: targetTitle, isRunning: true }
+              ? {
+                  ...rt,
+                  title: targetTitle,
+                  isRunning: true,
+                  lastRunRequest: {
+                    sql: sqlToRun,
+                    selectionStartLine,
+                    title: opts?.overrideTitle,
+                  },
+                }
               : rt
           );
 
@@ -1944,6 +1964,44 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           }),
         }));
       }
+    },
+
+    async reRunResultTab(tabId: string, resultTabId?: string | null): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab || tab.isRunning || !tab.connectionId) {
+        return;
+      }
+      const targetRtId = resultTabId ?? tab.activeResultTabId ?? null;
+      const entry =
+        tab.resultTabs?.find((rt) => rt.id === targetRtId) ??
+        tab.resultTabs?.[tab.resultTabs.length - 1] ??
+        null;
+      const fallbackSql =
+        entry?.lastRunRequest?.sql ??
+        entry?.result?.resultSets?.[0]?.executedSql ??
+        tab.result?.resultSets?.[0]?.executedSql ??
+        tab.sql;
+
+      if (!fallbackSql || !fallbackSql.trim()) {
+        return;
+      }
+
+      if (targetRtId && tab.activeResultTabId !== targetRtId) {
+        get().setActiveResultTab(tabId, targetRtId);
+      }
+      if (entry?.pinned) {
+        get().togglePinResultTab(tabId, entry.id);
+      }
+
+      const prevActiveTabId = state.activeTabId;
+      if (prevActiveTabId !== tabId) {
+        set({ activeTabId: tabId });
+      }
+      await get().runActiveQuery({
+        overrideSql: fallbackSql,
+        overrideTitle: entry?.lastRunRequest?.title,
+      });
     },
 
     async runMultiTargetQuery(opts): Promise<void> {

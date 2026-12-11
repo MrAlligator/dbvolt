@@ -1,4 +1,42 @@
-import type { CellValue, ColumnMeta } from './types';
+import type { CellValue, ColumnMeta, UiFontScale } from './types';
+
+export const MAX_AUTO_RESULT_ROWS = 10;
+
+export function getResultRowHeight(fontScale: UiFontScale): number {
+  switch (fontScale) {
+    case 'compact':
+      return 27;
+    case 'large':
+      return 33;
+    case 'xlarge':
+      return 36;
+    default:
+      return 30;
+  }
+}
+
+export function computeResultViewportHeight(opts: {
+  rowCount: number;
+  fontScale: UiFontScale;
+  hasHorizontalOverflow: boolean;
+  headerHeight?: number;
+}): { viewportHeightPx: number; cappedAtMaxRows: boolean } {
+  const headerHeight = opts.headerHeight ?? 36;
+  const rowHeight = getResultRowHeight(opts.fontScale);
+  const scrollbarAllowance = opts.hasHorizontalOverflow ? 9 : 0;
+  if (opts.rowCount <= 0) {
+    return {
+      viewportHeightPx: Math.max(72, headerHeight + 36 + scrollbarAllowance),
+      cappedAtMaxRows: false,
+    };
+  }
+  const cappedAtMaxRows = opts.rowCount > MAX_AUTO_RESULT_ROWS;
+  const visibleRows = Math.min(MAX_AUTO_RESULT_ROWS, opts.rowCount);
+  return {
+    viewportHeightPx: headerHeight + visibleRows * rowHeight + scrollbarAllowance,
+    cappedAtMaxRows,
+  };
+}
 
 export type ResultValueCategory =
   | 'null'

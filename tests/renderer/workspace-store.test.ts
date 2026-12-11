@@ -874,4 +874,19 @@ describe('workspace-store', () => {
     const tabId2 = store.getState().openNewTab();
     expect(store.getState().tabs.find((t) => t.id === tabId2)?.rowLimit).toBeNull();
   });
+
+  it('updates rowLimit and re-runs the exact SQL batch when reRunResultTab is invoked', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tabId = store.getState().openNewTab({ sql: 'SELECT * FROM dbo.Orders;\nSELECT 1;' });
+    store.getState().updateTabSelection(tabId, { from: 0, to: 25 });
+    await store.getState().runActiveQuery();
+    expect(harness.executedRequests[0].rowLimit).toBe(100);
+
+    store.getState().updateTabRowLimit(tabId, 250);
+    await store.getState().reRunResultTab(tabId, store.getState().tabs[0].activeResultTabId);
+    expect(harness.executedRequests[1].sql).toBe('SELECT * FROM dbo.Orders;');
+    expect(harness.executedRequests[1].rowLimit).toBe(250);
+  });
 });

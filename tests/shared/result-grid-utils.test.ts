@@ -3,9 +3,11 @@ import {
   classifyResultCellValue,
   computeAutoColumnWidths,
   computeFullFitColumnWidth,
+  computeResultViewportHeight,
   computeSelectionAggregates,
   filterAndSortResultRows,
   formatCompactDataType,
+  MAX_AUTO_RESULT_ROWS,
 } from '../../src/shared/result-grid-utils';
 
 describe('result-grid-utils', () => {
@@ -74,5 +76,37 @@ describe('result-grid-utils', () => {
       min: 10,
       max: 20.5,
     });
+  });
+
+  it('caps adaptive result viewport height at 10 data rows while shrinking tightly for smaller results', () => {
+    expect(MAX_AUTO_RESULT_ROWS).toBe(10);
+    const zero = computeResultViewportHeight({
+      rowCount: 0,
+      fontScale: 'default',
+      hasHorizontalOverflow: false,
+    });
+    const three = computeResultViewportHeight({
+      rowCount: 3,
+      fontScale: 'default',
+      hasHorizontalOverflow: false,
+    });
+    const ten = computeResultViewportHeight({
+      rowCount: 10,
+      fontScale: 'default',
+      hasHorizontalOverflow: false,
+    });
+    const fiveHundred = computeResultViewportHeight({
+      rowCount: 500,
+      fontScale: 'default',
+      hasHorizontalOverflow: true,
+    });
+
+    expect(three.cappedAtMaxRows).toBe(false);
+    expect(three.viewportHeightPx).toBe(36 + 3 * 30);
+    expect(ten.cappedAtMaxRows).toBe(false);
+    expect(ten.viewportHeightPx).toBe(36 + 10 * 30);
+    expect(fiveHundred.cappedAtMaxRows).toBe(true);
+    expect(fiveHundred.viewportHeightPx).toBe(36 + 10 * 30 + 9);
+    expect(zero.viewportHeightPx).toBeGreaterThanOrEqual(72);
   });
 });
