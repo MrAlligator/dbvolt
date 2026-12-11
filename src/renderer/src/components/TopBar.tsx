@@ -14,6 +14,7 @@ import {
   FileUp,
   FolderOpen,
   GitCompareArrows,
+  HardDriveDownload,
   Minus,
   Moon,
   MoreHorizontal,
@@ -78,6 +79,7 @@ export function TopBar(): React.JSX.Element {
   const openVisualQueryBuilderModal = useWorkspaceStore((s) => s.openVisualQueryBuilderModal);
   const openDataTransferModal = useWorkspaceStore((s) => s.openDataTransferModal);
   const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
+  const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -509,6 +511,17 @@ export function TopBar(): React.JSX.Element {
             style={{ color: 'var(--text-secondary)' }}
           >
             <FileUp className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openBackupRestoreModal()}
+            aria-label="Backup Dump and Restore"
+            title={language === 'id' ? 'Backup / Dump & Restore (.sql)' : 'Backup / Dump & Restore (.sql)'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <HardDriveDownload className="h-3.5 w-3.5" />
           </button>
 
           <button
