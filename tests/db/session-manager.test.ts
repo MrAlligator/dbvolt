@@ -214,4 +214,69 @@ describe('SessionManager', () => {
     expect(passedDbToSession).toBeUndefined();
     await mgr.disposeAll();
   });
+
+  it('blocks write/DDL queries on connections marked readOnly while allowing SELECT', async () => {
+    const roConn = store.saveConnection({
+      name: 'ReadOnly Prod',
+      dialect: 'postgres',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'prod',
+      username: 'reader',
+      readOnly: true,
+    });
+
+    let executedCount = 0;
+    const mgr = new SessionManager(store, () => ({
+      dialect: 'postgres',
+      testConnection: async () => ({ ok: true, serverVersion: '16' }),
+      listDatabases: async () => ['prod'],
+      listSchemas: async () => ['public'],
+      listObjects: async () => [],
+      listColumns: async () => [],
+      getObjectDefinition: async () => '',
+      peekRowByColumn: async () => ({
+        index: 0,
+        columns: [],
+        rows: [],
+        truncated: false,
+        elapsedMs: 1,
+      }),
+      closePool: async () => undefined,
+      createTabSession: async () => ({
+        executeBatch: async () => {
+          executedCount++;
+          return {
+            resultSets: [],
+            messages: [],
+            affectedRows: 0,
+            hasOpenTransaction: false,
+          };
+        },
+        cancelCurrent: async () => undefined,
+        hasOpenTransaction: () => false,
+        rollbackAndClose: async () => undefined,
+      }),
+    }));
+
+    await mgr.executeTabQuery({
+      tabId: 'tab-ro',
+      connectionId: roConn.id,
+      sql: 'SELECT 1;',
+      rowLimit: 100,
+    });
+    expect(executedCount).toBe(1);
+
+    await expect(
+      mgr.executeTabQuery({
+        tabId: 'tab-ro',
+        connectionId: roConn.id,
+        sql: 'DELETE FROM users WHERE id = 1;',
+        rowLimit: 100,
+      })
+    ).rejects.toThrow(/read-only/i);
+    expect(executedCount).toBe(1);
+
+    await mgr.disposeAll();
+  });
 });

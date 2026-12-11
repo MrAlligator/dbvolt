@@ -105,3 +105,25 @@ export function detectDangerousSqlStatements(
 
   return findings;
 }
+
+const WRITE_SQL_HEAD_RE =
+  /^(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|RENAME|COMMENT\s+ON|CALL|EXEC(?:UTE)?|VACUUM|REINDEX)\b/i;
+
+export function isWriteSqlStatement(sql: string, dialect: DbDialect): boolean {
+  const statements = extractSqlStatementsWithRanges(sql, dialect);
+  for (const stmt of statements) {
+    const cleaned = stripSqlStringsAndComments(stmt.sql).replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    if (WRITE_SQL_HEAD_RE.test(cleaned)) {
+      return true;
+    }
+    // Catch CTEs that terminate in a DML write (WITH ... INSERT/UPDATE/DELETE)
+    if (
+      /^WITH\b/i.test(cleaned) &&
+      /\b(?:INSERT\s+INTO|UPDATE\s+_ident_|DELETE\s+FROM)\b/i.test(cleaned)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

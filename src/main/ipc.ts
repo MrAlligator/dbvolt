@@ -295,6 +295,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         return { affectedRows: 0, elapsedMs: 0 };
       }
 
+      const { profile } = deps.store.getConnectionWithSecret(req.connectionId);
+      if (profile.readOnly) {
+        throw new Error(
+          `Connection "${profile.name}" is marked Read-Only. Table mutations are blocked.`
+        );
+      }
+
       const driver = await deps.sessions.getMetadataDriver(req.connectionId);
       const session = await driver.createTabSession(req.database);
       const useTx = req.transactional !== false;
@@ -326,7 +333,6 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
           });
           const stmtErr = out.messages.find((m) => m.level === 'error');
           if (stmtErr) {
-            await session.rollbackAndClose();
             throw new Error(stmtErr.text);
           }
           affectedRows += out.affectedRows;
@@ -339,7 +345,6 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
           });
           const commitErr = commitOut.messages.find((m) => m.level === 'error');
           if (commitErr) {
-            await session.rollbackAndClose();
             throw new Error(commitErr.text);
           }
         }

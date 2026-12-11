@@ -1,4 +1,5 @@
 import { normalizeExplainResult, type ExplainPlanResult } from '../../shared/explain-plan';
+import { isWriteSqlStatement } from '../../shared/sql-safety';
 import type {
   BatchResultSet,
   ConnectionInput,
@@ -188,6 +189,11 @@ export class SessionManager {
       req.connectionId,
       req.database
     );
+    if (profile.readOnly && isWriteSqlStatement(req.sql, profile.dialect)) {
+      throw new Error(
+        `Connection "${profile.name}" is marked Read-Only. Write/DDL statements are blocked.`
+      );
+    }
     entry.cancelRequested = false;
 
     const batches = splitSqlBatches(req.sql, profile.dialect, req.selectionStartLine ?? 1);
