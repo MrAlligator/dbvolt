@@ -251,6 +251,7 @@ export function ObjectExplorer(): React.JSX.Element {
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const openObjectTab = useWorkspaceStore((s) => s.openObjectTab);
+  const openDiagramTab = useWorkspaceStore((s) => s.openDiagramTab);
   const openDiagnosticTab = useWorkspaceStore((s) => s.openDiagnosticTab);
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
@@ -638,7 +639,7 @@ export function ObjectExplorer(): React.JSX.Element {
 
     const plan = computeLocateTabExpansion({
       tab: {
-        tabType: activeTab.tabType,
+        tabType: activeTab.tabType === 'diagram' ? 'query' : activeTab.tabType,
         connectionId: activeTab.connectionId,
         database: activeTab.database,
         objectTarget: activeTab.objectTarget
@@ -1229,6 +1230,7 @@ export function ObjectExplorer(): React.JSX.Element {
     setPendingPreview,
     openNewTab,
     openObjectTab,
+    openDiagramTab,
     openDiagnosticView,
     openConnectionModal,
     duplicateConnection,

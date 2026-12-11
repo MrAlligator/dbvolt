@@ -1072,4 +1072,37 @@ describe('workspace-store', () => {
     await store.getState().clearQueryHistory();
     expect(store.getState().queryHistory).toHaveLength(0);
   });
+
+  it('opens and deduplicates table/schema diagram tabs and opens query JOIN diagram tabs', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tblDiagram1 = store.getState().openDiagramTab({
+      mode: 'table',
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      table: 'Orders',
+    });
+    const tblDiagram2 = store.getState().openDiagramTab({
+      mode: 'table',
+      connectionId: 'conn-1',
+      database: 'Sales',
+      schema: 'dbo',
+      table: 'Orders',
+    });
+    expect(tblDiagram2).toBe(tblDiagram1);
+
+    const queryDiagramId = store.getState().openDiagramTab({
+      mode: 'query',
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: 'SELECT * FROM dbo.users u JOIN dbo.user_role ur ON u.role_id = ur.id;',
+      title: 'Diagram: JoinTest',
+    });
+    expect(queryDiagramId).not.toBe(tblDiagram1);
+    const qTab = store.getState().tabs.find((t) => t.id === queryDiagramId);
+    expect(qTab?.tabType).toBe('diagram');
+    expect(qTab?.diagramTarget?.mode).toBe('query');
+  });
 });

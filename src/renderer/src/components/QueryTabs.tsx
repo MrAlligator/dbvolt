@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   Save,
   Table2,
+  Workflow,
   X,
 } from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
@@ -143,13 +144,14 @@ export function QueryTabs({
           const isActive = tab.id === activeTabId;
           const isObjectTab = tab.tabType === 'object' && Boolean(tab.objectTarget);
           const isDiagTab = tab.tabType === 'diagnostic' && Boolean(tab.diagnosticTarget);
+          const isDiagramTab = tab.tabType === 'diagram' && Boolean(tab.diagramTarget);
           const conn = connections.find((c) => c.id === tab.connectionId);
           const iconColor = conn
             ? conn.color || DIALECT_ICON_COLOR[conn.dialect]
             : '#60a5fa';
           const isVaultSaved = Boolean(tab.savedQueryId);
           const displayTitle =
-            isObjectTab || isDiagTab || isVaultSaved
+            isObjectTab || isDiagTab || isDiagramTab || isVaultSaved
               ? tab.title
               : tab.title.endsWith('.sql')
                 ? tab.title
@@ -186,6 +188,8 @@ export function QueryTabs({
 
               {isDiagTab ? (
                 <Activity className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+              ) : isDiagramTab ? (
+                <Workflow className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />
               ) : isObjectTab && tab.objectTarget ? (
                 tab.objectTarget.objectKind === 'table' ? (
                   <Table2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />

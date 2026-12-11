@@ -138,12 +138,22 @@ export interface QueryResultTabItem {
   };
 }
 
+export interface DiagramTabTarget {
+  mode: 'table' | 'schema' | 'query';
+  connectionId: string | null;
+  database: string | null;
+  schema?: string | null;
+  table?: string | null;
+  sql?: string;
+}
+
 export interface WorkspaceTab {
   id: string;
   groupId?: EditorGroupId;
-  tabType?: 'query' | 'object' | 'diagnostic';
+  tabType?: 'query' | 'object' | 'diagnostic' | 'diagram';
   objectTarget?: ObjectTabTarget;
   diagnosticTarget?: DiagnosticTabTarget;
+  diagramTarget?: DiagramTabTarget;
   title: string;
   connectionId: string | null;
   database: string | null;
@@ -360,6 +370,7 @@ export interface WorkspaceState {
     kind: DiagnosticKind;
     title: string;
   }): string;
+  openDiagramTab(args: DiagramTabTarget & { title?: string }): string;
   setObjectTabSection(tabId: string, section: ObjectDetailSection): void;
   setObjectTabDirty(tabId: string, isDirty: boolean): void;
   setActiveTab(tabId: string): void;
@@ -1595,6 +1606,74 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         title: args.title,
         connectionId: args.connectionId,
         database: args.database || null,
+        sql: '',
+        filePath: null,
+        isDirty: false,
+        rowLimit: 1000,
+        selection: null,
+        isRunning: false,
+        hasOpenTransaction: false,
+        result: null,
+        activeSubView: 'results',
+        jumpToLine: null,
+      };
+
+      const reconciled = reconcileGroups([...state.tabs, tab], state, {
+        preferredGroupId: targetGroup,
+        preferredTabId: tab.id,
+      });
+      set({ ...reconciled, fkPeek: null });
+      return tab.id;
+    },
+
+    openDiagramTab(args): string {
+      const state = get();
+      if (args.mode === 'table' || args.mode === 'schema') {
+        const existing = state.tabs.find(
+          (t) =>
+            t.tabType === 'diagram' &&
+            t.diagramTarget &&
+            t.diagramTarget.mode === args.mode &&
+            t.diagramTarget.connectionId === args.connectionId &&
+            t.diagramTarget.database === args.database &&
+            (t.diagramTarget.schema ?? '') === (args.schema ?? '') &&
+            (t.diagramTarget.table ?? '') === (args.table ?? '')
+        );
+        if (existing) {
+          const existingGroup: EditorGroupId = existing.groupId ?? 'left';
+          const reconciled = reconcileGroups(state.tabs, state, {
+            preferredGroupId: existingGroup,
+            preferredTabId: existing.id,
+          });
+          set({ ...reconciled, fkPeek: null });
+          return existing.id;
+        }
+      }
+
+      const targetGroup: EditorGroupId = state.splitGroupOpen ? state.activeGroupId : 'left';
+      const defaultTitle =
+        args.title ||
+        (args.mode === 'table' && args.table
+          ? `Diagram: ${args.table}`
+          : args.mode === 'schema'
+            ? `Diagram: ${args.schema || args.database || 'Schema'}`
+            : 'Diagram: Query');
+
+      const tab: WorkspaceTab = {
+        id: nextTabId(),
+        groupId: targetGroup,
+        tabType: 'diagram',
+        diagramTarget: {
+          mode: args.mode,
+          connectionId: args.connectionId,
+          database: args.database,
+          schema: args.schema ?? null,
+          table: args.table ?? null,
+          sql: args.sql,
+        },
+        title: defaultTitle,
+        connectionId: args.connectionId,
+        database: args.database,
         sql: '',
         filePath: null,
         isDirty: false,

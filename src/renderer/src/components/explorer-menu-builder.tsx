@@ -294,6 +294,15 @@ export interface ExplorerMenuBuilderDeps {
   openObjectTab: (
     target: Omit<ObjectTabTarget, 'activeSection'> & { activeSection?: ObjectDetailSection }
   ) => string;
+  openDiagramTab?: (args: {
+    mode: 'table' | 'schema' | 'query';
+    connectionId: string | null;
+    database: string | null;
+    schema?: string | null;
+    table?: string | null;
+    sql?: string;
+    title?: string;
+  }) => string;
   openDiagnosticView: (conn: ConnectionProfile, database: string, kind: DiagnosticKind) => void;
   openConnectionModal: (editing?: ConnectionProfile | null, presetGroup?: string) => void;
   duplicateConnection: (id: string) => Promise<ConnectionProfile | null>;
@@ -877,6 +886,22 @@ export function buildExplorerMenuEntries(
           deps.openDiagnosticView(c, db, 'databaseOverview');
         },
       },
+      ...(deps.openDiagramTab
+        ? [
+            {
+              kind: 'item' as const,
+              id: 'show-diagram-db',
+              label: t.showDiagramMenu,
+              icon: <Network className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />,
+              onSelect: () =>
+                deps.openDiagramTab?.({
+                  mode: 'schema',
+                  connectionId: c.id,
+                  database: db,
+                }),
+            },
+          ]
+        : []),
       {
         kind: 'item',
         id: 'new-query-db',
@@ -1069,6 +1094,23 @@ export function buildExplorerMenuEntries(
         ],
       },
       { kind: 'separator' },
+      ...(deps.openDiagramTab
+        ? [
+            {
+              kind: 'item' as const,
+              id: 'show-diagram-sch',
+              label: t.showDiagramMenu,
+              icon: <Network className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />,
+              onSelect: () =>
+                deps.openDiagramTab?.({
+                  mode: 'schema',
+                  connectionId: c.id,
+                  database: db,
+                  schema: sch,
+                }),
+            },
+          ]
+        : []),
       {
         kind: 'item',
         id: 'new-tbl-sch',
@@ -1338,6 +1380,24 @@ export function buildExplorerMenuEntries(
               activeSection: 'ddl',
             }),
         },
+        ...(deps.openDiagramTab
+          ? [
+              {
+                kind: 'item' as const,
+                id: 'show-diagram-tbl',
+                label: t.showDiagramMenu,
+                icon: <Network className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />,
+                onSelect: () =>
+                  deps.openDiagramTab?.({
+                    mode: 'table',
+                    connectionId: c.id,
+                    database: db,
+                    schema: sch,
+                    table: obj.name,
+                  }),
+              },
+            ]
+          : []),
         {
           kind: 'item',
           id: 'edit-struct',

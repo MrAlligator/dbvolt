@@ -602,6 +602,18 @@ export interface TranslationDictionary {
   autoRefreshOff: string;
   autoRefreshLabel: string;
   wordWrapToggleBtn: string;
+  showDiagramMenu: string;
+  diagramTabPrefix: string;
+  diagramConnectedOnly: string;
+  diagramAllSchemaTables: string;
+  diagramFitView: string;
+  diagramResetLayout: string;
+  diagramCopyMermaid: string;
+  diagramExportSvg: string;
+  diagramNoTablesTitle: string;
+  diagramNoTablesHint: string;
+  diagramOpenTable: string;
+  diagramSearchPlaceholder: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1217,6 +1229,18 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoRefreshOff: 'Off',
     autoRefreshLabel: 'Auto-refresh',
     wordWrapToggleBtn: 'Wrap cell text',
+    showDiagramMenu: 'Show Diagram',
+    diagramTabPrefix: 'Diagram',
+    diagramConnectedOnly: 'Connected',
+    diagramAllSchemaTables: 'All Tables',
+    diagramFitView: 'Fit View',
+    diagramResetLayout: 'Reset Layout',
+    diagramCopyMermaid: 'Copy Mermaid',
+    diagramExportSvg: 'Export SVG',
+    diagramNoTablesTitle: 'No tables found for diagram',
+    diagramNoTablesHint: 'Select a table/schema or a SQL query with FROM / JOIN clauses to visualize relationships.',
+    diagramOpenTable: 'Open table',
+    diagramSearchPlaceholder: 'Filter tables...',
   },
 
   id: {
@@ -1833,6 +1857,18 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoRefreshOff: 'Mati',
     autoRefreshLabel: 'Segarkan otomatis',
     wordWrapToggleBtn: 'Bungkus teks sel',
+    showDiagramMenu: 'Lihat Diagram',
+    diagramTabPrefix: 'Diagram',
+    diagramConnectedOnly: 'Terhubung',
+    diagramAllSchemaTables: 'Semua Tabel',
+    diagramFitView: 'Pas Layar',
+    diagramResetLayout: 'Reset Tata Letak',
+    diagramCopyMermaid: 'Salin Mermaid',
+    diagramExportSvg: 'Ekspor SVG',
+    diagramNoTablesTitle: 'Tidak ada tabel untuk diagram',
+    diagramNoTablesHint: 'Pilih tabel/skema atau kueri SQL dengan klausa FROM / JOIN untuk menampilkan relasi.',
+    diagramOpenTable: 'Buka tabel',
+    diagramSearchPlaceholder: 'Cari tabel...',
   },
 };
 

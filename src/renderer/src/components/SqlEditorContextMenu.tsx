@@ -15,6 +15,7 @@ import {
   PlusSquare,
   Scissors,
   Sparkles,
+  Workflow,
 } from 'lucide-react';
 import { convertSqlToCode, type SqlCodeTarget } from '../../../shared/sql-to-code';
 import type { TranslationDictionary } from '../i18n/translations';
@@ -32,6 +33,7 @@ export interface SqlEditorContextMenuProps {
   onRunInNewResultTab: () => void;
   onRunMultiDb: () => void;
   onRunRowCount: () => void;
+  onShowDiagram: () => void;
   onCut: () => void;
   onCopyRaw: () => void;
   onCopyAsCode: (target: SqlCodeTarget, generated: string) => void;
@@ -56,6 +58,7 @@ export function SqlEditorContextMenu({
   onRunInNewResultTab,
   onRunMultiDb,
   onRunRowCount,
+  onShowDiagram,
   onCut,
   onCopyRaw,
   onCopyAsCode,
@@ -214,6 +217,20 @@ export function SqlEditorContextMenu({
         <span className="flex items-center gap-2">
           <Hash className="h-3.5 w-3.5" style={{ color: 'var(--status-ok)' }} />
           <span className="truncate">{t.editorCtxCountRows}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        disabled={!hasTargetSql}
+        onMouseEnter={() => setCodeSubOpen(false)}
+        onClick={() => runAndClose(onShowDiagram)}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <Workflow className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />
+          <span className="truncate">{t.showDiagramMenu}</span>
         </span>
       </button>
 

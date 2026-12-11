@@ -1842,6 +1842,15 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             overrideTitle: 'COUNT(*)',
           });
         }}
+        onShowDiagram={() => {
+          getWorkspaceStore().getState().openDiagramTab({
+            mode: 'query',
+            connectionId: activeTab.connectionId,
+            database: activeTab.database,
+            sql: ctxMenu.targetSql,
+            title: `Diagram: ${activeTab.title.replace(/\.sql$/i, '')}`,
+          });
+        }}
         onCut={() => {
           const view = viewRef.current;
           if (!view || !ctxMenu.hasSelection) return;

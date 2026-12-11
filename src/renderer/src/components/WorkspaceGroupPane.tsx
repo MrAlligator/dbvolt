@@ -15,6 +15,9 @@ const ObjectDetailPane = lazy(() =>
 const SystemDiagnosticPane = lazy(() =>
   import('./SystemDiagnosticPane').then((m) => ({ default: m.SystemDiagnosticPane }))
 );
+const DiagramPane = lazy(() =>
+  import('./DiagramPane').then((m) => ({ default: m.DiagramPane }))
+);
 
 export function WorkspaceGroupPane({
   groupId,
@@ -91,6 +94,13 @@ export function WorkspaceGroupPane({
               className="dbvolt-pane-enter flex min-h-0 flex-1 flex-col overflow-hidden"
             >
               <SystemDiagnosticPane tab={activeTab} />
+            </div>
+          ) : activeTab.tabType === 'diagram' ? (
+            <div
+              key={activeTab.id}
+              className="dbvolt-pane-enter flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              <DiagramPane tab={activeTab} />
             </div>
           ) : (
             <div
