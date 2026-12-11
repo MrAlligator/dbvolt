@@ -1,7 +1,10 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
-import type { ExplainPlanResult } from '../../../shared/explain-plan';
+import {
+  normalizeExplainResult,
+  type ExplainPlanResult,
+} from '../../../shared/explain-plan';
 import {
   DEFAULT_QUERY_ROW_LIMIT,
   normalizeRowLimit,
@@ -2757,14 +2760,78 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
       try {
         const api = getApi();
-        if (!api.query.explain) {
-          throw new Error('Explain Plan API is not available.');
+        let plan: ExplainPlanResult;
+        if (api.query.explain) {
+          plan = await api.query.explain({
+            connectionId: tab.connectionId,
+            database: tab.database ?? undefined,
+            sql: sqlToExplain,
+          });
+        } else {
+          // HMR / legacy preload fallback via ephemeral query session
+          const conn = state.connections.find((c) => c.id === tab.connectionId);
+          const dialect = conn?.dialect ?? 'mssql';
+          const cleanSql = sqlToExplain.trim().replace(/;\s*$/, '');
+          const tempTabId = `${tabId}::explain::${Date.now()}`;
+          try {
+            if (dialect === 'mssql') {
+              await api.query.execute({
+                tabId: tempTabId,
+                connectionId: tab.connectionId,
+                database: tab.database ?? undefined,
+                sql: 'SET SHOWPLAN_XML ON;',
+                rowLimit: 100,
+              });
+              const out = await api.query.execute({
+                tabId: tempTabId,
+                connectionId: tab.connectionId,
+                database: tab.database ?? undefined,
+                sql: cleanSql,
+                rowLimit: 100,
+              });
+              const errMsg = out.messages.find((m) => m.level === 'error');
+              if (errMsg) throw new Error(errMsg.text);
+              const xmlRaw = String(out.resultSets[0]?.rows[0]?.[0] ?? '');
+              plan = normalizeExplainResult('mssql', xmlRaw, out.totalElapsedMs);
+            } else if (dialect === 'postgres') {
+              const out = await api.query.execute({
+                tabId: tempTabId,
+                connectionId: tab.connectionId,
+                database: tab.database ?? undefined,
+                sql: `EXPLAIN (FORMAT JSON) ${cleanSql}`,
+                rowLimit: 100,
+              });
+              const errMsg = out.messages.find((m) => m.level === 'error');
+              if (errMsg) throw new Error(errMsg.text);
+              const rawCell = out.resultSets[0]?.rows[0]?.[0];
+              const jsonText =
+                typeof rawCell === 'string' ? rawCell : JSON.stringify(rawCell ?? []);
+              plan = normalizeExplainResult('postgres', jsonText, out.totalElapsedMs);
+            } else {
+              const prefix = dialect === 'sqlite' ? 'EXPLAIN QUERY PLAN' : 'EXPLAIN';
+              const out = await api.query.execute({
+                tabId: tempTabId,
+                connectionId: tab.connectionId,
+                database: tab.database ?? undefined,
+                sql: `${prefix} ${cleanSql}`,
+                rowLimit: 500,
+              });
+              const errMsg = out.messages.find((m) => m.level === 'error');
+              if (errMsg) throw new Error(errMsg.text);
+              const rs = out.resultSets[0];
+              plan = normalizeExplainResult(
+                dialect,
+                {
+                  columns: rs?.columns.map((c) => c.name) ?? [],
+                  rows: rs?.rows ?? [],
+                },
+                out.totalElapsedMs
+              );
+            }
+          } finally {
+            void api.query.closeTabSession(tempTabId).catch(() => undefined);
+          }
         }
-        const plan = await api.query.explain({
-          connectionId: tab.connectionId,
-          database: tab.database ?? undefined,
-          sql: sqlToExplain,
-        });
         set((s) => ({
           tabs: s.tabs.map((t) => {
             if (t.id !== tabId) return t;
