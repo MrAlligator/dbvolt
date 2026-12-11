@@ -649,6 +649,19 @@ export interface TranslationDictionary {
   rowCtxDuplicateRow: string;
   rowCtxDeleteRow: string;
   rowCtxRestoreRow: string;
+  colCtxCopyName: string;
+  colCtxCopyAllNames: string;
+  colCtxSortAsc: string;
+  colCtxSortDesc: string;
+  colCtxFreeze: string;
+  colCtxUnfreeze: string;
+  colCtxFilterNotNull: string;
+  colCtxCopyScreenshot: string;
+  colCtxSaveScreenshot: string;
+  emptyCtxClearFilter: string;
+  emptyCtxCopyTableName: string;
+  emptyCtxCopySelectSql: string;
+  emptyCtxOpenQueryTab: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1311,6 +1324,19 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     rowCtxDuplicateRow: 'Duplicate Row as Draft',
     rowCtxDeleteRow: 'Mark Row for Delete',
     rowCtxRestoreRow: 'Restore Row',
+    colCtxCopyName: 'Copy Column Name',
+    colCtxCopyAllNames: 'Copy All Column Names',
+    colCtxSortAsc: 'Sort Ascending (ASC)',
+    colCtxSortDesc: 'Sort Descending (DESC)',
+    colCtxFreeze: 'Freeze Column (Pin Left)',
+    colCtxUnfreeze: 'Unfreeze Column',
+    colCtxFilterNotNull: 'Filter: IS NOT NULL',
+    colCtxCopyScreenshot: 'Copy Grid Screenshot (PNG)',
+    colCtxSaveScreenshot: 'Save Grid Screenshot (.png)',
+    emptyCtxClearFilter: 'Clear WHERE / ORDER BY',
+    emptyCtxCopyTableName: 'Copy Table Name',
+    emptyCtxCopySelectSql: 'Copy SELECT Query',
+    emptyCtxOpenQueryTab: 'Open in New Query Tab',
   },
 
   id: {
@@ -1974,6 +2000,19 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     rowCtxDuplicateRow: 'Duplikat Baris ke Draft',
     rowCtxDeleteRow: 'Tandai Hapus Baris',
     rowCtxRestoreRow: 'Batalkan Hapus Baris',
+    colCtxCopyName: 'Salin Nama Kolom',
+    colCtxCopyAllNames: 'Salin Semua Nama Kolom',
+    colCtxSortAsc: 'Urutkan Naik (ASC)',
+    colCtxSortDesc: 'Urutkan Turun (DESC)',
+    colCtxFreeze: 'Bekukan Kolom (Pin Kiri)',
+    colCtxUnfreeze: 'Lepas Bekukan Kolom',
+    colCtxFilterNotNull: 'Filter: IS NOT NULL',
+    colCtxCopyScreenshot: 'Salin Screenshot Tabel (PNG)',
+    colCtxSaveScreenshot: 'Simpan Screenshot (.png)',
+    emptyCtxClearFilter: 'Hapus Filter WHERE / ORDER BY',
+    emptyCtxCopyTableName: 'Salin Nama Tabel',
+    emptyCtxCopySelectSql: 'Salin Query SELECT',
+    emptyCtxOpenQueryTab: 'Buka di Tab Query Baru',
   },
 };
 

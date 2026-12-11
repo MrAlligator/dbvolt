@@ -5,25 +5,30 @@ import {
   ArrowUp,
   ArrowUpDown,
   BookOpen,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Copy,
+  Download,
   Edit3,
   FileCode2,
   Filter,
   Info,
   KeyRound,
   Link2,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
+  Workflow,
 } from 'lucide-react';
 import { formatResultSetSqlInsert } from '../../../shared/export-formatters';
+import { captureGridScreenshot } from '../utils/grid-screenshot';
 import {
   MAX_OBJECT_PAGE_SIZE,
   OBJECT_PAGE_SIZE_PRESETS,
@@ -152,6 +157,7 @@ export function ObjectDataGrid({
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
+  const openDiagramTab = useWorkspaceStore((s) => s.openDiagramTab);
 
   const objectCacheKey = buildObjectCacheKey(
     connection.id,
@@ -222,9 +228,28 @@ export function ObjectDataGrid({
     cellVal: CellValue;
   } | null>(null);
 
+  const [colCtxMenu, setColCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    col: ColumnMeta;
+  } | null>(null);
+
+  const [emptyCtxMenu, setEmptyCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const [frozenColumns, setFrozenColumns] = useState<string[]>([]);
+
   useEffect(() => {
-    if (!rowCtxMenu?.open) return;
-    const close = (): void => setRowCtxMenu(null);
+    if (!rowCtxMenu?.open && !colCtxMenu?.open && !emptyCtxMenu?.open) return;
+    const close = (): void => {
+      setRowCtxMenu(null);
+      setColCtxMenu(null);
+      setEmptyCtxMenu(null);
+    };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') close();
     };
@@ -234,7 +259,7 @@ export function ObjectDataGrid({
       window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [rowCtxMenu?.open]);
+  }, [rowCtxMenu?.open, colCtxMenu?.open, emptyCtxMenu?.open]);
 
   // Virtual Key support for PK-less tables (like DBX's yellow Virtual Key pill)
   const [virtualKeyCols, setVirtualKeyCols] = useState<string[]>(
@@ -379,10 +404,15 @@ export function ObjectDataGrid({
     return m;
   }, [columns]);
 
-  const visibleColumns = useMemo(
-    () => columns.filter((c) => !hiddenColumns.has(c.name)),
-    [columns, hiddenColumns]
-  );
+  const visibleColumns = useMemo(() => {
+    const base = columns.filter((c) => !hiddenColumns.has(c.name));
+    if (frozenColumns.length === 0) return base;
+    const frozenSet = new Set(frozenColumns);
+    return [
+      ...base.filter((c) => frozenSet.has(c.name)),
+      ...base.filter((c) => !frozenSet.has(c.name)),
+    ];
+  }, [columns, hiddenColumns, frozenColumns]);
 
   const handleApplyFilterAndOrder = (): void => {
     if (!confirmProceedIfDirty()) return;
@@ -916,7 +946,19 @@ export function ObjectDataGrid({
       <LoadingProgressBar visible={loading} />
 
       {/* Main DBX-Style 2-Line Header Data Grid */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div
+        className="min-h-0 flex-1 overflow-auto"
+        onContextMenu={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (el && (el.closest('td[data-row-cell="true"]') || el.closest('th'))) {
+            return;
+          }
+          e.preventDefault();
+          setRowCtxMenu(null);
+          setColCtxMenu(null);
+          setEmptyCtxMenu({ open: true, x: e.clientX, y: e.clientY });
+        }}
+      >
         <table className="w-max min-w-full border-collapse text-left text-xs">
           <thead
             className="sticky top-0 z-10"
@@ -939,16 +981,33 @@ export function ObjectDataGrid({
                 visibleColumns.map((col) => {
                 const sortDir = detectColumnSortDir(col.name);
                 const isKey = effectiveKeyCols.includes(col.name);
+                const isFrozen = frozenColumns.includes(col.name);
 
                 return (
                   <th
                     key={col.name}
                     onClick={() => handleHeaderSort(col.name)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRowCtxMenu(null);
+                      setEmptyCtxMenu(null);
+                      setColCtxMenu({ open: true, x: e.clientX, y: e.clientY, col });
+                    }}
                     className="group min-w-36 max-w-80 cursor-pointer border-b border-r px-2.5 py-1.5 transition-colors hover:bg-[var(--bg-hover)] select-none"
-                    style={{ borderColor: 'var(--border-hairline)' }}
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      backgroundColor: isFrozen ? 'var(--bg-elevated)' : undefined,
+                    }}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold">
+                        {isFrozen && (
+                          <Pin
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: '#38bdf8' }}
+                          />
+                        )}
                         {isKey && (
                           <KeyRound
                             className="h-3 w-3 shrink-0"
@@ -1188,8 +1247,12 @@ export function ObjectDataGrid({
                     return (
                       <td
                         key={col.name}
+                        data-row-cell="true"
                         onContextMenu={(e) => {
                           e.preventDefault();
+                          e.stopPropagation();
+                          setColCtxMenu(null);
+                          setEmptyCtxMenu(null);
                           setSelectedRowIdx(rIdx);
                           setSelectedDraftId(null);
                           setRowCtxMenu({
@@ -1340,6 +1403,13 @@ export function ObjectDataGrid({
               <tr>
                 <td
                   colSpan={Math.max(2, visibleColumns.length + 1)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowCtxMenu(null);
+                    setColCtxMenu(null);
+                    setEmptyCtxMenu({ open: true, x: e.clientX, y: e.clientY });
+                  }}
                   className="px-4 py-10 text-center text-xs"
                   style={{ color: 'var(--text-muted)' }}
                 >
@@ -1774,6 +1844,328 @@ export function ObjectDataGrid({
                 )}
               </>
             )}
+          </div>,
+          document.body
+        )}
+
+      {colCtxMenu?.open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="menu"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="dbvolt-pane-enter fixed z-[100] w-64 rounded-xl p-1.5 text-xs shadow-2xl"
+            style={{
+              left: `${Math.max(8, Math.min(colCtxMenu.x, window.innerWidth - 264))}px`,
+              top: `${Math.max(8, Math.min(colCtxMenu.y, window.innerHeight - 320))}px`,
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void navigator.clipboard.writeText(colCtxMenu.col.name).catch(() => undefined);
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <span className="truncate">{t.colCtxCopyName}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(visibleColumns.map((c) => c.name).join(', '))
+                  .catch(() => undefined);
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.colCtxCopyAllNames}</span>
+            </button>
+
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const nextOrder = `${quoteIdent(connection.dialect, colCtxMenu.col.name)} ASC`;
+                setOrderByInput(nextOrder);
+                setAppliedOrderBy(nextOrder);
+                setPage(1);
+                void fetchData({ nextPage: 1, nextOrderBy: nextOrder });
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <ArrowUp className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.colCtxSortAsc}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const nextOrder = `${quoteIdent(connection.dialect, colCtxMenu.col.name)} DESC`;
+                setOrderByInput(nextOrder);
+                setAppliedOrderBy(nextOrder);
+                setPage(1);
+                void fetchData({ nextPage: 1, nextOrderBy: nextOrder });
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <ArrowDown className="h-3.5 w-3.5 shrink-0" style={{ color: '#fb923c' }} />
+              <span className="truncate">{t.colCtxSortDesc}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const colName = colCtxMenu.col.name;
+                setFrozenColumns((prev) =>
+                  prev.includes(colName)
+                    ? prev.filter((c) => c !== colName)
+                    : [...prev, colName]
+                );
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Pin className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />
+              <span className="truncate">
+                {frozenColumns.includes(colCtxMenu.col.name)
+                  ? t.colCtxUnfreeze
+                  : t.colCtxFreeze}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const clause = `${quoteIdent(connection.dialect, colCtxMenu.col.name)} IS NOT NULL`;
+                setWhereInput(clause);
+                setAppliedWhere(clause);
+                setPage(1);
+                void fetchData({ nextPage: 1, nextWhere: clause, resetTotalCount: true });
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Filter className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.colCtxFilterNotNull}</span>
+            </button>
+
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void captureGridScreenshot({
+                  title: `${target.schema}.${target.name}`,
+                  columns: visibleColumns,
+                  rows,
+                  isDark,
+                  mode: 'clipboard',
+                });
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Camera className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+              <span className="truncate">{t.colCtxCopyScreenshot}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void captureGridScreenshot({
+                  title: `${target.schema}.${target.name}`,
+                  columns: visibleColumns,
+                  rows,
+                  isDark,
+                  mode: 'download',
+                });
+                setColCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <span className="truncate">{t.colCtxSaveScreenshot}</span>
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {emptyCtxMenu?.open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="menu"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="dbvolt-pane-enter fixed z-[100] w-60 rounded-xl p-1.5 text-xs shadow-2xl"
+            style={{
+              left: `${Math.max(8, Math.min(emptyCtxMenu.x, window.innerWidth - 248))}px`,
+              top: `${Math.max(8, Math.min(emptyCtxMenu.y, window.innerHeight - 280))}px`,
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void fetchData({ resetTotalCount: true });
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.objRefresh}</span>
+            </button>
+
+            {isTable && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  handleAddRow();
+                  setEmptyCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+                <span className="truncate">{t.objAddRow}</span>
+              </button>
+            )}
+
+            {(whereInput || orderByInput || appliedWhere || appliedOrderBy) && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setWhereInput('');
+                  setAppliedWhere('');
+                  setOrderByInput('');
+                  setAppliedOrderBy('');
+                  setPage(1);
+                  void fetchData({
+                    nextPage: 1,
+                    nextWhere: '',
+                    nextOrderBy: '',
+                    resetTotalCount: true,
+                  });
+                  setEmptyCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+                <span className="truncate">{t.emptyCtxClearFilter}</span>
+              </button>
+            )}
+
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(`${target.schema}.${target.name}`)
+                  .catch(() => undefined);
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <span className="truncate">{t.emptyCtxCopyTableName}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const sql = `SELECT * FROM ${quoteIdent(connection.dialect, target.schema)}.${quoteIdent(connection.dialect, target.name)};`;
+                void navigator.clipboard.writeText(sql).catch(() => undefined);
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">{t.emptyCtxCopySelectSql}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const sql = `SELECT * FROM ${quoteIdent(connection.dialect, target.schema)}.${quoteIdent(connection.dialect, target.name)};`;
+                openNewTab({
+                  title: `${target.name}.sql`,
+                  connectionId: connection.id,
+                  database: target.database,
+                  sql,
+                });
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
+              <span className="truncate">{t.emptyCtxOpenQueryTab}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                openDiagramTab({
+                  mode: 'table',
+                  connectionId: connection.id,
+                  database: target.database,
+                  schema: target.schema,
+                  table: target.name,
+                });
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Workflow className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />
+              <span className="truncate">{t.showDiagramMenu}</span>
+            </button>
+
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                void captureGridScreenshot({
+                  title: `${target.schema}.${target.name}`,
+                  columns: visibleColumns,
+                  rows,
+                  isDark,
+                  mode: 'download',
+                });
+                setEmptyCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Camera className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+              <span className="truncate">{t.colCtxSaveScreenshot}</span>
+            </button>
           </div>,
           document.body
         )}
