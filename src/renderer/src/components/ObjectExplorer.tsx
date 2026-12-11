@@ -302,8 +302,8 @@ export function ObjectExplorer(): React.JSX.Element {
   const headerBarRef = useRef<HTMLDivElement | null>(null);
   const headerOverflowRef = useRef<HTMLDivElement | null>(null);
   const sidebarWidth = useElementWidth(headerBarRef, 280);
-  const isCompactHeader = sidebarWidth < 280;
-  const isVeryCompactHeader = sidebarWidth < 210;
+  const isCompactHeader = sidebarWidth < 310;
+  const isVeryCompactHeader = sidebarWidth < 220;
 
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const treeScrollRef = useRef<HTMLDivElement | null>(null);
@@ -3125,7 +3125,7 @@ export function ObjectExplorer(): React.JSX.Element {
         }}
       >
         <div
-          className="flex min-w-0 items-center rounded-lg p-0.5 text-[11px] font-medium"
+          className="flex shrink-0 items-center rounded-lg p-0.5 text-[11px] font-medium"
           style={{
             backgroundColor: 'var(--bg-control)',
             border: '1px solid var(--border-hairline)',
