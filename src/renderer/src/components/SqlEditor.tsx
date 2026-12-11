@@ -1043,6 +1043,62 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         }),
         createSqlCompletionSoftSpaceExtension(),
         EditorView.domEventHandlers({
+          mousedown(event, view) {
+            if (!(event.ctrlKey || event.metaKey) || event.button !== 0) {
+              return false;
+            }
+            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (pos === null) return false;
+            const line = view.state.doc.lineAt(pos);
+            const rel = pos - line.from;
+            const identChars = /[A-Za-z0-9_[\]`".]/;
+            let start = rel;
+            let end = rel;
+            while (start > 0 && identChars.test(line.text[start - 1])) start--;
+            while (end < line.text.length && identChars.test(line.text[end])) end++;
+            const rawToken = line.text.slice(start, end).trim();
+            if (!rawToken) return false;
+
+            const parts = rawToken
+              .split('.')
+              .map((p) => p.replace(/^[[\]`"]+|[[\]`"]+$/g, '').trim())
+              .filter(Boolean);
+            if (parts.length === 0) return false;
+
+            const targetTable = parts[parts.length - 1];
+            const targetSchema = parts.length >= 2 ? parts[parts.length - 2] : null;
+            const store = getWorkspaceStore().getState();
+            const active = store.tabs.find((t) => t.id === activeTabIdRef.current);
+            if (!active || !active.connectionId) return false;
+
+            const conn = store.connections.find((c) => c.id === active.connectionId);
+            const dbName =
+              conn?.dialect === 'sqlite' ? 'main' : active.database || conn?.database || '';
+            const bundle = dbName
+              ? store.schemaBundles[`${active.connectionId}::${dbName}`]
+              : undefined;
+
+            const matchedObj = bundle?.objects.find((obj) => {
+              if (obj.name.toLowerCase() !== targetTable.toLowerCase()) return false;
+              if (targetSchema && obj.schema.toLowerCase() !== targetSchema.toLowerCase()) {
+                return false;
+              }
+              return true;
+            });
+
+            if (matchedObj && dbName) {
+              event.preventDefault();
+              store.openObjectTab({
+                connectionId: active.connectionId,
+                database: dbName,
+                schema: matchedObj.schema,
+                name: matchedObj.name,
+                objectKind: matchedObj.kind,
+              });
+              return true;
+            }
+            return false;
+          },
           contextmenu(event, view) {
             event.preventDefault();
             const docText = view.state.doc.toString();

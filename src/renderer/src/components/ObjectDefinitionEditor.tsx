@@ -58,6 +58,7 @@ export interface ObjectDefinitionEditorProps {
   language: UiLanguage;
   theme: UiTheme;
   readOnly: boolean;
+  overrideDdl?: string;
   onDirtyChange: (dirty: boolean) => void;
 }
 
@@ -67,6 +68,7 @@ export function ObjectDefinitionEditor({
   language,
   theme,
   readOnly,
+  overrideDdl,
   onDirtyChange,
 }: ObjectDefinitionEditorProps): React.JSX.Element {
   const t = getTranslations(language);
@@ -125,13 +127,20 @@ export function ObjectDefinitionEditor({
   };
 
   useEffect(() => {
+    if (overrideDdl !== undefined) {
+      setOriginalDdl(overrideDdl);
+      setDraftDdl(overrideDdl);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     void loadSchemaBundle(connection.id, target.database);
     if (getCachedObjectDefinition(objectCacheKey, readOnly) !== null) {
       return;
     }
     void fetchDefinition();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [objectCacheKey, readOnly]);
+  }, [objectCacheKey, readOnly, overrideDdl]);
 
   const isDirty = !readOnly && draftDdl.trim() !== originalDdl.trim();
   const onDirtyChangeRef = useRef(onDirtyChange);
