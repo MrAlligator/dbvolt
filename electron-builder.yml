@@ -6,6 +6,8 @@ directories:
   output: release
 publish:
   provider: github
+  owner: MrAlligator
+  repo: dbvolt
   releaseType: draft
 files:
   - "!**/.vscode/*"
