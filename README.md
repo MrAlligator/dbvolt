@@ -109,18 +109,29 @@ npm run dev
 
 ## Building Installers
 
-### Windows Installer (`.exe` NSIS)
-`electron-builder` is pre-configured in [`electron-builder.yml`](electron-builder.yml):
+`electron-builder` is pre-configured in [`electron-builder.yml`](electron-builder.yml) for **Windows**, **Linux**, and **macOS**:
 
 ```powershell
-# Build production bundle + Windows NSIS installer -> release/
+# Windows (.exe NSIS installer -> release/)
 npm run dist:win
 
-# Or build unpacked portable folder only -> release/win-unpacked/
+# Windows unpacked portable folder -> release/win-unpacked/
 npm run package:win
+
+# Linux (.AppImage & .deb — run on Linux / WSL)
+npm run dist:linux
+
+# macOS (.dmg & .zip for x64 + arm64 — run on macOS)
+npm run dist:mac
 ```
 
-Output installers are written to `release/` (git-ignored). To distribute binaries on GitHub, upload the generated `.exe` to **GitHub Releases** rather than committing `release/` to Git.
+### Automated GitHub Releases
+Pushing a version tag automatically builds all three platforms via [`.github/workflows/release.yml`](.github/workflows/release.yml) and attaches the installers to a draft **GitHub Release**:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ---
 

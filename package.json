@@ -14,7 +14,10 @@
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",
     "package:win": "electron-vite build && electron-builder --win --dir",
-    "dist:win": "electron-vite build && electron-builder --win"
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:linux": "electron-vite build && electron-builder --linux",
+    "dist:all": "electron-vite build && electron-builder -mwl"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",
