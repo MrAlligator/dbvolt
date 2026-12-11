@@ -26,6 +26,7 @@ import {
   Sparkles,
   Table2,
   Trash2,
+  WrapText,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +34,7 @@ import {
   formatResultSetJson,
   formatResultSetMarkdown,
   formatResultSetSqlInsert,
+  sliceResultSetByRowRange,
 } from '../../../shared/export-formatters';
 import {
   analyzeEditableQueryTargets,
@@ -637,8 +639,11 @@ export function SmartResultGrid({
     return updCount + delCount + insCount;
   }, [activeTargetDeletes, activeTargetUpdates, isSingleTableQuery, stagedInserts.length]);
 
-  const rowHeight =
+  const [wordWrap, setWordWrap] = useState(false);
+
+  const baseRowHeight =
     fontScale === 'xlarge' ? 38 : fontScale === 'large' ? 35 : fontScale === 'compact' ? 29 : 32;
+  const rowHeight = wordWrap ? baseRowHeight * 2 + 12 : baseRowHeight;
 
   const rowVirtualizer = useVirtualizer({
     count: filteredRowIndices.length,
@@ -1160,6 +1165,15 @@ export function SmartResultGrid({
     resultSet.sourceTable,
     resultSet.truncated,
   ]);
+
+  const selectedRowSliceResultSet = useMemo((): BatchResultSet | null => {
+    if (!selectionBounds) return null;
+    return sliceResultSetByRowRange(
+      exportSliceResultSet,
+      selectionBounds.minRow,
+      selectionBounds.maxRow
+    );
+  }, [exportSliceResultSet, selectionBounds]);
 
   // Same-column multi-selection count for Batch Fill (`Fill Selected Cells...`)
   const sameColEditableTargets = useMemo(() => {
@@ -1703,8 +1717,28 @@ export function SmartResultGrid({
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={() => setWordWrap((v) => !v)}
+              aria-label={t.wordWrapToggleBtn}
+              title={t.wordWrapToggleBtn}
+              aria-pressed={wordWrap}
+              className="flex h-[26px] items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: wordWrap ? 'var(--accent-soft)' : 'var(--bg-control)',
+                border: `1px solid ${
+                  wordWrap ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                }`,
+                color: wordWrap ? 'var(--accent-text)' : 'var(--text-secondary)',
+              }}
+            >
+              <WrapText className="h-3 w-3 shrink-0" />
+              {toolbarDensity === 'wide' && <span>{t.wordWrapToggleBtn}</span>}
+            </button>
+
             <ResultExportMenu
               resultSet={exportSliceResultSet}
+              selectedResultSet={selectedRowSliceResultSet}
               baseFilename={exportBaseName}
               dialect={dialect}
               compact={toolbarDensity === 'compact'}
@@ -2423,11 +2457,17 @@ export function SmartResultGrid({
                                   </span>
                                 ) : (
                                   <span
-                                    className="truncate"
+                                    className={
+                                      wordWrap
+                                        ? 'whitespace-pre-wrap break-words line-clamp-3 leading-snug'
+                                        : 'truncate'
+                                    }
                                     style={{ color: getValueColor(cat, isDark) }}
                                   >
                                     {renderHighlightedText(
-                                      textStr.replace(/\r?\n/g, ' ↵ '),
+                                      wordWrap
+                                        ? textStr
+                                        : textStr.replace(/\r?\n/g, ' ↵ '),
                                       deferredFilter
                                     )}
                                   </span>

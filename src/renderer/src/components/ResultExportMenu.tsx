@@ -88,6 +88,7 @@ export function buildFormattedExportPayload(
 
 export interface ResultExportMenuProps {
   resultSet: BatchResultSet;
+  selectedResultSet?: BatchResultSet | null;
   baseFilename: string;
   dialect?: DbDialect;
   tableName?: string;
@@ -101,6 +102,7 @@ export interface ResultExportMenuProps {
 
 export function ResultExportMenu({
   resultSet,
+  selectedResultSet = null,
   baseFilename,
   dialect = 'mssql',
   tableName,
@@ -112,8 +114,19 @@ export function ResultExportMenu({
   onOpenSqlInTab,
 }: ResultExportMenuProps): React.JSX.Element {
   const [activeMenu, setActiveMenu] = useState<'copy' | 'export' | null>(null);
+  const [exportScope, setExportScope] = useState<'all' | 'selected'>('all');
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const [copiedFlash, setCopiedFlash] = useState(false);
+
+  const hasSelectedSlice = Boolean(
+    selectedResultSet &&
+      selectedResultSet.rows.length > 0 &&
+      selectedResultSet.rows.length < resultSet.rows.length
+  );
+  const effectiveResultSet =
+    hasSelectedSlice && exportScope === 'selected' && selectedResultSet
+      ? selectedResultSet
+      : resultSet;
 
   const copyBtnRef = useRef<HTMLButtonElement | null>(null);
   const exportBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -158,7 +171,7 @@ export function ResultExportMenu({
   const handleAction = async (format: ExportFormatKind): Promise<void> => {
     const mode = activeMenu;
     setActiveMenu(null);
-    const payload = buildFormattedExportPayload(resultSet, format, {
+    const payload = buildFormattedExportPayload(effectiveResultSet, format, {
       baseFilename,
       dialect,
       tableName,
@@ -182,7 +195,7 @@ export function ResultExportMenu({
   const handleOpenSqlTab = (): void => {
     setActiveMenu(null);
     if (!onOpenSqlInTab) return;
-    const payload = buildFormattedExportPayload(resultSet, 'sql', {
+    const payload = buildFormattedExportPayload(effectiveResultSet, 'sql', {
       baseFilename,
       dialect,
       tableName,
@@ -304,6 +317,45 @@ export function ResultExportMenu({
               color: 'var(--text-primary)',
             }}
           >
+            {hasSelectedSlice && selectedResultSet && (
+              <div
+                className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg p-0.5 text-[10.5px]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setExportScope('all')}
+                  className="rounded px-1.5 py-0.5 font-medium transition-colors"
+                  style={{
+                    backgroundColor:
+                      exportScope === 'all' ? 'var(--bg-elevated)' : 'transparent',
+                    color:
+                      exportScope === 'all' ? 'var(--text-primary)' : 'var(--text-muted)',
+                  }}
+                >
+                  {t.exportScopeAll} ({resultSet.rows.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportScope('selected')}
+                  className="rounded px-1.5 py-0.5 font-medium transition-colors"
+                  style={{
+                    backgroundColor:
+                      exportScope === 'selected' ? 'var(--accent-soft)' : 'transparent',
+                    color:
+                      exportScope === 'selected'
+                        ? 'var(--accent-text)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {t.exportScopeSelected} ({selectedResultSet.rows.length})
+                </button>
+              </div>
+            )}
+
             {visibleItems.map((item) => (
               <button
                 key={item.id}

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   Pin,
+  RefreshCw,
   Rows2,
   TerminalSquare,
   X,
@@ -71,8 +72,35 @@ export function StackedResultsPane({
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
 
   const [resultSplitRatio, setResultSplitRatio] = useState(0.5);
+  const [autoRefreshSec, setAutoRefreshSec] = useState<0 | 5 | 10 | 30>(0);
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeResultTabIdForPoll =
+    activeTab?.activeResultTabId ??
+    activeTab?.resultTabs?.[activeTab.resultTabs.length - 1]?.id ??
+    null;
+  const activeResultIsRunning = Boolean(
+    activeTab?.isRunning ||
+      activeTab?.resultTabs?.find((rt) => rt.id === activeResultTabIdForPoll)?.isRunning
+  );
+
+  useEffect(() => {
+    if (!activeTab || autoRefreshSec <= 0) return;
+    const timer = window.setInterval(() => {
+      if (activeResultIsRunning) return;
+      if (hasDirtyResultGridForTab(activeTab.id, activeResultTabIdForPoll ?? 'default')) {
+        return;
+      }
+      void reRunResultTab(activeTab.id, activeResultTabIdForPoll);
+    }, autoRefreshSec * 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    activeTab,
+    activeResultTabIdForPoll,
+    activeResultIsRunning,
+    autoRefreshSec,
+    reRunResultTab,
+  ]);
 
   if (!activeTab) {
     return <div className="flex-1" />;
@@ -344,6 +372,41 @@ export function StackedResultsPane({
               {result.totalElapsedMs} ms · {result.totalAffectedRows} {t.affectedLabel}
             </span>
           )}
+          <label
+            title={t.autoRefreshLabel}
+            className="flex h-[26px] items-center gap-1 rounded-md px-1.5 font-sans text-[11px] font-medium"
+            style={{
+              backgroundColor:
+                autoRefreshSec > 0 ? 'var(--accent-soft)' : 'var(--bg-control)',
+              border: `1px solid ${
+                autoRefreshSec > 0
+                  ? 'var(--btn-primary-border)'
+                  : 'var(--border-hairline)'
+              }`,
+              color:
+                autoRefreshSec > 0 ? 'var(--accent-text)' : 'var(--text-secondary)',
+            }}
+          >
+            <RefreshCw
+              className={`h-3 w-3 shrink-0 ${
+                autoRefreshSec > 0 && activeResultIsRunning ? 'animate-spin' : ''
+              }`}
+            />
+            <select
+              aria-label={t.autoRefreshLabel}
+              value={autoRefreshSec}
+              onChange={(e) =>
+                setAutoRefreshSec(Number(e.target.value) as 0 | 5 | 10 | 30)
+              }
+              className="cursor-pointer bg-transparent font-mono-tabular text-[11px] outline-none"
+              style={{ color: 'inherit' }}
+            >
+              <option value={0}>{t.autoRefreshOff}</option>
+              <option value={5}>5s</option>
+              <option value={10}>10s</option>
+              <option value={30}>30s</option>
+            </select>
+          </label>
           <button
             type="button"
             onClick={toggleInspectorDrawer}

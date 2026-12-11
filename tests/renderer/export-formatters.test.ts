@@ -5,6 +5,7 @@ import {
   formatResultSetJson,
   formatResultSetMarkdown,
   formatResultSetSqlInsert,
+  sliceResultSetByRowRange,
 } from '../../src/shared/export-formatters';
 import { isMutatingSqlStatement } from '../../src/renderer/src/components/MultiDbRunPopover';
 import { buildFormattedExportPayload } from '../../src/renderer/src/components/ResultExportMenu';
@@ -108,5 +109,14 @@ describe('export-formatters', () => {
     expect(isMutatingSqlStatement("SELECT 'DROP TABLE users' AS note")).toBe(false);
     expect(isMutatingSqlStatement('UPDATE users SET active = 1 WHERE id = 5')).toBe(true);
     expect(isMutatingSqlStatement('ALTER TABLE users ADD phone VARCHAR(20)')).toBe(true);
+  });
+
+  it('slices a result set to the selected row bounds for partial export', () => {
+    const sliced = sliceResultSetByRowRange(sampleResult, 1, 1);
+    expect(sliced.rows).toEqual([[2, null, 'Plain', '42']]);
+    expect(sliced.columns).toEqual(sampleResult.columns);
+
+    const reversed = sliceResultSetByRowRange(sampleResult, 1, 0);
+    expect(reversed.rows).toHaveLength(2);
   });
 });

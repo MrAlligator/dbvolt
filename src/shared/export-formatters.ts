@@ -213,3 +213,19 @@ export function formatResultSetMarkdown(result: BatchResultSet): string {
   );
   return [headers, divider, ...lines].join('\n');
 }
+
+export function sliceResultSetByRowRange(
+  result: BatchResultSet,
+  minRow: number,
+  maxRow: number
+): BatchResultSet {
+  const start = Math.max(0, Math.min(minRow, maxRow));
+  const end = Math.min(result.rows.length - 1, Math.max(minRow, maxRow));
+  if (result.rows.length === 0 || start > end) {
+    return { ...result, rows: [] };
+  }
+  return {
+    ...result,
+    rows: result.rows.slice(start, end + 1),
+  };
+}
