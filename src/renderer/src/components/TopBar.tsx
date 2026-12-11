@@ -11,6 +11,7 @@ import {
   DatabaseZap,
   Download,
   FilePlus2,
+  FileUp,
   FolderOpen,
   GitCompareArrows,
   Minus,
@@ -76,6 +77,7 @@ export function TopBar(): React.JSX.Element {
   const openDataDictionaryModal = useWorkspaceStore((s) => s.openDataDictionaryModal);
   const openVisualQueryBuilderModal = useWorkspaceStore((s) => s.openVisualQueryBuilderModal);
   const openDataTransferModal = useWorkspaceStore((s) => s.openDataTransferModal);
+  const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -496,6 +498,17 @@ export function TopBar(): React.JSX.Element {
             style={{ color: 'var(--text-secondary)' }}
           >
             <Repeat className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openDataImportModal()}
+            aria-label="Data Import Wizard (CSV / JSON)"
+            title={language === 'id' ? 'Impor Data (CSV / JSON)' : 'Data Import Wizard (CSV / JSON)'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <FileUp className="h-3.5 w-3.5" />
           </button>
 
           <button
