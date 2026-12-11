@@ -47,6 +47,8 @@ export function TopBar(): React.JSX.Element {
   const language = useWorkspaceStore((s) => s.language);
   const theme = useWorkspaceStore((s) => s.theme);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
+  const aiSidebarOpen = useWorkspaceStore((s) => s.aiSidebarOpen);
+  const toggleAiSidebar = useWorkspaceStore((s) => s.toggleAiSidebar);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const sidebarMode = useWorkspaceStore((s) => s.sidebarMode);
   const savedQueries = useWorkspaceStore((s) => s.savedQueries);
@@ -444,6 +446,26 @@ export function TopBar(): React.JSX.Element {
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
+          <button
+            type="button"
+            onClick={toggleAiSidebar}
+            aria-label={t.aiAskBtn}
+            title={`${t.aiAskBtn} (Ctrl+K)`}
+            className="relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: aiSidebarOpen ? 'var(--accent-soft)' : undefined,
+              color: aiSidebarOpen ? '#fbbf24' : 'var(--text-secondary)',
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {aiSidebarOpen && (
+              <span
+                className="absolute bottom-0.5 h-1 w-1 rounded-full"
+                style={{ backgroundColor: '#fbbf24' }}
+              />
+            )}
+          </button>
+
           {/* Highlighted panel toggle with subtle indicator dot underneath when active */}
           <button
             type="button"

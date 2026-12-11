@@ -19,6 +19,9 @@ import {
 const RecordInspector = lazy(() =>
   import('./components/RecordInspector').then((m) => ({ default: m.RecordInspector }))
 );
+const AiSidebarPane = lazy(() =>
+  import('./components/AiSidebarPane').then((m) => ({ default: m.AiSidebarPane }))
+);
 const ConnectionModal = lazy(() =>
   import('./components/ConnectionModal').then((m) => ({ default: m.ConnectionModal }))
 );
@@ -58,6 +61,7 @@ export function App(): React.JSX.Element {
   const hasOpenTabs = tabs.length > 0;
   const language = useWorkspaceStore((s) => s.language);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
+  const aiSidebarOpen = useWorkspaceStore((s) => s.aiSidebarOpen);
   const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
   const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
@@ -202,6 +206,12 @@ export function App(): React.JSX.Element {
       if (mod && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
         store.toggleSidebar();
+        return;
+      }
+
+      if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        store.toggleAiSidebar();
         return;
       }
 
@@ -444,6 +454,12 @@ export function App(): React.JSX.Element {
         {inspectorOpen && (
           <Suspense fallback={null}>
             <RecordInspector />
+          </Suspense>
+        )}
+
+        {aiSidebarOpen && (
+          <Suspense fallback={null}>
+            <AiSidebarPane />
           </Suspense>
         )}
       </div>

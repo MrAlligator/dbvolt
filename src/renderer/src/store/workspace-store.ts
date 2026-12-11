@@ -235,6 +235,7 @@ export interface WorkspaceState {
   defaultRowLimit: RowLimitOption;
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
+  aiSidebarOpen: boolean;
   settingsOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
@@ -322,6 +323,8 @@ export interface WorkspaceState {
   formatActiveTabSql(): void;
   toggleSidebar(): void;
   setSidebarMode(mode: SidebarMode): void;
+  setAiSidebarOpen(open: boolean): void;
+  toggleAiSidebar(): void;
   setSettingsOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
@@ -871,6 +874,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     defaultRowLimit: initialPrefs.defaultRowLimit,
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
+    aiSidebarOpen: false,
     settingsOpen: false,
     initialized: false,
     connections: [],
@@ -1081,6 +1085,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setSidebarMode(mode: SidebarMode): void {
       set({ sidebarMode: mode, sidebarCollapsed: false });
+    },
+
+    setAiSidebarOpen(open: boolean): void {
+      set({ aiSidebarOpen: open });
+    },
+
+    toggleAiSidebar(): void {
+      set((s) => ({ aiSidebarOpen: !s.aiSidebarOpen }));
     },
 
     setSettingsOpen(open: boolean): void {
