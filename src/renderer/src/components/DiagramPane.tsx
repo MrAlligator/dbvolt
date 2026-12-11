@@ -44,6 +44,7 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
   const bundle = bundleKey ? schemaBundles[bundleKey] ?? null : null;
 
   const [connectedOnly, setConnectedOnly] = useState(true);
+  const [selectedColsOnly, setSelectedColsOnly] = useState(true);
   const [searchText, setSearchText] = useState('');
   const [loadingSchema, setLoadingSchema] = useState(false);
   const [copiedMermaid, setCopiedMermaid] = useState(false);
@@ -78,7 +79,9 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
       return { mode: 'schema', nodes: [], edges: [] };
     }
     if (target.mode === 'query') {
-      return buildQueryDiagramGraph(target.sql ?? tab.sql ?? '', bundle);
+      return buildQueryDiagramGraph(target.sql ?? tab.sql ?? '', bundle, {
+        selectedOnly: selectedColsOnly,
+      });
     }
     if (target.mode === 'table' && target.table) {
       return buildSchemaDiagramGraph(bundle, {
@@ -93,7 +96,7 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
       schemaFilter: target.schema ?? null,
       connectedOnly: false,
     });
-  }, [target, tab.sql, bundle, connectedOnly]);
+  }, [target, tab.sql, bundle, connectedOnly, selectedColsOnly]);
 
   const filteredGraph: DiagramGraph = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -348,6 +351,39 @@ ${nodeBoxes}
                 }}
               >
                 {t.diagramAllSchemaTables}
+              </button>
+            </div>
+          )}
+
+          {target?.mode === 'query' && (
+            <div
+              className="flex items-center rounded-md p-0.5 text-[11px]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedColsOnly(true)}
+                className="rounded px-2 py-0.5 font-medium transition-colors"
+                style={{
+                  backgroundColor: selectedColsOnly ? 'var(--bg-elevated)' : 'transparent',
+                  color: selectedColsOnly ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                {t.diagramSelectedColsOnly}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedColsOnly(false)}
+                className="rounded px-2 py-0.5 font-medium transition-colors"
+                style={{
+                  backgroundColor: !selectedColsOnly ? 'var(--bg-elevated)' : 'transparent',
+                  color: !selectedColsOnly ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                {t.diagramAllColumns}
               </button>
             </div>
           )}

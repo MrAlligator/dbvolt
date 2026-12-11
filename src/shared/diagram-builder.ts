@@ -377,9 +377,83 @@ export function buildSchemaDiagramGraph(
   };
 }
 
+export function parseSelectProjection(sql: string): {
+  hasGlobalStar: boolean;
+  starRefs: Set<string>;
+  qualifiedCols: Array<{ ref: string; col: string }>;
+  unqualifiedCols: Set<string>;
+} {
+  const clean = stripSqlCommentsAndLiterals(sql);
+  const selectMatch = /\bSELECT\s+(?:TOP\s+(?:\(\s*\d+\s*\)|\d+)\s+(?:PERCENT\s+)?|DISTINCT\s+)?([\s\S]*?)\bFROM\b/i.exec(
+    clean
+  );
+  const starRefs = new Set<string>();
+  const qualifiedCols: Array<{ ref: string; col: string }> = [];
+  const unqualifiedCols = new Set<string>();
+  let hasGlobalStar = false;
+
+  if (!selectMatch) {
+    return { hasGlobalStar: true, starRefs, qualifiedCols, unqualifiedCols };
+  }
+
+  const body = selectMatch[1];
+  // Split top-level commas (ignore commas inside function calls like COALESCE(a.x, b.y))
+  const items: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      items.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  items.push(body.slice(start));
+
+  const identPart = String.raw`(?:\[[^\]]+\]|"[^"]+"|` + '`[^`]+`' + String.raw`|[A-Za-z_][A-Za-z0-9_$#]*)`;
+  const qualStarRe = new RegExp(`(${identPart})\\.\\*`);
+  const qualColRe = new RegExp(`(${identPart})\\.(${identPart})`, 'g');
+  const bareIdentRe = new RegExp(`^(${identPart})(?:\\s+AS\\s+${identPart}|\\s+${identPart})?$`, 'i');
+
+  for (const rawItem of items) {
+    const expr = rawItem.trim();
+    if (!expr) continue;
+    if (expr === '*') {
+      hasGlobalStar = true;
+      continue;
+    }
+    const qs = qualStarRe.exec(expr);
+    if (qs) {
+      starRefs.add(unquoteIdent(qs[1]).toLowerCase());
+      continue;
+    }
+    let foundQual = false;
+    qualColRe.lastIndex = 0;
+    let qc: RegExpExecArray | null;
+    while ((qc = qualColRe.exec(expr)) !== null) {
+      foundQual = true;
+      qualifiedCols.push({
+        ref: unquoteIdent(qc[1]).toLowerCase(),
+        col: unquoteIdent(qc[2]).toLowerCase(),
+      });
+    }
+    if (!foundQual) {
+      const bare = bareIdentRe.exec(expr);
+      if (bare) {
+        unqualifiedCols.add(unquoteIdent(bare[1]).toLowerCase());
+      }
+    }
+  }
+
+  return { hasGlobalStar, starRefs, qualifiedCols, unqualifiedCols };
+}
+
 export function buildQueryDiagramGraph(
   sql: string,
-  bundle: DatabaseSchemaBundle | null | undefined
+  bundle: DatabaseSchemaBundle | null | undefined,
+  opts?: { selectedOnly?: boolean }
 ): DiagramGraph {
   const parsed = parseSqlJoinGraph(sql);
   if (parsed.tables.length === 0) {
@@ -457,6 +531,39 @@ export function buildQueryDiagramGraph(
       label: `${j.joinType}: ${j.leftCol} = ${j.rightCol}`,
       kind: 'join',
     });
+  }
+
+  if (opts?.selectedOnly) {
+    const proj = parseSelectProjection(sql);
+    if (!proj.hasGlobalStar) {
+      for (const node of nodes) {
+        const aliasKey = node.alias?.toLowerCase();
+        const tableKey = node.table.toLowerCase();
+        const hasNodeStar =
+          (aliasKey ? proj.starRefs.has(aliasKey) : false) ||
+          proj.starRefs.has(tableKey);
+        if (hasNodeStar) continue;
+
+        const keptNames = new Set<string>(
+          node.highlightedColumns.map((c) => c.toLowerCase())
+        );
+        for (const qc of proj.qualifiedCols) {
+          if (qc.ref === aliasKey || qc.ref === tableKey) {
+            keptNames.add(qc.col);
+          }
+        }
+        for (const uc of proj.unqualifiedCols) {
+          if (node.columns.some((c) => c.name.toLowerCase() === uc)) {
+            keptNames.add(uc);
+          }
+        }
+        if (keptNames.size > 0) {
+          node.columns = node.columns.filter((c) =>
+            keptNames.has(c.name.toLowerCase())
+          );
+        }
+      }
+    }
   }
 
   return {

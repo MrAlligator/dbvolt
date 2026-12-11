@@ -1628,26 +1628,32 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openDiagramTab(args): string {
       const state = get();
-      if (args.mode === 'table' || args.mode === 'schema') {
-        const existing = state.tabs.find(
-          (t) =>
-            t.tabType === 'diagram' &&
-            t.diagramTarget &&
-            t.diagramTarget.mode === args.mode &&
-            t.diagramTarget.connectionId === args.connectionId &&
-            t.diagramTarget.database === args.database &&
-            (t.diagramTarget.schema ?? '') === (args.schema ?? '') &&
-            (t.diagramTarget.table ?? '') === (args.table ?? '')
-        );
-        if (existing) {
-          const existingGroup: EditorGroupId = existing.groupId ?? 'left';
-          const reconciled = reconcileGroups(state.tabs, state, {
-            preferredGroupId: existingGroup,
-            preferredTabId: existing.id,
-          });
-          set({ ...reconciled, fkPeek: null });
-          return existing.id;
+      const normalizedSql = (args.sql ?? '').trim();
+      const existing = state.tabs.find((t) => {
+        if (t.tabType !== 'diagram' || !t.diagramTarget) return false;
+        if (
+          t.diagramTarget.mode !== args.mode ||
+          t.diagramTarget.connectionId !== args.connectionId ||
+          t.diagramTarget.database !== args.database
+        ) {
+          return false;
         }
+        if (args.mode === 'query') {
+          return (t.diagramTarget.sql ?? '').trim() === normalizedSql;
+        }
+        return (
+          (t.diagramTarget.schema ?? '') === (args.schema ?? '') &&
+          (t.diagramTarget.table ?? '') === (args.table ?? '')
+        );
+      });
+      if (existing) {
+        const existingGroup: EditorGroupId = existing.groupId ?? 'left';
+        const reconciled = reconcileGroups(state.tabs, state, {
+          preferredGroupId: existingGroup,
+          preferredTabId: existing.id,
+        });
+        set({ ...reconciled, fkPeek: null });
+        return existing.id;
       }
 
       const targetGroup: EditorGroupId = state.splitGroupOpen ? state.activeGroupId : 'left';

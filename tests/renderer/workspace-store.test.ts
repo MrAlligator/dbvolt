@@ -1101,6 +1101,14 @@ describe('workspace-store', () => {
       title: 'Diagram: JoinTest',
     });
     expect(queryDiagramId).not.toBe(tblDiagram1);
+    const queryDiagramId2 = store.getState().openDiagramTab({
+      mode: 'query',
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: '  SELECT * FROM dbo.users u JOIN dbo.user_role ur ON u.role_id = ur.id;  ',
+      title: 'Diagram: JoinTest',
+    });
+    expect(queryDiagramId2).toBe(queryDiagramId);
     const qTab = store.getState().tabs.find((t) => t.id === queryDiagramId);
     expect(qTab?.tabType).toBe('diagram');
     expect(qTab?.diagramTarget?.mode).toBe('query');

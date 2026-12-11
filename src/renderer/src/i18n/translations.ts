@@ -614,6 +614,8 @@ export interface TranslationDictionary {
   diagramNoTablesHint: string;
   diagramOpenTable: string;
   diagramSearchPlaceholder: string;
+  diagramSelectedColsOnly: string;
+  diagramAllColumns: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1241,6 +1243,8 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     diagramNoTablesHint: 'Select a table/schema or a SQL query with FROM / JOIN clauses to visualize relationships.',
     diagramOpenTable: 'Open table',
     diagramSearchPlaceholder: 'Filter tables...',
+    diagramSelectedColsOnly: 'Selected cols',
+    diagramAllColumns: 'All cols',
   },
 
   id: {
@@ -1869,6 +1873,8 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     diagramNoTablesHint: 'Pilih tabel/skema atau kueri SQL dengan klausa FROM / JOIN untuk menampilkan relasi.',
     diagramOpenTable: 'Buka tabel',
     diagramSearchPlaceholder: 'Cari tabel...',
+    diagramSelectedColsOnly: 'Kolom dipilih',
+    diagramAllColumns: 'Semua kolom',
   },
 };
 

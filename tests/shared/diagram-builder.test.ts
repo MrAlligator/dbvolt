@@ -112,4 +112,20 @@ describe('diagram-builder', () => {
     expect(mermaid).toContain('users');
     expect(mermaid).toContain('user_role');
   });
+
+  it('projects only selected and joined columns when selectedOnly is true, and keeps all columns for SELECT *', () => {
+    const sql = `
+      SELECT u.username, ur.role_name
+      FROM dbo.users u
+      LEFT JOIN dbo.user_role ur ON u.role_id = ur.id;
+    `;
+    const projected = buildQueryDiagramGraph(sql, sampleBundle, { selectedOnly: true });
+    const usersCols = projected.nodes.find((n) => n.table === 'users')?.columns.map((c) => c.name) ?? [];
+    expect(usersCols.sort()).toEqual(['role_id', 'username']);
+
+    const starSql = `SELECT u.* FROM dbo.users u;`;
+    const starGraph = buildQueryDiagramGraph(starSql, sampleBundle, { selectedOnly: true });
+    const starCols = starGraph.nodes.find((n) => n.table === 'users')?.columns.map((c) => c.name) ?? [];
+    expect(starCols).toEqual(['id', 'username', 'role_id']);
+  });
 });
