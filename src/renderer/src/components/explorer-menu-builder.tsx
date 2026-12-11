@@ -36,11 +36,13 @@ import {
   Server,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Table2,
   Trash2,
   Unplug,
+  Users,
   Wrench,
   Zap,
 } from 'lucide-react';
@@ -466,6 +468,10 @@ export function getDiagnosticNodeLabel(
       return t.treeLockManager;
     case 'jobs':
       return t.treeJobsEvents;
+    case 'usersRoles':
+      return 'Users & Roles';
+    case 'permissions':
+      return 'Permissions';
     case 'serverProperties':
       return t.treeServerProperties;
     case 'encodings':
@@ -493,6 +499,10 @@ export function renderDiagnosticNodeIcon(kind: DiagnosticKind): React.JSX.Elemen
       return <Lock className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />;
     case 'jobs':
       return <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: '#a78bfa' }} />;
+    case 'usersRoles':
+      return <Users className="h-3.5 w-3.5 shrink-0" style={{ color: '#38bdf8' }} />;
+    case 'permissions':
+      return <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />;
     case 'serverProperties':
       return <Server className="h-3.5 w-3.5 shrink-0" style={{ color: '#60a5fa' }} />;
     case 'encodings':

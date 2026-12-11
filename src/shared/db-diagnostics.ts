@@ -6,6 +6,8 @@ export type DiagnosticKind =
   | 'sessions'
   | 'locks'
   | 'jobs'
+  | 'usersRoles'
+  | 'permissions'
   | 'serverProperties'
   | 'encodings'
   | 'collations'
@@ -34,7 +36,7 @@ export function getAdministerItemsForDialect(dialect: DbDialect): DiagnosticKind
   if (dialect === 'sqlite') {
     return ['sessions', 'locks'];
   }
-  return ['sessions', 'locks', 'jobs'];
+  return ['sessions', 'locks', 'jobs', 'usersRoles', 'permissions'];
 }
 
 export function getSystemInfoItemsForDialect(dialect: DbDialect): DiagnosticKind[] {
@@ -139,6 +141,31 @@ ORDER BY tl.request_status DESC, tl.request_session_id ASC;`;
 ELSE
   SELECT 'msdb.dbo.sysjobs unavailable or insufficient permission' AS [Notice];`;
 
+      case 'usersRoles':
+        return `SELECT
+  dp.name AS [Principal_Name],
+  dp.type_desc AS [Type],
+  dp.default_schema_name AS [Default_Schema],
+  dp.authentication_type_desc AS [Auth_Type],
+  dp.create_date AS [Created_At]
+FROM ${dbQ}.sys.database_principals dp
+WHERE dp.type IN ('S', 'U', 'G', 'R', 'A', 'E', 'X')
+  AND dp.principal_id > 0
+ORDER BY dp.type_desc ASC, dp.name ASC;`;
+
+      case 'permissions':
+        return `SELECT
+  grantee.name AS [Grantee],
+  perm.class_desc AS [Class],
+  ISNULL(OBJECT_SCHEMA_NAME(perm.major_id, DB_ID('${esc(dbName)}')) + '.' + OBJECT_NAME(perm.major_id, DB_ID('${esc(dbName)}')), DB_NAME(DB_ID('${esc(dbName)}'))) AS [Object],
+  perm.permission_name AS [Permission],
+  perm.state_desc AS [State],
+  grantor.name AS [Grantor]
+FROM ${dbQ}.sys.database_permissions perm
+INNER JOIN ${dbQ}.sys.database_principals grantee ON grantee.principal_id = perm.grantee_principal_id
+LEFT JOIN ${dbQ}.sys.database_principals grantor ON grantor.principal_id = perm.grantor_principal_id
+ORDER BY grantee.name ASC, perm.permission_name ASC;`;
+
       case 'serverProperties':
         return `SELECT
   CAST(SERVERPROPERTY('ServerName') AS NVARCHAR(256)) AS [Server_Name],
@@ -233,6 +260,29 @@ ORDER BY l.granted ASC, l.pid ASC;`;
 FROM pg_catalog.pg_stat_activity
 WHERE backend_type <> 'client backend'
 ORDER BY pid ASC;`;
+
+      case 'usersRoles':
+        return `SELECT
+  rolname AS "Role_Name",
+  rolsuper AS "Superuser",
+  rolcanlogin AS "Can_Login",
+  rolcreatedb AS "Create_DB",
+  rolcreaterole AS "Create_Role",
+  rolvaliduntil AS "Valid_Until"
+FROM pg_catalog.pg_roles
+ORDER BY rolcanlogin DESC, rolname ASC;`;
+
+      case 'permissions':
+        return `SELECT
+  grantee AS "Grantee",
+  table_schema AS "Schema",
+  table_name AS "Table",
+  privilege_type AS "Privilege",
+  is_grantable AS "Grantable",
+  grantor AS "Grantor"
+FROM information_schema.role_table_grants
+WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY grantee ASC, table_schema ASC, table_name ASC;`;
 
       case 'serverProperties':
         return `SELECT
@@ -338,6 +388,25 @@ ORDER BY trx_started ASC;`;
 FROM INFORMATION_SCHEMA.EVENTS
 ORDER BY EVENT_SCHEMA ASC, EVENT_NAME ASC;`;
 
+      case 'usersRoles':
+        return `SELECT DISTINCT
+  GRANTEE AS \`User_Host\`,
+  MAX(IS_GRANTABLE) AS \`Grant_Option\`,
+  COUNT(*) AS \`Global_Privileges\`
+FROM INFORMATION_SCHEMA.USER_PRIVILEGES
+GROUP BY GRANTEE
+ORDER BY GRANTEE ASC;`;
+
+      case 'permissions':
+        return `SELECT
+  GRANTEE AS \`Grantee\`,
+  TABLE_SCHEMA AS \`Schema\`,
+  TABLE_NAME AS \`Table\`,
+  PRIVILEGE_TYPE AS \`Privilege\`,
+  IS_GRANTABLE AS \`Grantable\`
+FROM INFORMATION_SCHEMA.TABLE_PRIVILEGES
+ORDER BY GRANTEE ASC, TABLE_SCHEMA ASC, TABLE_NAME ASC;`;
+
       case 'serverProperties':
         return `SELECT
   VERSION() AS \`Server_Version\`,
@@ -403,6 +472,9 @@ ORDER BY type ASC, name COLLATE NOCASE ASC;`;
       return 'PRAGMA locking_mode;';
     case 'jobs':
       return 'SELECT sqlite_version() AS "SQLite_Version";';
+    case 'usersRoles':
+    case 'permissions':
+      return 'SELECT \'SQLite does not manage database users or permissions\' AS "Notice";';
     case 'serverProperties':
       return 'SELECT sqlite_version() AS "SQLite_Version";';
     case 'encodings':

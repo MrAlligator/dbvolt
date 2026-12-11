@@ -46,7 +46,7 @@ describe('db-diagnostics: connection subtitle and DBeaver-style tree sections', 
     expect(pgSys).toContain('encodings');
 
     const mssqlAdmin = getAdministerItemsForDialect('mssql');
-    expect(mssqlAdmin).toEqual(['sessions', 'locks', 'jobs']);
+    expect(mssqlAdmin).toEqual(['sessions', 'locks', 'jobs', 'usersRoles', 'permissions']);
 
     const sqliteAdmin = getAdministerItemsForDialect('sqlite');
     expect(sqliteAdmin).toEqual(['sessions', 'locks']);
@@ -112,5 +112,23 @@ describe('db-diagnostics: connection subtitle and DBeaver-style tree sections', 
     expect(buildKillSessionSql('mysql', 99)).toBe('KILL 99;');
     expect(buildKillSessionSql('mssql', '54; DROP TABLE x')).toBeNull();
     expect(buildKillSessionSql('sqlite', 1)).toBeNull();
+  });
+
+  it('builds Users & Roles and Permissions diagnostic queries for MSSQL, Postgres, and MySQL', () => {
+    expect(
+      buildDiagnosticQuery({ dialect: 'mssql', kind: 'usersRoles', database: 'app_db' })
+    ).toContain('[app_db].sys.database_principals');
+    expect(
+      buildDiagnosticQuery({ dialect: 'mssql', kind: 'permissions', database: 'app_db' })
+    ).toContain('[app_db].sys.database_permissions');
+    expect(
+      buildDiagnosticQuery({ dialect: 'postgres', kind: 'usersRoles', database: 'postgres' })
+    ).toContain('pg_catalog.pg_roles');
+    expect(
+      buildDiagnosticQuery({ dialect: 'postgres', kind: 'permissions', database: 'postgres' })
+    ).toContain('information_schema.role_table_grants');
+    expect(
+      buildDiagnosticQuery({ dialect: 'mysql', kind: 'permissions', database: 'shop' })
+    ).toContain('INFORMATION_SCHEMA.TABLE_PRIVILEGES');
   });
 });
