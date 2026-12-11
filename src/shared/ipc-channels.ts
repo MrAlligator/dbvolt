@@ -39,6 +39,7 @@ export const IPC_CHANNELS = {
   AI_GET_CONFIG: 'ai:getConfig',
   AI_SAVE_CONFIG: 'ai:saveConfig',
   AI_ASK: 'ai:ask',
+  AI_LIST_MODELS: 'ai:listModels',
 
   WINDOW_MINIMIZE: 'window:minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',

@@ -10,6 +10,7 @@ import {
   Loader2,
   Palette,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Table2,
@@ -20,6 +21,7 @@ import {
 import {
   AI_PROVIDER_DEFAULTS,
   DEFAULT_AI_SETTINGS,
+  type AiModelOption,
   type AiProviderKind,
   type AiSettingsConfig,
 } from '../../../shared/ai-assistant';
@@ -59,6 +61,33 @@ export function SettingsModal(): React.JSX.Element | null {
     null
   );
   const [aiBusy, setAiBusy] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+
+  const fetchModelsForForm = async (
+    prov = aiConfig.provider,
+    baseUrl = aiConfig.baseUrl,
+    key = aiApiKey
+  ): Promise<AiModelOption[]> => {
+    const api = window.dbvolt?.ai;
+    if (!api?.listModels) return [];
+    setLoadingModels(true);
+    try {
+      const models = await api.listModels({
+        provider: prov,
+        baseUrl,
+        apiKey: key || undefined,
+        customHeaders: (aiConfig.customHeaders ?? []).filter((h) => h.key.trim().length > 0),
+      });
+      setAvailableModels(models);
+      if (models.length > 0 && !models.some((m) => m.id === aiConfig.model)) {
+        setAiConfig((p) => ({ ...p, model: models[0].id }));
+      }
+      return models;
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -66,7 +95,14 @@ export function SettingsModal(): React.JSX.Element | null {
     void window.dbvolt?.ai
       ?.getConfig?.()
       .then((cfg) => {
-        if (cfg) setAiConfig(cfg);
+        if (cfg) {
+          setAiConfig(cfg);
+          if (cfg.hasApiKey || !AI_PROVIDER_DEFAULTS[cfg.provider].requiresKey) {
+            void window.dbvolt?.ai?.listModels?.().then((m) => {
+              if (m) setAvailableModels(m);
+            }).catch(() => undefined);
+          }
+        }
       })
       .catch(() => undefined);
   }, [settingsOpen]);
@@ -198,17 +234,14 @@ export function SettingsModal(): React.JSX.Element | null {
       setAiConfig(saved);
       setAiApiKey('');
 
-      if (alsoTest && api.ask) {
-        await api.ask({
-          messages: [{ role: 'user', content: 'Reply with OK only.' }],
-          dialect: 'mssql',
-        });
+      if (alsoTest) {
+        const models = await fetchModelsForForm(saved.provider, saved.baseUrl, '');
         setAiStatusMsg({
           kind: 'ok',
           text:
             language === 'id'
-              ? `Tersambung ke ${AI_PROVIDER_DEFAULTS[saved.provider].label} (${saved.model}).`
-              : `Connected to ${AI_PROVIDER_DEFAULTS[saved.provider].label} (${saved.model}).`,
+              ? `Tersambung ke ${AI_PROVIDER_DEFAULTS[saved.provider].label} (${models.length} model tersedia).`
+              : `Connected to ${AI_PROVIDER_DEFAULTS[saved.provider].label} (${models.length} models available).`,
         });
       } else {
         setAiStatusMsg({
@@ -816,25 +849,60 @@ export function SettingsModal(): React.JSX.Element | null {
                       </div>
                     </div>
 
-                    {/* Default Model */}
+                    {/* Available Model Picker (Antigravity-style) */}
                     <div className="grid grid-cols-[170px_1fr] items-center gap-3">
                       <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                        {language === 'id' ? 'Model Default' : 'Default Model'}
+                        {language === 'id' ? 'Model Tersedia' : 'Available Model'}
                       </span>
-                      <input
-                        type="text"
-                        value={aiConfig.model}
-                        onChange={(e) =>
-                          setAiConfig((p) => ({ ...p, model: e.target.value }))
-                        }
-                        placeholder={AI_PROVIDER_DEFAULTS[aiConfig.provider].defaultModel}
-                        className="w-full rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
-                        style={{
-                          backgroundColor: 'var(--bg-control)',
-                          border: '1px solid var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={aiConfig.model}
+                          onChange={(e) =>
+                            setAiConfig((p) => ({ ...p, model: e.target.value }))
+                          }
+                          className="min-w-0 flex-1 rounded-lg px-3 py-1.5 font-mono text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-control)',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {availableModels.length === 0 ? (
+                            <option value={aiConfig.model}>
+                              {aiConfig.model} (klik Muat Model)
+                            </option>
+                          ) : (
+                            availableModels.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.label}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={loadingModels}
+                          onClick={() => {
+                            setAiStatusMsg(null);
+                            void fetchModelsForForm().catch((err) => {
+                              setAiStatusMsg({
+                                kind: 'err',
+                                text: err instanceof Error ? err.message : String(err),
+                              });
+                            });
+                          }}
+                          title={language === 'id' ? 'Muat daftar model tersedia' : 'Load available models'}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                          style={{
+                            backgroundColor: 'var(--bg-control)',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                          <span>{language === 'id' ? 'Muat' : 'Fetch'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Max Output Tokens */}

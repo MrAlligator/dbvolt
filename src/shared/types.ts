@@ -267,6 +267,7 @@ export interface DbVoltApi {
     getConfig(): Promise<import('./ai-assistant').AiSettingsConfig>;
     saveConfig(input: import('./ai-assistant').AiSettingsInput): Promise<import('./ai-assistant').AiSettingsConfig>;
     ask(req: import('./ai-assistant').AiAskRequest): Promise<import('./ai-assistant').AiAskResponse>;
+    listModels?(req?: import('./ai-assistant').AiListModelsRequest): Promise<import('./ai-assistant').AiModelOption[]>;
   };
   files: {
     openSql(): Promise<{ filePath: string; content: string } | null>;

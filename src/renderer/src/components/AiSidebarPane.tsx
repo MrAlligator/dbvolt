@@ -7,6 +7,7 @@ import {
   EyeOff,
   FilePlus2,
   Loader2,
+  RefreshCw,
   Send,
   Settings2,
   Sparkles,
@@ -19,6 +20,7 @@ import {
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
   type AiChatMessage,
+  type AiModelOption,
   type AiProviderKind,
   type AiSettingsConfig,
 } from '../../../shared/ai-assistant';
@@ -59,12 +61,38 @@ export function AiSidebarPane(): React.JSX.Element {
   const [showApiKey, setShowApiKey] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AiModelOption[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
 
   const [prompt, setPrompt] = useState('');
   const [thread, setThread] = useState<ThreadEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const refreshModels = async (
+    prov = aiConfig.provider,
+    baseUrl = aiConfig.baseUrl,
+    key = aiApiKey
+  ): Promise<void> => {
+    const api = window.dbvolt?.ai;
+    if (!api?.listModels) return;
+    setLoadingModels(true);
+    try {
+      const models = await api.listModels({
+        provider: prov,
+        baseUrl,
+        apiKey: key || undefined,
+        customHeaders: aiConfig.customHeaders,
+      });
+      setAvailableModels(models);
+      if (models.length > 0 && !models.some((m) => m.id === aiConfig.model)) {
+        setAiConfig((p) => ({ ...p, model: models[0].id }));
+      }
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   useEffect(() => {
     void window.dbvolt?.ai
@@ -74,6 +102,13 @@ export function AiSidebarPane(): React.JSX.Element {
           setAiConfig(cfg);
           if (!cfg.hasApiKey && AI_PROVIDER_DEFAULTS[cfg.provider].requiresKey) {
             setShowSettings(true);
+          } else {
+            void window.dbvolt?.ai
+              ?.listModels?.()
+              .then((models) => {
+                if (models) setAvailableModels(models);
+              })
+              .catch(() => undefined);
           }
         }
       })
@@ -118,6 +153,7 @@ export function AiSidebarPane(): React.JSX.Element {
       });
       setAiConfig(saved);
       setAiApiKey('');
+      void refreshModels(saved.provider, saved.baseUrl, '').catch(() => undefined);
       setSavedFlash(true);
       window.setTimeout(() => {
         setSavedFlash(false);
@@ -279,22 +315,51 @@ export function AiSidebarPane(): React.JSX.Element {
             </select>
           </label>
 
-          <label className="block">
+          <div className="block">
             <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Model
+              {language === 'id' ? 'Model Tersedia' : 'Available Model'}
             </span>
-            <input
-              type="text"
-              value={aiConfig.model}
-              onChange={(e) => setAiConfig((p) => ({ ...p, model: e.target.value }))}
-              className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
-              style={{
-                backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          </label>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={aiConfig.model}
+                onChange={(e) => setAiConfig((p) => ({ ...p, model: e.target.value }))}
+                className="min-w-0 flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {availableModels.length === 0 ? (
+                  <option value={aiConfig.model}>{aiConfig.model}</option>
+                ) : (
+                  availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                disabled={loadingModels}
+                onClick={() =>
+                  void refreshModels().catch((err) =>
+                    setError(err instanceof Error ? err.message : String(err))
+                  )
+                }
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+                title={language === 'id' ? 'Muat daftar model' : 'Load models'}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
 
           <label className="block">
             <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -542,42 +607,99 @@ export function AiSidebarPane(): React.JSX.Element {
             )}
           </div>
 
-          {/* Input Box */}
+          {/* Antigravity-style Active Model Selector Bar + Input Box */}
           <div
-            className="flex items-end gap-2 border-t p-2.5"
+            className="border-t p-2.5 space-y-2"
             style={{
               backgroundColor: 'var(--bg-tabstrip)',
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <textarea
-              ref={inputRef}
-              rows={2}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendPrompt();
+            <div className="flex items-center justify-between gap-1.5">
+              <select
+                value={aiConfig.model}
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  setAiConfig((p) => ({ ...p, model: nextModel }));
+                  void window.dbvolt?.ai?.saveConfig?.({
+                    configName: aiConfig.configName,
+                    provider: aiConfig.provider,
+                    model: nextModel,
+                    baseUrl: aiConfig.baseUrl,
+                    keepExistingApiKey: true,
+                    includeSchemaContext: aiConfig.includeSchemaContext,
+                    maxOutputTokens: aiConfig.maxOutputTokens ?? null,
+                    customHeaders: aiConfig.customHeaders ?? [],
+                  });
+                }}
+                className="min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--accent-text)',
+                }}
+                aria-label="Select AI model"
+              >
+                {availableModels.length === 0 ? (
+                  <option value={aiConfig.model}>{aiConfig.model}</option>
+                ) : (
+                  availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                disabled={loadingModels}
+                onClick={() =>
+                  void refreshModels().catch((err) =>
+                    setError(err instanceof Error ? err.message : String(err))
+                  )
                 }
-              }}
-              placeholder={t.aiPromptPlaceholder}
-              className="min-w-0 flex-1 resize-none rounded-xl px-2.5 py-2 text-xs outline-none"
-              style={{
-                backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            <button
-              type="button"
-              disabled={loading || !prompt.trim()}
-              onClick={() => void sendPrompt()}
-              className="dbvolt-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl disabled:opacity-45"
-              title={t.aiSendBtn}
-            >
-              <Send className="h-3.5 w-3.5" />
-            </button>
+                title={language === 'id' ? 'Muat ulang model' : 'Refresh models'}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={inputRef}
+                rows={2}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendPrompt();
+                  }
+                }}
+                placeholder={t.aiPromptPlaceholder}
+                className="min-w-0 flex-1 resize-none rounded-xl px-2.5 py-2 text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                disabled={loading || !prompt.trim()}
+                onClick={() => void sendPrompt()}
+                className="dbvolt-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl disabled:opacity-45"
+                title={t.aiSendBtn}
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </>
       )}

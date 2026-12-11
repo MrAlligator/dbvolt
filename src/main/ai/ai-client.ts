@@ -4,6 +4,7 @@ import {
   normalizeAiBaseUrl,
   type AiAskRequest,
   type AiAskResponse,
+  type AiModelOption,
   type AiSettingsConfig,
 } from '../../shared/ai-assistant';
 
@@ -138,4 +139,94 @@ export async function callAiAssistant(args: {
   };
   const reply = json.choices?.[0]?.message?.content ?? '';
   return { reply, extractedSql: extractSqlFromAiResponse(reply), model };
+}
+
+export async function listAvailableAiModels(args: {
+  config: AiSettingsConfig;
+  apiKey?: string;
+}): Promise<AiModelOption[]> {
+  const { config, apiKey } = args;
+  const providerMeta = AI_PROVIDER_DEFAULTS[config.provider];
+  const baseUrl = normalizeAiBaseUrl(config.provider, config.baseUrl);
+  const extraHeaders: Record<string, string> = {};
+  for (const h of config.customHeaders ?? []) {
+    if (h.key?.trim()) {
+      extraHeaders[h.key.trim()] = h.value ?? '';
+    }
+  }
+
+  if (providerMeta.requiresKey && !apiKey?.trim()) {
+    throw new Error(`API key for ${providerMeta.label} is required to list models.`);
+  }
+
+  if (config.provider === 'gemini') {
+    const url = `${baseUrl}/models?key=${encodeURIComponent(apiKey ?? '')}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { ...extraHeaders },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Gemini models error (${res.status}): ${errText.slice(0, 260)}`);
+    }
+    const json = (await res.json()) as {
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+    return (json.models ?? [])
+      .filter(
+        (m) =>
+          m.name &&
+          (!m.supportedGenerationMethods ||
+            m.supportedGenerationMethods.includes('generateContent'))
+      )
+      .map((m) => {
+        const id = (m.name ?? '').replace(/^models\//, '');
+        return { id, label: m.displayName ? `${m.displayName} (${id})` : id };
+      });
+  }
+
+  if (config.provider === 'anthropic') {
+    const res = await fetch(`${baseUrl}/models`, {
+      method: 'GET',
+      headers: {
+        'x-api-key': apiKey ?? '',
+        'anthropic-version': '2023-06-01',
+        ...extraHeaders,
+      },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Anthropic models error (${res.status}): ${errText.slice(0, 260)}`);
+    }
+    const json = (await res.json()) as {
+      data?: Array<{ id?: string; display_name?: string }>;
+    };
+    return (json.data ?? [])
+      .filter((m) => Boolean(m.id))
+      .map((m) => ({
+        id: m.id!,
+        label: m.display_name ? `${m.display_name} (${m.id})` : m.id!,
+      }));
+  }
+
+  // OpenAI / Compatible / Ollama (/v1/models)
+  const headers: Record<string, string> = { ...extraHeaders };
+  if (apiKey?.trim()) {
+    headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+  }
+  const modelsUrl = `${baseUrl.replace(/\/chat\/completions$/i, '')}/models`;
+  const res = await fetch(modelsUrl, { method: 'GET', headers });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`AI models error (${res.status}): ${errText.slice(0, 260)}`);
+  }
+  const json = (await res.json()) as { data?: Array<{ id?: string }> };
+  return (json.data ?? [])
+    .filter((m) => Boolean(m.id))
+    .map((m) => ({ id: m.id!, label: m.id! }))
+    .sort((a, b) => a.id.localeCompare(b.id));
 }

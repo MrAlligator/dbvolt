@@ -50,6 +50,18 @@ export interface AiAskResponse {
   model: string;
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiListModelsRequest {
+  provider?: AiProviderKind;
+  baseUrl?: string;
+  apiKey?: string;
+  customHeaders?: AiCustomHeader[];
+}
+
 export const AI_PROVIDER_DEFAULTS: Record<
   AiProviderKind,
   { label: string; defaultModel: string; defaultBaseUrl: string; requiresKey: boolean }
