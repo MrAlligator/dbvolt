@@ -1,6 +1,7 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
+import type { ExplainPlanResult } from '../../../shared/explain-plan';
 import {
   DEFAULT_QUERY_ROW_LIMIT,
   normalizeRowLimit,
@@ -123,8 +124,9 @@ export interface QueryResultTabItem {
   title: string;
   pinned: boolean;
   isRunning: boolean;
-  activeSubView: 'results' | 'messages';
+  activeSubView: 'results' | 'messages' | 'plan';
   result: QueryExecutionResult | null;
+  explainPlan?: ExplainPlanResult | null;
   lastRunRequest?: {
     sql: string;
     selectionStartLine: number;
@@ -173,7 +175,8 @@ export interface WorkspaceTab {
   resultsHidden?: boolean;
   resultsLayoutMode?: 'stacked' | 'split';
   splitSecondaryResultTabId?: string | null;
-  activeSubView: 'results' | 'messages';
+  activeSubView: 'results' | 'messages' | 'plan';
+  explainPlan?: ExplainPlanResult | null;
   jumpToLine: { line: number; nonce: number } | null;
 }
 
@@ -394,7 +397,7 @@ export interface WorkspaceState {
   ): Promise<{ changed: boolean; requiresTransactionConfirm?: boolean }>;
   confirmPendingTxTargetChange(): Promise<void>;
   updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void;
-  setTabSubView(tabId: string, view: 'results' | 'messages'): void;
+  setTabSubView(tabId: string, view: 'results' | 'messages' | 'plan'): void;
   setTabResultsHidden(tabId: string, hidden: boolean): void;
   dismissTabResultSet(tabId: string, resultSetIndex: number): void;
   setActiveResultTab(tabId: string, resultTabId: string): void;
@@ -438,6 +441,7 @@ export interface WorkspaceState {
   ): Promise<void>;
   confirmPendingDangerousRun(): Promise<void>;
   dismissPendingDangerousRun(): void;
+  explainTabQuery(tabId: string, opts?: { explicitSql?: string }): Promise<void>;
   clearQueryHistory(): Promise<void>;
   insertSqlIntoActiveTab(sql: string): void;
   reRunResultTab(
@@ -1983,7 +1987,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }));
     },
 
-    setTabSubView(tabId: string, view: 'results' | 'messages'): void {
+    setTabSubView(tabId: string, view: 'results' | 'messages' | 'plan'): void {
       set((s) => ({
         tabs: s.tabs.map((t) => {
           if (t.id !== tabId) return t;
@@ -2694,6 +2698,117 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     dismissPendingDangerousRun(): void {
       set({ pendingDangerousRun: null });
+    },
+
+    async explainTabQuery(tabId: string, opts?: { explicitSql?: string }): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab || !tab.connectionId || tab.isRunning) return;
+
+      let sqlToExplain = opts?.explicitSql?.trim() ?? '';
+      if (!sqlToExplain) {
+        if (tab.selection && tab.selection.to > tab.selection.from) {
+          sqlToExplain = tab.sql.slice(tab.selection.from, tab.selection.to).trim();
+        } else {
+          const conn = state.connections.find((c) => c.id === tab.connectionId);
+          const stmts = extractSqlStatementsWithRanges(tab.sql, conn?.dialect ?? 'mssql');
+          const hit = findStatementAtOffset(
+            stmts,
+            tab.cursorOffset ?? tab.selection?.from ?? 0,
+            tab.sql
+          );
+          sqlToExplain = hit?.sql.trim() || tab.sql.trim();
+        }
+      }
+      if (!sqlToExplain) return;
+
+      const rtId = nextResultTabId();
+      const existingResultTabs = tab.resultTabs ?? [];
+      const nextSeq = Math.max(
+        tab.nextResultSeq ?? 1,
+        existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1
+      );
+      const stagedTab: QueryResultTabItem = {
+        id: rtId,
+        seq: nextSeq,
+        title: `Plan #${nextSeq}`,
+        pinned: false,
+        isRunning: true,
+        activeSubView: 'plan',
+        result: null,
+        explainPlan: null,
+      };
+
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                isRunning: true,
+                resultsHidden: false,
+                resultTabs: [...existingResultTabs, stagedTab],
+                activeResultTabId: rtId,
+                nextResultSeq: nextSeq + 1,
+                activeSubView: 'plan',
+              }
+            : t
+        ),
+      }));
+
+      try {
+        const api = getApi();
+        if (!api.query.explain) {
+          throw new Error('Explain Plan API is not available.');
+        }
+        const plan = await api.query.explain({
+          connectionId: tab.connectionId,
+          database: tab.database ?? undefined,
+          sql: sqlToExplain,
+        });
+        set((s) => ({
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tabId) return t;
+            const nextRts = (t.resultTabs ?? []).map((rt) =>
+              rt.id === rtId
+                ? { ...rt, isRunning: false, explainPlan: plan, activeSubView: 'plan' as const }
+                : rt
+            );
+            return {
+              ...t,
+              isRunning: false,
+              explainPlan: plan,
+              activeSubView: 'plan',
+              resultTabs: nextRts,
+            };
+          }),
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const errRes: QueryExecutionResult = {
+          resultSets: [],
+          messages: [{ level: 'error', text: msg, timestamp: new Date().toISOString() }],
+          totalAffectedRows: 0,
+          totalElapsedMs: 0,
+          hasOpenTransaction: tab.hasOpenTransaction,
+        };
+        set((s) => ({
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tabId) return t;
+            const nextRts = (t.resultTabs ?? []).map((rt) =>
+              rt.id === rtId
+                ? { ...rt, isRunning: false, result: errRes, activeSubView: 'messages' as const }
+                : rt
+            );
+            return {
+              ...t,
+              isRunning: false,
+              result: errRes,
+              activeSubView: 'messages',
+              resultTabs: nextRts,
+            };
+          }),
+        }));
+      }
     },
 
     async cancelTabQuery(tabId: string): Promise<void> {

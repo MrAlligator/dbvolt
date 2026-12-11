@@ -30,6 +30,7 @@ const api: DbVoltApi = {
   },
   query: {
     execute: (req) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXECUTE, req),
+    explain: (req) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXPLAIN, req),
     cancel: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_CANCEL, tabId),
     closeTabSession: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_CLOSE_TAB_SESSION, tabId),
   },

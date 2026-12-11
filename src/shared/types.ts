@@ -245,6 +245,7 @@ export interface DbVoltApi {
   };
   query: {
     execute(req: QueryExecutionRequest): Promise<QueryExecutionResult>;
+    explain?(req: { connectionId: string; database?: string; sql: string }): Promise<import('./explain-plan').ExplainPlanResult>;
     cancel(tabId: string): Promise<void>;
     closeTabSession(tabId: string): Promise<void>;
   };

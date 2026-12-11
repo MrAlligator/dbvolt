@@ -8,6 +8,7 @@ import {
   Code2,
   Copy,
   FilePlus2,
+  GitBranch,
   GitCompareArrows,
   Hash,
   MessageSquareCode,
@@ -34,6 +35,7 @@ export interface SqlEditorContextMenuProps {
   onRunMultiDb: () => void;
   onRunRowCount: () => void;
   onShowDiagram: () => void;
+  onExplainPlan: () => void;
   onCut: () => void;
   onCopyRaw: () => void;
   onCopyAsCode: (target: SqlCodeTarget, generated: string) => void;
@@ -59,6 +61,7 @@ export function SqlEditorContextMenu({
   onRunMultiDb,
   onRunRowCount,
   onShowDiagram,
+  onExplainPlan,
   onCut,
   onCopyRaw,
   onCopyAsCode,
@@ -231,6 +234,20 @@ export function SqlEditorContextMenu({
         <span className="flex items-center gap-2">
           <Workflow className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />
           <span className="truncate">{t.showDiagramMenu}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        disabled={!canRun || !hasTargetSql}
+        onMouseEnter={() => setCodeSubOpen(false)}
+        onClick={() => runAndClose(onExplainPlan)}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <GitBranch className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+          <span className="truncate">{t.explainTab}</span>
         </span>
       </button>
 

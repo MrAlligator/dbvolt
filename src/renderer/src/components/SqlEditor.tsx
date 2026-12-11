@@ -37,6 +37,7 @@ import {
   ChevronDown,
   Database,
   FastForward,
+  GitBranch,
   GitCompareArrows,
   PanelBottomOpen,
   Play,
@@ -1368,6 +1369,25 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             </ToolbarHoverTip>
           )}
 
+          <ToolbarHoverTip label={t.explainPlanBtn}>
+            <button
+              type="button"
+              disabled={activeTab.isRunning || !activeTab.connectionId}
+              aria-label={t.explainPlanBtn}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void getWorkspaceStore().getState().explainTabQuery(activeTab.id)}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <GitBranch className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              {toolbarDensity === 'wide' && <span>{t.explainPlanBtn}</span>}
+            </button>
+          </ToolbarHoverTip>
+
           {activeTab.hasOpenTransaction && !activeTab.isRunning && (
             <div className="ml-1 flex shrink-0 items-center gap-1">
               <button
@@ -1849,6 +1869,11 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             database: activeTab.database,
             sql: ctxMenu.targetSql,
             title: `Diagram: ${activeTab.title.replace(/\.sql$/i, '')}`,
+          });
+        }}
+        onExplainPlan={() => {
+          void getWorkspaceStore().getState().explainTabQuery(activeTab.id, {
+            explicitSql: ctxMenu.targetSql,
           });
         }}
         onCut={() => {

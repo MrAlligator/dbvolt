@@ -18,6 +18,7 @@ export const IPC_CHANNELS = {
   EXPLORER_APPLY_MUTATIONS: 'explorer:applyMutations',
 
   QUERY_EXECUTE: 'query:execute',
+  QUERY_EXPLAIN: 'query:explain',
   QUERY_CANCEL: 'query:cancel',
   QUERY_CLOSE_TAB_SESSION: 'query:closeTabSession',
 

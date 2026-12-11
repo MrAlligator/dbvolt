@@ -1,3 +1,4 @@
+import { normalizeExplainResult, type ExplainPlanResult } from '../../shared/explain-plan';
 import type {
   BatchResultSet,
   ConnectionInput,
@@ -329,6 +330,80 @@ export class SessionManager {
     if (!entry) return;
     this.tabSessions.delete(tabId);
     await entry.session.rollbackAndClose();
+  }
+
+  async explainQuery(req: {
+    connectionId: string;
+    database?: string;
+    sql: string;
+  }): Promise<ExplainPlanResult> {
+    const started = performance.now();
+    const { profile } = this.store.getConnectionWithSecret(req.connectionId);
+    const metaDriver = await this.getMetadataDriver(req.connectionId);
+    const targetDb =
+      req.database !== undefined
+        ? req.database
+        : profile.database || (profile.dialect === 'sqlite' ? 'main' : '');
+
+    const session = await metaDriver.createTabSession(targetDb || undefined);
+    try {
+      const cleanSql = req.sql.trim().replace(/;\s*$/, '');
+      if (profile.dialect === 'mssql') {
+        await session.executeBatch('SET SHOWPLAN_XML ON;', { rowLimit: 100, startLine: 1 });
+        const out = await session.executeBatch(cleanSql, { rowLimit: 100, startLine: 1 });
+        const errMsg = out.messages.find((m) => m.level === 'error');
+        if (errMsg) {
+          throw new Error(errMsg.text);
+        }
+        const xmlRaw = String(out.resultSets[0]?.rows[0]?.[0] ?? '');
+        return normalizeExplainResult(
+          'mssql',
+          xmlRaw,
+          Math.round(performance.now() - started)
+        );
+      }
+
+      if (profile.dialect === 'postgres') {
+        const out = await session.executeBatch(`EXPLAIN (FORMAT JSON) ${cleanSql}`, {
+          rowLimit: 100,
+          startLine: 1,
+        });
+        const errMsg = out.messages.find((m) => m.level === 'error');
+        if (errMsg) {
+          throw new Error(errMsg.text);
+        }
+        const rawCell = out.resultSets[0]?.rows[0]?.[0];
+        const jsonText =
+          typeof rawCell === 'string' ? rawCell : JSON.stringify(rawCell ?? []);
+        return normalizeExplainResult(
+          'postgres',
+          jsonText,
+          Math.round(performance.now() - started)
+        );
+      }
+
+      const explainPrefix =
+        profile.dialect === 'sqlite' ? 'EXPLAIN QUERY PLAN' : 'EXPLAIN';
+      const out = await session.executeBatch(`${explainPrefix} ${cleanSql}`, {
+        rowLimit: 500,
+        startLine: 1,
+      });
+      const errMsg = out.messages.find((m) => m.level === 'error');
+      if (errMsg) {
+        throw new Error(errMsg.text);
+      }
+      const rs = out.resultSets[0];
+      return normalizeExplainResult(
+        profile.dialect,
+        {
+          columns: rs?.columns.map((c) => c.name) ?? [],
+          rows: rs?.rows ?? [],
+        },
+        Math.round(performance.now() - started)
+      );
+    } finally {
+      await session.rollbackAndClose();
+    }
   }
 
   async invalidateConnection(connectionId: string): Promise<void> {

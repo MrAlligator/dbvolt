@@ -616,6 +616,11 @@ export interface TranslationDictionary {
   diagramSearchPlaceholder: string;
   diagramSelectedColsOnly: string;
   diagramAllColumns: string;
+  explainPlanBtn: string;
+  explainTab: string;
+  explainScanWarning: string;
+  explainRawToggle: string;
+  explainNoPlan: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1245,6 +1250,11 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     diagramSearchPlaceholder: 'Filter tables...',
     diagramSelectedColsOnly: 'Selected cols',
     diagramAllColumns: 'All cols',
+    explainPlanBtn: 'Explain',
+    explainTab: 'Explain Plan',
+    explainScanWarning: 'Full Scan',
+    explainRawToggle: 'Raw Plan',
+    explainNoPlan: 'No execution plan steps returned.',
   },
 
   id: {
@@ -1875,6 +1885,11 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     diagramSearchPlaceholder: 'Cari tabel...',
     diagramSelectedColsOnly: 'Kolom dipilih',
     diagramAllColumns: 'Semua kolom',
+    explainPlanBtn: 'Explain',
+    explainTab: 'Explain Plan',
+    explainScanWarning: 'Full Scan',
+    explainRawToggle: 'Plan Mentah',
+    explainNoPlan: 'Tidak ada langkah execution plan yang dikembalikan.',
   },
 };
 

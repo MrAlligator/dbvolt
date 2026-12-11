@@ -358,6 +358,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
     return deps.sessions.executeTabQuery(req);
   });
 
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_EXPLAIN,
+    async (_evt, req: { connectionId: string; database?: string; sql: string }) => {
+      return deps.sessions.explainQuery(req);
+    }
+  );
+
   ipcMain.handle(IPC_CHANNELS.QUERY_CANCEL, async (_evt, tabId: string) => {
     await deps.sessions.cancelTabQuery(tabId);
   });

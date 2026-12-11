@@ -23,6 +23,7 @@ import {
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { MultiDbCompareView } from './MultiDbCompareView';
+import { ExplainPlanView } from './ExplainPlanView';
 import { SmartResultGrid } from './SmartResultGrid';
 import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
 
@@ -236,6 +237,26 @@ export function StackedResultsPane({
                 {t.messagesTab}
                 {result ? ` (${result.messages.length})` : ''}
               </button>
+
+              {(activeResultEntry?.explainPlan || activeTab.explainPlan) && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveSubView === 'plan'}
+                  onClick={() => setTabSubView(activeTab.id, 'plan')}
+                  className="flex h-[20px] items-center gap-1 rounded px-2 text-[11.5px] font-medium transition-colors"
+                  style={{
+                    backgroundColor:
+                      effectiveSubView === 'plan' ? 'var(--tab-active-bg)' : 'transparent',
+                    color:
+                      effectiveSubView === 'plan'
+                        ? 'var(--accent-text)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {t.explainTab}
+                </button>
+              )}
             </div>
           )}
 
@@ -511,6 +532,12 @@ export function StackedResultsPane({
           />
         ) : multiDbComparison ? (
           <MultiDbCompareView outcomes={multiDbComparison.outcomes} t={t} />
+        ) : effectiveSubView === 'plan' &&
+          (activeResultEntry?.explainPlan || activeTab.explainPlan) ? (
+          <ExplainPlanView
+            plan={(activeResultEntry?.explainPlan ?? activeTab.explainPlan)!}
+            t={t}
+          />
         ) : !result ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs">
             <TerminalSquare className="h-6 w-6 opacity-40" style={{ color: 'var(--text-muted)' }} />
