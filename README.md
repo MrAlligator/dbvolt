@@ -1,34 +1,129 @@
-# DBVolt
+<div align="center">
 
-**DBVolt** is a lightweight, fast, native Windows SQL client combining the best workflows of **DBX**, **SSMS**, and **DBeaver** for **SQL Server**, **PostgreSQL**, **MySQL / MariaDB**, and **SQLite**.
+# ⚡ DBVolt
 
-## Highlights (Phase 1 — Core Studio)
+**Modern, Lightweight, & Secure Desktop SQL Studio**  
+*Combining the speed of **DBX**, the query workflow of **SSMS**, the data exploration of **DBeaver**, and the visual DBA tools of **Navicat** — in one clean, native-feeling desktop app.*
 
-- **Pure Desktop Security:** Built on sandboxed Electron IPC (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`) with zero exposed localhost web ports and Windows DPAPI (`safeStorage`) encrypted database credentials.
-- **SSMS-Grade Query Workflow:**
-  - Dialect-aware batch lexer (`GO` / `GO N` for SQL Server without breaking `TRY...CATCH` or `CREATE OR ALTER PROCEDURE` on semicolons; `$tag$...$tag$` dollar-quote support for PostgreSQL).
-  - Pinned per-tab database sessions so `#temp` tables, `USE <db>`, and manual `BEGIN TRAN ... COMMIT/ROLLBACK` persist across runs, isolated from a shared background metadata pool.
-  - Vertically **stacked virtualized multi-result grids** + dedicated **Messages** log (`PRINT` / `RAISE NOTICE` / clickable error lines).
-  - SQL Server Login & Integrated **Windows Authentication**.
-- **DBeaver-Grade Data Exploration:**
-  - **Foreign Key Quick Jump (`↗`):** Peek or jump directly to referenced parent rows without writing manual `JOIN`s.
-  - **Record / Value Inspector:** Right-hand vertical field inspector with automatic JSON pretty-printing.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Electron](https://img.shields.io/badge/Electron-35-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tests](https://img.shields.io/badge/Vitest-235%20tests%20passing-6E9F18?logo=vitest&logoColor=white)](#development--testing)
 
-## Development
+**Supported Engines:** `SQL Server (MSSQL)` · `PostgreSQL` · `MySQL / MariaDB` · `SQLite`
 
+</div>
+
+---
+
+## Why DBVolt?
+
+Most database clients force a trade-off: either heavy Java/web-server footprints that eat gigabytes of RAM, or bare-bones editors missing real DBA workflows.
+
+**DBVolt** is built from the ground up on a sandboxed Electron + CodeMirror 6 + TanStack Virtual architecture so you get **instant tab switching**, **smooth virtualized grids**, and **enterprise-grade DBA tools** without spinning up local HTTP ports or bloated background services.
+
+---
+
+## Key Features
+
+### 1. Security-First Desktop Architecture
+- **Zero Exposed Localhost Ports:** Pure IPC communication with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
+- **Encrypted Credential Vault:** Passwords and AI API keys are encrypted at rest via OS-native secure storage (Windows DPAPI via Electron `safeStorage`).
+- **Enterprise Connectivity:** Full support for **SSL/TLS** (custom CA cert & strict certificate verification), **SSH Tunneling**, **SQL Server Windows Integrated Authentication** (`msnodesqlv8`), **Linked Servers**, and per-connection **Read-Only Mode**.
+
+### 2. Smart SQL Editor (CodeMirror 6)
+- **Dialect-Aware Batch Execution:** Properly handles SQL Server `GO` / `GO N` batches (without breaking `TRY...CATCH` or `CREATE OR ALTER PROCEDURE` on semicolons) and PostgreSQL `$tag$...$tag$` dollar-quoting.
+- **Pinned Per-Tab Sessions:** `#temp` tables, `USE <database>`, and manual `BEGIN TRAN ... COMMIT / ROLLBACK` persist across runs in the same tab, isolated from background metadata queries.
+- **Intelligent Authoring:**
+  - Context-aware autocomplete (tables, columns, aliases) + auto-aliasing.
+  - Inline early error diagnostics & active statement block highlighting.
+  - Auto-formatting (`Ctrl+Shift+F`), bracket/quote auto-closing, and **Ctrl+Click** on table names to jump straight to Object Detail.
+  - **Multi-Database Execution** to run and compare a query across staging/trial and live databases.
+  - **Split Editor** & **Copy as Framework Query Builder** from right-click context menu.
+
+### 3. Smart Result Grid & Exploration
+- **Virtualized Stacked Results + Split Result Panes:** Inspect multiple result sets side-by-side or stacked with configurable row limits and smooth skeleton loading.
+- **Inline Cell Editing & Bulk Paste:** Double-click any cell to edit, copy/paste across selected cells, preview generated `UPDATE ... WHERE PK`, or export selection as `IN (...)` clauses.
+- **Foreign Key Quick Jump (`↗`):** Peek or jump directly to referenced parent rows without writing manual `JOIN`s.
+- **Record Inspector, Summary & Charts:** Right-hand vertical JSON/value inspector, statistical column summary, visual charts, and **Explain Plan** viewer.
+- **Multi-Format Export:** Export results to **CSV**, **Excel (`.xls`)**, **JSON**, **Markdown**, or **SQL `INSERT` / `UPDATE`**.
+
+### 4. Complete Visual DBA & Migration Toolkit
+Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
+- **Schema Sync (Structure Diff):** Compare tables, columns, indexes, and constraints between two databases and generate ordered `CREATE` / `ALTER` / `DROP` migration scripts.
+- **Data Transfer & PK Diff Sync:** Transfer rows across connections/dialects or compute `INSERT` / `UPDATE` diffs by Primary Key (with automatic truncation warnings).
+- **Visual Query Builder:** Drag-and-select tables, auto-detect `JOIN` relationships, configure `WHERE` / `ORDER BY`, and insert generated SQL straight into your editor.
+- **ER Diagram Viewer:** Interactive entity-relationship diagrams from sidebar tables or directly from `JOIN` queries (showing selected columns).
+- **Data Import Wizard:** Parse and map **CSV** or **JSON** files into target tables with column auto-mapping.
+- **Backup / Dump & Restore:** Generate `.sql` schema + data dumps and restore SQL scripts transactionally.
+- **Data Dictionary:** One-click **HTML** and **Markdown** schema documentation generator.
+- **Global SQL Definition Search:** Search keywords across Stored Procedures, Views, Functions, and Triggers.
+
+### 5. Built-In AI Assistant Sidebar (BYOK)
+- Bring your own API key (**Gemini**, **OpenAI**, **Anthropic**, **Ollama**, or custom OpenAI-compatible endpoints).
+- Reference live schema context using **`@table`** or **`@db`** mentions, or send selected SQL directly to AI.
+- Dedicated modes for **SQL Generation**, **Query Explanation**, **Optimization**, and **Sample Data Generation**, complete with persistent chat history.
+
+### 6. Fast Workspace & Bilingual UI
+- **Explorer Pro:** Instant **Exact** vs **Similar** search, 1-click table opening, Query Vault, and execution History.
+- **Object Detail Tabs:** View/edit table structure, Columns (with PK/Index badges), Constraints, Triggers, Foreign Keys, and full **DDL**.
+- **Themes & Languages:** Calm Dark & Light themes, plus instant **English / Bahasa Indonesia** switching.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+Enter` / `F5` | Execute current statement / selection |
+| `Ctrl+\` | Execute in a new result tab |
+| `Ctrl+Shift+F` | Format SQL |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save script / Save As to disk |
+| `Ctrl+T` / `Ctrl+O` | New Query Tab / Open `.sql` file |
+| `Ctrl+P` | Open Command Palette (Quick Open tables, Vault, tools) |
+| `Ctrl+K` | Toggle AI Assistant Sidebar |
+
+---
+
+## Development & Testing
+
+### Prerequisites
+- **Node.js** 20+ and **npm**
+- Windows 10/11 (primary target; see [Cross-Platform Builds](#building-installers))
+
+### Setup & Run
 ```powershell
+# 1. Install dependencies
 npm install
+
+# 2. Run typecheck & unit tests (50 test files, 235 tests)
+npm run typecheck
 npm test
+
+# 3. Start Electron app in development mode
 npm run dev
 ```
 
-## Build Windows Package
+---
+
+## Building Installers
+
+### Windows Installer (`.exe` NSIS)
+`electron-builder` is pre-configured in [`electron-builder.yml`](electron-builder.yml):
 
 ```powershell
-npm run build
+# Build production bundle + Windows NSIS installer -> release/
+npm run dist:win
+
+# Or build unpacked portable folder only -> release/win-unpacked/
 npm run package:win
 ```
 
+Output installers are written to `release/` (git-ignored). To distribute binaries on GitHub, upload the generated `.exe` to **GitHub Releases** rather than committing `release/` to Git.
+
+---
+
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
