@@ -150,7 +150,9 @@ export function WorkspaceGroupPane({
                         : undefined
                     }
                   >
-                    <StackedResultsPane groupId={groupId} isUserResized={isUserResized} />
+                    <Suspense fallback={<FullGridSkeleton rowCount={5} />}>
+                      <StackedResultsPane groupId={groupId} isUserResized={isUserResized} />
+                    </Suspense>
                   </div>
                 </>
               )}

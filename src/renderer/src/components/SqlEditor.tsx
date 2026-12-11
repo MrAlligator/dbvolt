@@ -660,9 +660,6 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         if (stmts.length > 1) {
           const hit = findStatementAtOffset(stmts, sel.head, docText);
           if (hit) {
-            view.dispatch({
-              selection: { anchor: hit.from, head: hit.to },
-            });
             void getWorkspaceStore().getState().runTabQuery(tab.id, {
               mode: 'smart',
               explicitRange: { from: hit.from, to: hit.to },
@@ -737,9 +734,6 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       if (stmts.length > 1) {
         const hit = findStatementAtOffset(stmts, sel.head, docText);
         if (hit) {
-          view.dispatch({
-            selection: { anchor: hit.from, head: hit.to },
-          });
           void store.runMultiTargetQueryForTab(tab.id, {
             targets,
             mode: 'smart',
