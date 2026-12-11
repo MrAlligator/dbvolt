@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDiagnosticQuery,
+  buildKillSessionSql,
   buildSchemaTriggersQuery,
+  findSessionIdColumnIndex,
   formatConnectionSubtitle,
   getAdministerItemsForDialect,
   getSystemInfoItemsForDialect,
@@ -97,5 +99,18 @@ describe('db-diagnostics: connection subtitle and DBeaver-style tree sections', 
     expect(buildSchemaTriggersQuery('postgres', 'appdb', 'public')).toContain(
       'information_schema.triggers'
     );
+  });
+
+  it('locates session ID columns and builds validated KILL / terminate statements per dialect', () => {
+    expect(findSessionIdColumnIndex('mssql', [{ name: 'Login' }, { name: 'SPID' }])).toBe(1);
+    expect(findSessionIdColumnIndex('postgres', [{ name: 'PID' }, { name: 'User' }])).toBe(0);
+    expect(findSessionIdColumnIndex('mysql', [{ name: 'ID' }])).toBe(0);
+    expect(findSessionIdColumnIndex('sqlite', [{ name: 'PID' }])).toBe(-1);
+
+    expect(buildKillSessionSql('mssql', 54)).toBe('KILL 54;');
+    expect(buildKillSessionSql('postgres', '1284')).toBe('SELECT pg_terminate_backend(1284);');
+    expect(buildKillSessionSql('mysql', 99)).toBe('KILL 99;');
+    expect(buildKillSessionSql('mssql', '54; DROP TABLE x')).toBeNull();
+    expect(buildKillSessionSql('sqlite', 1)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { quoteIdent } from './sql-mutations';
-import type { ConnectionProfile, DbDialect } from './types';
+import type { ColumnMeta, ConnectionProfile, DbDialect } from './types';
 
 export type DiagnosticKind =
   | 'databaseOverview'
@@ -464,4 +464,43 @@ ORDER BY TRIGGER_NAME ASC;`;
 FROM sqlite_master
 WHERE type = 'trigger'
 ORDER BY name COLLATE NOCASE ASC;`;
+}
+
+/** Finds the column index representing the session/process ID for killing queries. */
+export function findSessionIdColumnIndex(
+  dialect: DbDialect,
+  columns: Pick<ColumnMeta, 'name'>[]
+): number {
+  if (dialect === 'sqlite') return -1;
+  const targetNames =
+    dialect === 'mssql'
+      ? ['spid', 'session_id']
+      : dialect === 'postgres'
+        ? ['pid']
+        : ['id', 'trx_mysql_thread_id'];
+
+  for (const name of targetNames) {
+    const idx = columns.findIndex((c) => c.name.trim().toLowerCase() === name);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+/** Builds a dialect-specific KILL / terminate-backend statement for a validated positive integer session ID. */
+export function buildKillSessionSql(
+  dialect: DbDialect,
+  sessionId: unknown
+): string | null {
+  if (dialect === 'sqlite') return null;
+  const num = typeof sessionId === 'number' ? sessionId : Number(String(sessionId ?? '').trim());
+  if (!Number.isInteger(num) || num <= 0) return null;
+
+  switch (dialect) {
+    case 'mssql':
+      return `KILL ${num};`;
+    case 'postgres':
+      return `SELECT pg_terminate_backend(${num});`;
+    case 'mysql':
+      return `KILL ${num};`;
+  }
 }

@@ -1,15 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronRight,
   Copy,
   Download,
   ExternalLink,
   Info,
+  OctagonX,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
+import {
+  buildKillSessionSql,
+  findSessionIdColumnIndex,
+} from '../../../shared/db-diagnostics';
 import {
   formatResultSetCsv,
   formatResultSetJson,
@@ -57,6 +65,9 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [copiedSql, setCopiedSql] = useState(false);
+  const [pendingKill, setPendingKill] = useState<{ sessionId: string; sql: string } | null>(null);
+  const [killing, setKilling] = useState(false);
+  const [killStatus, setKillStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadDiagnostics = async (): Promise<void> => {
     if (!conn || !target) return;
@@ -94,6 +105,58 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
 
   const columns = resultSet?.columns ?? [];
   const allRows = resultSet?.rows ?? [];
+
+  const sessionIdColIdx = useMemo(() => {
+    if (target?.kind !== 'sessions' && target?.kind !== 'locks') return -1;
+    if (!conn) return -1;
+    return findSessionIdColumnIndex(conn.dialect, columns);
+  }, [target?.kind, conn, columns]);
+
+  const handleConfirmKill = async (): Promise<void> => {
+    if (!conn || !target || !pendingKill) return;
+    if (conn.readOnly) {
+      setKillStatus({
+        ok: false,
+        text:
+          language === 'id'
+            ? `Koneksi "${conn.name}" berstatus Read-Only — tidak dapat menghentikan session.`
+            : `Connection "${conn.name}" is Read-Only — cannot terminate sessions.`,
+      });
+      setPendingKill(null);
+      return;
+    }
+    setKilling(true);
+    setKillStatus(null);
+    try {
+      const res = await window.dbvolt.query.execute({
+        tabId: tab.id,
+        connectionId: conn.id,
+        database: target.database,
+        sql: pendingKill.sql,
+        rowLimit: 10,
+      });
+      const errMsg = res.messages.find((m) => m.level === 'error')?.text;
+      if (errMsg) {
+        throw new Error(errMsg);
+      }
+      setKillStatus({
+        ok: true,
+        text:
+          language === 'id'
+            ? `Session #${pendingKill.sessionId} berhasil dihentikan (${pendingKill.sql}).`
+            : `Session #${pendingKill.sessionId} terminated (${pendingKill.sql}).`,
+      });
+      setPendingKill(null);
+      await loadDiagnostics();
+    } catch (err) {
+      setKillStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setKilling(false);
+    }
+  };
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -239,6 +302,77 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
         </div>
       )}
 
+      {/* Kill Session Confirmation & Status Banners */}
+      {pendingKill && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs"
+          style={{
+            backgroundColor: 'rgba(248, 113, 113, 0.14)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>
+              {language === 'id'
+                ? `Hentikan Session #${pendingKill.sessionId}?`
+                : `Terminate Session #${pendingKill.sessionId}?`}{' '}
+              <code className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[11px]">
+                {pendingKill.sql}
+              </code>
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={killing}
+              onClick={() => setPendingKill(null)}
+              className="rounded px-2 py-1 text-[11px] hover:bg-[var(--bg-hover)]"
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="button"
+              disabled={killing}
+              onClick={() => void handleConfirmKill()}
+              className="inline-flex items-center gap-1 rounded bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-600 disabled:opacity-50"
+            >
+              <OctagonX className="h-3 w-3" />
+              <span>{killing ? 'Killing...' : 'Kill Session'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {killStatus && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: killStatus.ok
+              ? 'rgba(52, 211, 153, 0.12)'
+              : 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'var(--border-hairline)',
+            color: killStatus.ok ? 'var(--status-ok)' : 'var(--status-err)',
+          }}
+        >
+          <span className="flex items-center gap-1.5">
+            {killStatus.ok ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{killStatus.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setKillStatus(null)}
+            className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       <LoadingProgressBar visible={loading} />
 
       {/* Special vertical key-value card layout when Server Properties returns 1 single row */}
@@ -292,6 +426,17 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
                 >
                   #
                 </th>
+                {sessionIdColIdx >= 0 && (
+                  <th
+                    className="w-20 border-b border-r px-2.5 py-2 text-center text-[11px] font-semibold"
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    Action
+                  </th>
+                )}
                 {columns.map((col) => (
                   <th
                     key={col.name}
@@ -330,6 +475,33 @@ export function SystemDiagnosticPane({ tab }: { tab: WorkspaceTab }): React.JSX.
                   >
                     {rIdx + 1}
                   </td>
+                  {sessionIdColIdx >= 0 && (() => {
+                    const rawSid = row[sessionIdColIdx];
+                    const killSql = buildKillSessionSql(conn.dialect, rawSid);
+                    return (
+                      <td
+                        className="border-r px-2 py-1 text-center"
+                        style={{ borderColor: 'var(--border-hairline)' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {killSql ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingKill({ sessionId: String(rawSid), sql: killSql })
+                            }
+                            title={killSql}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-rose-400 transition-colors hover:bg-rose-500/15"
+                          >
+                            <OctagonX className="h-3 w-3" />
+                            <span>Kill</span>
+                          </button>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        )}
+                      </td>
+                    );
+                  })()}
                   {columns.map((col, cIdx) => {
                     const val = row[cIdx] ?? null;
                     return (
