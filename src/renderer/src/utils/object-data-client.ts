@@ -386,6 +386,165 @@ export interface SchemaTriggerInfo {
   ddl: string;
 }
 
+export interface TableConstraintInfo {
+  name: string;
+  kind: 'PRIMARY KEY' | 'FOREIGN KEY' | 'UNIQUE' | 'CHECK' | 'DEFAULT';
+  definition: string;
+}
+
+export async function fetchTableConstraintsWithFallback(
+  api: DbVoltApi,
+  dialect: DbDialect,
+  args: {
+    connectionId: string;
+    database: string;
+    schema: string;
+    table: string;
+  }
+): Promise<TableConstraintInfo[]> {
+  const tempTabId = nextTransientTabId();
+  const esc = (s: string) => s.replace(/'/g, "''");
+
+  try {
+    if (dialect === 'mssql') {
+      const dbQ = quoteIdent('mssql', args.database || 'master');
+      const schEsc = esc(args.schema || 'dbo');
+      const tblEsc = esc(args.table);
+      const sql = `
+        SELECT kc.name, CASE WHEN kc.type = 'PK' THEN 'PRIMARY KEY' ELSE 'UNIQUE' END AS kind,
+               ISNULL(STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal), '') AS def_text
+        FROM ${dbQ}.sys.key_constraints kc
+        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = kc.parent_object_id
+        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+        LEFT JOIN ${dbQ}.sys.index_columns ic ON ic.object_id = o.object_id AND ic.index_id = kc.unique_index_id AND ic.is_included_column = 0
+        LEFT JOIN ${dbQ}.sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+        WHERE s.name = N'${schEsc}' AND o.name = N'${tblEsc}'
+        GROUP BY kc.name, kc.type
+        UNION ALL
+        SELECT fk.name, 'FOREIGN KEY' AS kind,
+               CONCAT(OBJECT_SCHEMA_NAME(fk.referenced_object_id, DB_ID(N'${esc(args.database || 'master')}')), '.', OBJECT_NAME(fk.referenced_object_id, DB_ID(N'${esc(args.database || 'master')}'))) AS def_text
+        FROM ${dbQ}.sys.foreign_keys fk
+        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = fk.parent_object_id
+        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+        WHERE s.name = N'${schEsc}' AND o.name = N'${tblEsc}'
+        UNION ALL
+        SELECT cc.name, 'CHECK' AS kind, cc.definition AS def_text
+        FROM ${dbQ}.sys.check_constraints cc
+        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = cc.parent_object_id
+        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+        WHERE s.name = N'${schEsc}' AND o.name = N'${tblEsc}'
+        UNION ALL
+        SELECT dc.name, 'DEFAULT' AS kind, CONCAT(c.name, ' = ', dc.definition) AS def_text
+        FROM ${dbQ}.sys.default_constraints dc
+        INNER JOIN ${dbQ}.sys.objects o ON o.object_id = dc.parent_object_id
+        INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+        INNER JOIN ${dbQ}.sys.columns c ON c.object_id = o.object_id AND c.column_id = dc.parent_column_id
+        WHERE s.name = N'${schEsc}' AND o.name = N'${tblEsc}'
+        ORDER BY kind ASC, name ASC;
+      `;
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+        rowLimit: null,
+      });
+      return (out.resultSets[0]?.rows ?? []).map((r) => ({
+        name: String(r[0] ?? ''),
+        kind: (String(r[1] ?? 'CHECK').toUpperCase() as TableConstraintInfo['kind']),
+        definition: String(r[2] ?? ''),
+      }));
+    }
+
+    if (dialect === 'postgres') {
+      const sql = `
+        SELECT con.conname,
+               CASE con.contype
+                 WHEN 'p' THEN 'PRIMARY KEY'
+                 WHEN 'f' THEN 'FOREIGN KEY'
+                 WHEN 'u' THEN 'UNIQUE'
+                 ELSE 'CHECK'
+               END AS kind,
+               pg_get_constraintdef(con.oid) AS def_text
+        FROM pg_constraint con
+        INNER JOIN pg_class rel ON rel.oid = con.conrelid
+        INNER JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+        WHERE nsp.nspname = '${esc(args.schema || 'public')}'
+          AND rel.relname = '${esc(args.table)}'
+          AND con.contype IN ('p', 'f', 'u', 'c')
+        ORDER BY kind ASC, con.conname ASC;
+      `;
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+        rowLimit: null,
+      });
+      return (out.resultSets[0]?.rows ?? []).map((r) => ({
+        name: String(r[0] ?? ''),
+        kind: (String(r[1] ?? 'CHECK').toUpperCase() as TableConstraintInfo['kind']),
+        definition: String(r[2] ?? ''),
+      }));
+    }
+
+    if (dialect === 'mysql') {
+      const dbEsc = esc(args.database || args.schema);
+      const tblEsc = esc(args.table);
+      const sql = `
+        SELECT tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE,
+               COALESCE(GROUP_CONCAT(kcu.COLUMN_NAME ORDER BY kcu.ORDINAL_POSITION SEPARATOR ', '), '') AS cols
+        FROM information_schema.TABLE_CONSTRAINTS tc
+        LEFT JOIN information_schema.KEY_COLUMN_USAGE kcu
+          ON kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+          AND kcu.TABLE_NAME = tc.TABLE_NAME
+          AND kcu.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+        WHERE tc.TABLE_SCHEMA = '${dbEsc}' AND tc.TABLE_NAME = '${tblEsc}'
+        GROUP BY tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE
+        ORDER BY tc.CONSTRAINT_TYPE ASC, tc.CONSTRAINT_NAME ASC;
+      `;
+      const out = await api.query.execute({
+        tabId: tempTabId,
+        connectionId: args.connectionId,
+        database: args.database,
+        sql,
+        rowLimit: null,
+      });
+      return (out.resultSets[0]?.rows ?? []).map((r) => ({
+        name: String(r[0] ?? ''),
+        kind: (String(r[1] ?? 'CHECK').toUpperCase() as TableConstraintInfo['kind']),
+        definition: String(r[2] ?? ''),
+      }));
+    }
+
+    // SQLite: inspect sqlite_master DDL for CHECK / UNIQUE / PK / FK
+    const tblEsc = esc(args.table);
+    const out = await api.query.execute({
+      tabId: tempTabId,
+      connectionId: args.connectionId,
+      database: args.database,
+      sql: `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${tblEsc}';`,
+      rowLimit: 10,
+    });
+    const ddl = String(out.resultSets[0]?.rows[0]?.[0] ?? '');
+    const results: TableConstraintInfo[] = [];
+    if (/\bPRIMARY\s+KEY\b/i.test(ddl)) {
+      results.push({ name: `PK_${args.table}`, kind: 'PRIMARY KEY', definition: 'PRIMARY KEY' });
+    }
+    const checkRe = /\bCHECK\s*\(([^)]+)\)/gi;
+    let cm: RegExpExecArray | null;
+    let cIdx = 1;
+    while ((cm = checkRe.exec(ddl)) !== null) {
+      results.push({ name: `CK_${args.table}_${cIdx++}`, kind: 'CHECK', definition: cm[0] });
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    await api.query.closeTabSession(tempTabId).catch(() => undefined);
+  }
+}
+
 export async function fetchSchemaTriggersWithFallback(
   api: DbVoltApi,
   dialect: DbDialect,

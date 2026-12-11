@@ -629,6 +629,16 @@ export interface TranslationDictionary {
   summaryColumns: string;
   summaryCompleteness: string;
   summaryNullCells: string;
+  objStructTabConstraints: string;
+  objStructTabTriggers: string;
+  objConstraintNameHeader: string;
+  objConstraintTypeHeader: string;
+  objConstraintDefHeader: string;
+  objTriggerNameHeader: string;
+  objTriggerStatusHeader: string;
+  objTriggerDdlHeader: string;
+  objPrimaryKeyBadge: string;
+  objIndexBadge: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1271,6 +1281,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     summaryColumns: 'Columns',
     summaryCompleteness: 'Completeness',
     summaryNullCells: 'Null Cells',
+    objStructTabConstraints: 'Constraints',
+    objStructTabTriggers: 'Triggers',
+    objConstraintNameHeader: 'Constraint Name',
+    objConstraintTypeHeader: 'Type',
+    objConstraintDefHeader: 'Column / Definition',
+    objTriggerNameHeader: 'Trigger Name',
+    objTriggerStatusHeader: 'Status',
+    objTriggerDdlHeader: 'Definition',
+    objPrimaryKeyBadge: 'Primary Key',
+    objIndexBadge: 'Index',
   },
 
   id: {
@@ -1914,6 +1934,16 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     summaryColumns: 'Kolom',
     summaryCompleteness: 'Kelengkapan',
     summaryNullCells: 'Sel NULL',
+    objStructTabConstraints: 'Constraints',
+    objStructTabTriggers: 'Triggers',
+    objConstraintNameHeader: 'Nama Constraint',
+    objConstraintTypeHeader: 'Tipe',
+    objConstraintDefHeader: 'Kolom / Definisi',
+    objTriggerNameHeader: 'Nama Trigger',
+    objTriggerStatusHeader: 'Status',
+    objTriggerDdlHeader: 'Definisi',
+    objPrimaryKeyBadge: 'Primary Key',
+    objIndexBadge: 'Index',
   },
 };
 

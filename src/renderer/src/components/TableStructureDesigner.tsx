@@ -8,14 +8,17 @@ import {
   KeyRound,
   Link2,
   ListPlus,
+  ListTree,
   Maximize2,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   buildStructureMutationStatements,
@@ -40,7 +43,11 @@ import {
 } from '../store/workspace-store';
 import {
   applyObjectMutationsWithFallback,
+  fetchSchemaTriggersWithFallback,
+  fetchTableConstraintsWithFallback,
   fetchTableIndexesWithFallback,
+  type SchemaTriggerInfo,
+  type TableConstraintInfo,
   type TableIndexInfo,
 } from '../utils/object-data-client';
 import {
@@ -58,7 +65,13 @@ import {
   StructureSkeletonRows,
 } from './TableSkeleton';
 
-type StructureSubTab = 'ddl' | 'columns' | 'indexes' | 'foreignKeys';
+type StructureSubTab =
+  | 'ddl'
+  | 'columns'
+  | 'indexes'
+  | 'foreignKeys'
+  | 'constraints'
+  | 'triggers';
 
 const BASE_TYPES_BY_DIALECT: Record<DbDialect, string[]> = {
   mssql: [
@@ -252,6 +265,8 @@ export function TableStructureDesigner({
   const [indexes, setIndexes] = useState<TableIndexInfo[]>(
     () => initialStruct?.indexes ?? []
   );
+  const [constraints, setConstraints] = useState<TableConstraintInfo[]>([]);
+  const [triggers, setTriggers] = useState<SchemaTriggerInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(() => !initialStruct);
   const [error, setError] = useState<string | null>(null);
 
@@ -267,7 +282,7 @@ export function TableStructureDesigner({
     setLoading(true);
     setError(null);
     try {
-      const [cols, idxList] = await Promise.all([
+      const [cols, idxList, constraintList, triggerList] = await Promise.all([
         loadColumns(connection.id, target.database, target.schema, target.name, force),
         readOnly
           ? Promise.resolve([])
@@ -277,10 +292,30 @@ export function TableStructureDesigner({
               schema: target.schema,
               table: target.name,
             }),
+        readOnly
+          ? Promise.resolve([])
+          : fetchTableConstraintsWithFallback(window.dbvolt, connection.dialect, {
+              connectionId: connection.id,
+              database: target.database,
+              schema: target.schema,
+              table: target.name,
+            }),
+        readOnly
+          ? Promise.resolve([])
+          : fetchSchemaTriggersWithFallback(window.dbvolt, connection.dialect, {
+              connectionId: connection.id,
+              database: target.database,
+              schema: target.schema,
+            }),
       ]);
+      const tableTriggers = triggerList.filter(
+        (tr) => tr.tableName.toLowerCase() === target.name.toLowerCase()
+      );
       setOriginalCols(cols);
       setDrafts(columnsToDrafts(cols));
       setIndexes(idxList);
+      setConstraints(constraintList);
+      setTriggers(tableTriggers);
       onColumnsUpdated(cols);
       setCachedObjectStructure(objectCacheKey, {
         originalCols: cols,
@@ -299,6 +334,26 @@ export function TableStructureDesigner({
     const cached = getCachedObjectStructure(objectCacheKey);
     if (cached) {
       onColumnsUpdated(cached.originalCols);
+      if (!readOnly) {
+        void Promise.all([
+          fetchTableConstraintsWithFallback(window.dbvolt, connection.dialect, {
+            connectionId: connection.id,
+            database: target.database,
+            schema: target.schema,
+            table: target.name,
+          }),
+          fetchSchemaTriggersWithFallback(window.dbvolt, connection.dialect, {
+            connectionId: connection.id,
+            database: target.database,
+            schema: target.schema,
+          }),
+        ]).then(([cList, tList]) => {
+          setConstraints(cList);
+          setTriggers(
+            tList.filter((tr) => tr.tableName.toLowerCase() === target.name.toLowerCase())
+          );
+        });
+      }
       return;
     }
     void fetchStructure(true);
@@ -611,6 +666,64 @@ export function TableStructureDesigner({
                   />
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('constraints')}
+                className="relative flex h-full items-center gap-1.5 text-xs font-medium transition-colors"
+                style={{
+                  color:
+                    subTab === 'constraints' ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                <span>{t.objStructTabConstraints}</span>
+                {constraints.length > 0 && (
+                  <span
+                    className="rounded-full px-1.5 py-0.2 font-mono-tabular text-[10px]"
+                    style={{
+                      backgroundColor: 'var(--bg-hover)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {constraints.length}
+                  </span>
+                )}
+                {subTab === 'constraints' && (
+                  <span
+                    className="absolute inset-x-0 bottom-0 h-[2px]"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('triggers')}
+                className="relative flex h-full items-center gap-1.5 text-xs font-medium transition-colors"
+                style={{
+                  color:
+                    subTab === 'triggers' ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                <span>{t.objStructTabTriggers}</span>
+                {triggers.length > 0 && (
+                  <span
+                    className="rounded-full px-1.5 py-0.2 font-mono-tabular text-[10px]"
+                    style={{
+                      backgroundColor: 'var(--bg-hover)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {triggers.length}
+                  </span>
+                )}
+                {subTab === 'triggers' && (
+                  <span
+                    className="absolute inset-x-0 bottom-0 h-[2px]"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  />
+                )}
+              </button>
             </>
           )}
         </div>
@@ -740,7 +853,25 @@ export function TableStructureDesigner({
                       {i + 1}
                     </td>
                     <td className="border-r px-3 py-1.5 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>
-                      {ix.name}
+                      <div className="flex items-center gap-1.5">
+                        {ix.isPrimary ? (
+                          <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        ) : (
+                          <ListTree className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                        )}
+                        <span>{ix.name}</span>
+                        <span
+                          className="rounded px-1.5 py-0.2 text-[9.5px] font-semibold uppercase"
+                          style={{
+                            backgroundColor: ix.isPrimary
+                              ? 'rgba(251, 191, 36, 0.16)'
+                              : 'rgba(56, 189, 248, 0.14)',
+                            color: ix.isPrimary ? '#fbbf24' : '#38bdf8',
+                          }}
+                        >
+                          {ix.isPrimary ? t.objPrimaryKeyBadge : t.objIndexBadge}
+                        </span>
+                      </div>
                     </td>
                     <td className="border-r px-3 py-1.5" style={{ borderColor: 'var(--border-hairline)', color: 'var(--accent-text)' }}>
                       {ix.columns}
@@ -756,10 +887,12 @@ export function TableStructureDesigner({
                         </span>
                       ) : ix.isUnique ? (
                         <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400">
-                          UNIQUE
+                          UNIQUE INDEX
                         </span>
                       ) : (
-                        <span style={{ color: 'var(--text-muted)' }}>NON-UNIQUE</span>
+                        <span className="rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          INDEX (NON-UNIQUE)
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -823,6 +956,159 @@ export function TableStructureDesigner({
                     </td>
                   </tr>
                 ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Sub-Tab: Constraints (View) */}
+      {subTab === 'constraints' && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead
+              className="sticky top-0 z-10 border-b"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <tr>
+                <th className="w-12 border-r px-3 py-2 text-center font-medium" style={{ borderColor: 'var(--border-hairline)' }}>#</th>
+                <th className="border-r px-3 py-2 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>{t.objConstraintNameHeader}</th>
+                <th className="border-r px-3 py-2 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>{t.objConstraintTypeHeader}</th>
+                <th className="px-3 py-2 font-medium">{t.objConstraintDefHeader}</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono-tabular">
+              {loading ? (
+                <DataGridSkeletonRows columnCount={4} rowCount={5} />
+              ) : constraints.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {t.emptyCategory}
+                  </td>
+                </tr>
+              ) : (
+                constraints.map((con, i) => (
+                  <tr
+                    key={`${con.kind}-${con.name}-${i}`}
+                    className="border-b hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <td className="border-r px-3 py-1.5 text-center" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}>
+                      {i + 1}
+                    </td>
+                    <td className="border-r px-3 py-1.5 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <div className="flex items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+                        <span>{con.name}</span>
+                      </div>
+                    </td>
+                    <td className="border-r px-3 py-1.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor:
+                            con.kind === 'PRIMARY KEY'
+                              ? 'rgba(251, 191, 36, 0.16)'
+                              : con.kind === 'FOREIGN KEY'
+                                ? 'rgba(56, 189, 248, 0.16)'
+                                : con.kind === 'CHECK'
+                                  ? 'rgba(52, 211, 153, 0.15)'
+                                  : 'var(--bg-hover)',
+                          color:
+                            con.kind === 'PRIMARY KEY'
+                              ? '#fbbf24'
+                              : con.kind === 'FOREIGN KEY'
+                                ? '#38bdf8'
+                                : con.kind === 'CHECK'
+                                  ? '#34d399'
+                                  : 'var(--text-secondary)',
+                        }}
+                      >
+                        {con.kind}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      {con.definition || '-'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Sub-Tab: Triggers (View) */}
+      {subTab === 'triggers' && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead
+              className="sticky top-0 z-10 border-b"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <tr>
+                <th className="w-12 border-r px-3 py-2 text-center font-medium" style={{ borderColor: 'var(--border-hairline)' }}>#</th>
+                <th className="border-r px-3 py-2 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>{t.objTriggerNameHeader}</th>
+                <th className="border-r px-3 py-2 font-medium" style={{ borderColor: 'var(--border-hairline)' }}>{t.objTriggerStatusHeader}</th>
+                <th className="px-3 py-2 font-medium">{t.objTriggerDdlHeader}</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono-tabular">
+              {loading ? (
+                <DataGridSkeletonRows columnCount={4} rowCount={4} />
+              ) : triggers.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-4 py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {t.emptyCategory}
+                  </td>
+                </tr>
+              ) : (
+                triggers.map((tr, i) => {
+                  const isEnabled = tr.status.toLowerCase().includes('enabled');
+                  return (
+                    <tr
+                      key={tr.name}
+                      className="border-b hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <td className="border-r px-3 py-1.5 text-center align-top" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}>
+                        {i + 1}
+                      </td>
+                      <td className="border-r px-3 py-1.5 align-top font-medium" style={{ borderColor: 'var(--border-hairline)' }}>
+                        <div className="flex items-center gap-1.5">
+                          <Zap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          <span>{tr.name}</span>
+                        </div>
+                      </td>
+                      <td className="border-r px-3 py-1.5 align-top" style={{ borderColor: 'var(--border-hairline)' }}>
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor: isEnabled
+                              ? 'rgba(52, 211, 153, 0.16)'
+                              : 'rgba(244, 63, 94, 0.16)',
+                            color: isEnabled ? '#34d399' : '#fb7185',
+                          }}
+                        >
+                          {tr.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5">
+                        <pre className="max-h-28 overflow-auto whitespace-pre-wrap text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {tr.ddl || '-'}
+                        </pre>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
