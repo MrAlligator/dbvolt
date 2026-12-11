@@ -10,6 +10,12 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { Compartment, EditorState, RangeSetBuilder, Transaction } from '@codemirror/state';
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import {
   Decoration,
@@ -36,6 +42,7 @@ import {
   Play,
   PlusSquare,
   RefreshCw,
+  Search,
   Server,
   Sparkles,
   Square,
@@ -917,6 +924,8 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           maxRenderedOptions: 45,
         }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        search({ top: true }),
+        highlightSelectionMatches(),
         sqlLangCompartment.current.of(
           sql({
             dialect: mapCmDialect(activeConn?.dialect),
@@ -999,6 +1008,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               return true;
             },
           },
+          ...searchKeymap,
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -1552,6 +1562,29 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         <div className="flex shrink-0 items-center gap-1.5">
           {/* Split SQL Format Button + Style & Auto-Format Popover */}
           <div ref={formatMenuRef} className="relative flex items-center">
+            <ToolbarHoverTip label={t.findInEditorTooltip} shortcut="Ctrl+F">
+              <button
+                type="button"
+                aria-label={t.findInEditorTooltip}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const view = viewRef.current;
+                  if (view) {
+                    openSearchPanel(view);
+                    view.focus();
+                  }
+                }}
+                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            </ToolbarHoverTip>
+
             <div
               className="flex h-7 items-center overflow-hidden rounded-md"
               style={{
