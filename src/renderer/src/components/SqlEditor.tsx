@@ -1624,12 +1624,21 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           )}
 
           {hasUnsavedTabChanges(activeTab) && (
-            <ToolbarHoverTip label={t.unsavedBadge} shortcut="Ctrl+S">
+            <ToolbarHoverTip
+              label={
+                activeTab.isDirty
+                  ? t.unsavedBadge
+                  : language === 'id'
+                    ? 'Edit grid hasil belum disimpan'
+                    : 'Pending result grid edits'
+              }
+              shortcut={activeTab.isDirty ? 'Ctrl+S' : undefined}
+            >
               <button
                 type="button"
                 aria-label={t.unsavedBadge}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void triggerPrimarySave()}
+                onClick={() => void triggerPrimarySave(activeTab.id)}
                 className="ml-1 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors hover:opacity-90"
                 style={{
                   backgroundColor: 'rgba(251, 191, 36, 0.14)',
@@ -1638,7 +1647,15 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
                 }}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-                {toolbarDensity === 'wide' && <span>{t.unsavedBadge}</span>}
+                {toolbarDensity === 'wide' && (
+                  <span>
+                    {activeTab.isDirty
+                      ? t.unsavedBadge
+                      : language === 'id'
+                        ? 'Grid Unsaved'
+                        : 'Grid Unsaved'}
+                  </span>
+                )}
               </button>
             </ToolbarHoverTip>
           )}

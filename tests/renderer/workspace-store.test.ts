@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorkspaceStore } from '../../src/renderer/src/store/workspace-store';
+import {
+  createWorkspaceStore,
+  hasUnsavedTabChanges,
+} from '../../src/renderer/src/store/workspace-store';
 import type { DbVoltApi, QueryExecutionRequest } from '../../src/shared/types';
 
 function createMockApi(): {
@@ -483,6 +486,31 @@ describe('workspace-store', () => {
     await store.getState().deleteSavedQuery(saved!.id);
     expect(store.getState().savedQueries).toHaveLength(0);
     expect(store.getState().tabs.find((t) => t.id === reopenedId)?.savedQueryId).toBeNull();
+  });
+
+  it('clears isDirty and hasUnsavedTabChanges when saving a Vault tab by explicit tabId or with stale connectionId', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const vaultTabId = store.getState().openNewTab({
+      title: 'Work With Orion',
+      connectionId: 'deleted-conn-999',
+      database: 'orion2602',
+      sql: 'SELECT 1;',
+    });
+    await store.getState().triggerPrimarySave(vaultTabId);
+    const saved = await store.getState().confirmSaveToVault({ title: 'Work With Orion' });
+    expect(saved?.connectionId).toBeNull();
+
+    store.getState().updateTabSql(vaultTabId, 'SELECT 2;');
+    const secondTabId = store.getState().openNewTab({ sql: 'SELECT 3;' });
+    expect(store.getState().activeTabId).toBe(secondTabId);
+
+    // Save the non-active Vault tab explicitly (e.g. from split pane Unsaved badge)
+    await store.getState().triggerPrimarySave(vaultTabId);
+    const updatedTab = store.getState().tabs.find((t) => t.id === vaultTabId)!;
+    expect(updatedTab.isDirty).toBe(false);
+    expect(hasUnsavedTabChanges(updatedTab)).toBe(false);
   });
 
   it('does not auto-open Record Inspector on grid row click unless openDrawer is explicitly requested', async () => {

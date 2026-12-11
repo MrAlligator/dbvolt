@@ -510,7 +510,7 @@ export interface WorkspaceState {
 
   openSqlFromDisk(): Promise<void>;
   saveActiveSqlToDisk(saveAs?: boolean): Promise<void>;
-  triggerPrimarySave(): Promise<void>;
+  triggerPrimarySave(targetTabId?: string): Promise<void>;
   openSaveToVaultModal(tabId?: string): void;
   openEditVaultItemModal(item: SavedQueryItem): void;
   closeVaultSaveModal(): void;
@@ -3377,10 +3377,16 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       persistDrafts(nextTabs, true);
     },
 
-    async triggerPrimarySave(): Promise<void> {
+    async triggerPrimarySave(targetTabId?: string): Promise<void> {
       const state = get();
-      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      const resolvedTabId = targetTabId ?? state.activeTabId;
+      const tab = state.tabs.find((t) => t.id === resolvedTabId);
       if (!tab || (tab.tabType && tab.tabType !== 'query')) return;
+
+      const safeConnectionId =
+        tab.connectionId && state.connections.some((c) => c.id === tab.connectionId)
+          ? tab.connectionId
+          : null;
 
       // 1. If already saved in DBVolt's internal Query Vault -> instant silent update!
       if (tab.savedQueryId) {
@@ -3390,7 +3396,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           title: existing?.title ?? tab.title.replace(/\.sql$/i, ''),
           collection: existing?.collection,
           sql: tab.sql,
-          connectionId: tab.connectionId,
+          connectionId: safeConnectionId,
           database: tab.database,
           pinned: existing?.pinned,
         });
@@ -3411,6 +3417,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
       // 2. If opened from an external disk .sql file -> update that file in place
       if (tab.filePath) {
+        if (tab.id !== state.activeTabId) {
+          set({ activeTabId: tab.id });
+        }
         await get().saveActiveSqlToDisk(false);
         return;
       }
@@ -3475,12 +3484,16 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       if (tabId) {
         const tab = state.tabs.find((t) => t.id === tabId);
         if (!tab) return null;
+        const safeConnectionId =
+          tab.connectionId && state.connections.some((c) => c.id === tab.connectionId)
+            ? tab.connectionId
+            : null;
         const saved = await saveVaultQueryWithFallback(getApi(), {
           id: editingItem?.id ?? tab.savedQueryId ?? undefined,
           title: cleanTitle,
           collection: args.collection?.trim() || undefined,
           sql: tab.sql,
-          connectionId: tab.connectionId,
+          connectionId: safeConnectionId,
           database: tab.database,
           pinned: editingItem?.pinned,
         });
