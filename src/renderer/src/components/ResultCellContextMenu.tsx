@@ -16,7 +16,7 @@ import {
 import type { CellValue } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
 
-export type RowCopyFormat = 'json' | 'csv' | 'sql' | 'markdown';
+export type RowCopyFormat = 'json' | 'csv' | 'sql' | 'sql_update' | 'markdown';
 
 export interface ResultCellContextMenuProps {
   open: boolean;
@@ -288,6 +288,7 @@ export function ResultCellContextMenu({
                 ['json', 'JSON Object'],
                 ['csv', 'CSV Line'],
                 ['sql', 'SQL INSERT'],
+                ['sql_update', 'SQL UPDATE'],
                 ['markdown', 'Markdown'],
               ] as const
             ).map(([fmt, label]) => (

@@ -36,6 +36,7 @@ import {
   formatResultSetJson,
   formatResultSetMarkdown,
   formatResultSetSqlInsert,
+  formatResultSetSqlUpdate,
   sliceResultSetByRowRange,
 } from '../../../shared/export-formatters';
 import {
@@ -2903,14 +2904,16 @@ export function SmartResultGrid({
             void navigator.clipboard.writeText(inClause).catch(() => undefined);
           }}
           onCopyRowAs={(format: RowCopyFormat) => {
+            const targetOrigRowIndices =
+              selectionBounds && selectionBounds.maxRow > selectionBounds.minRow
+                ? filteredRowIndices.slice(selectionBounds.minRow, selectionBounds.maxRow + 1)
+                : [cellCtxMenu.origRowIdx];
             const singleRowSet: BatchResultSet = {
               index: 0,
               columns: orderedVisibleColIndices.map((i) => enrichedColumns[i]),
-              rows: [
-                orderedVisibleColIndices.map(
-                  (i) => getEffectiveCellValue(cellCtxMenu.origRowIdx, i).val
-                ),
-              ],
+              rows: targetOrigRowIndices.map((rIdx) =>
+                orderedVisibleColIndices.map((i) => getEffectiveCellValue(rIdx, i).val)
+              ),
               sourceTable: activeTarget
                 ? { schema: activeTarget.schema, table: activeTarget.table }
                 : resultSet.sourceTable,
@@ -2924,7 +2927,12 @@ export function SmartResultGrid({
                   ? formatResultSetCsv(singleRowSet)
                   : format === 'sql'
                     ? formatResultSetSqlInsert(singleRowSet, { dialect })
-                    : formatResultSetMarkdown(singleRowSet);
+                    : format === 'sql_update'
+                      ? formatResultSetSqlUpdate(singleRowSet, {
+                          dialect,
+                          primaryKeyColumns: effectiveKeyDbCols,
+                        })
+                      : formatResultSetMarkdown(singleRowSet);
             void navigator.clipboard.writeText(text).catch(() => undefined);
           }}
           onFilterEquals={() => {

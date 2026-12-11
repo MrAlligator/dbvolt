@@ -5,6 +5,7 @@ import {
   formatResultSetJson,
   formatResultSetMarkdown,
   formatResultSetSqlInsert,
+  formatResultSetSqlUpdate,
   sliceResultSetByRowRange,
 } from '../../src/shared/export-formatters';
 import { isMutatingSqlStatement } from '../../src/renderer/src/components/MultiDbRunPopover';
@@ -118,5 +119,34 @@ describe('export-formatters', () => {
 
     const reversed = sliceResultSetByRowRange(sampleResult, 1, 0);
     expect(reversed.rows).toHaveLength(2);
+  });
+
+  it('formats SQL UPDATE statements defaulting WHERE to primary key columns', () => {
+    const pkSet: BatchResultSet = {
+      index: 0,
+      columns: [
+        { name: 'tenant_id', dataType: 'int', isPrimaryKey: true },
+        { name: 'user_id', dataType: 'int', isPrimaryKey: true },
+        { name: 'name', dataType: 'nvarchar' },
+        { name: 'active', dataType: 'bit' },
+      ],
+      rows: [
+        [10, 1, "O'Reilly", true],
+        [10, 2, null, false],
+      ],
+      truncated: false,
+      elapsedMs: 2,
+    };
+
+    const sql = formatResultSetSqlUpdate(pkSet, {
+      dialect: 'mssql',
+      tableName: 'dbo.users',
+    });
+    expect(sql).toBe(
+      [
+        "UPDATE [dbo].[users] SET [name] = 'O''Reilly', [active] = 1 WHERE [tenant_id] = 10 AND [user_id] = 1;",
+        'UPDATE [dbo].[users] SET [name] = NULL, [active] = 0 WHERE [tenant_id] = 10 AND [user_id] = 2;',
+      ].join('\n')
+    );
   });
 });

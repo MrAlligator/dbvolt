@@ -30,7 +30,10 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { formatResultSetSqlInsert } from '../../../shared/export-formatters';
+import {
+  formatResultSetSqlInsert,
+  formatResultSetSqlUpdate,
+} from '../../../shared/export-formatters';
 import {
   formatSqlInClause,
   parseClipboardGridValues,
@@ -1936,6 +1939,54 @@ export function ObjectDataGrid({
             >
               <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
               <span className="truncate">{t.rowCtxCopyRowInsert}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetRowIndices =
+                  cellSelBounds && cellSelBounds.maxRow > cellSelBounds.minRow
+                    ? Array.from(
+                        { length: cellSelBounds.maxRow - cellSelBounds.minRow + 1 },
+                        (_, idx) => cellSelBounds.minRow + idx
+                      )
+                    : [rowCtxMenu.rIdx];
+                const effectiveRows = targetRowIndices.map((rIdx) => {
+                  const row = rows[rIdx] ?? [];
+                  const rowPatch = cellEdits[rIdx] ?? {};
+                  return columns.map((c, idx) =>
+                    Object.prototype.hasOwnProperty.call(rowPatch, c.name)
+                      ? rowPatch[c.name]
+                      : (row[idx] ?? null)
+                  );
+                });
+                const sql = formatResultSetSqlUpdate(
+                  {
+                    index: 0,
+                    columns,
+                    rows: effectiveRows,
+                    truncated: false,
+                    elapsedMs: 0,
+                    sourceTable: { schema: target.schema, table: target.name },
+                  },
+                  {
+                    dialect: connection.dialect,
+                    tableName:
+                      connection.dialect === 'sqlite'
+                        ? target.name
+                        : `${target.schema}.${target.name}`,
+                  }
+                );
+                void navigator.clipboard.writeText(sql).catch(() => undefined);
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+              <span className="truncate">
+                {language === 'id' ? 'Salin sebagai SQL UPDATE' : 'Copy as SQL UPDATE'}
+              </span>
             </button>
 
             <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />

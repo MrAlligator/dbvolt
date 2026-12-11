@@ -198,6 +198,73 @@ export function formatResultSetSqlInsert(
   return blocks.join('\n\n');
 }
 
+export function formatResultSetSqlUpdate(
+  result: BatchResultSet,
+  opts?: { dialect?: DbDialect; tableName?: string; primaryKeyColumns?: string[] }
+): string {
+  const dialect: DbDialect = opts?.dialect ?? 'mssql';
+  const rawTable =
+    opts?.tableName ||
+    (result.sourceTable
+      ? `${result.sourceTable.schema}.${result.sourceTable.table}`
+      : 'exported_rows');
+  const targetTable = quoteTablePath(dialect, rawTable);
+
+  if (result.rows.length === 0 || result.columns.length === 0) {
+    return `-- 0 rows to update in ${targetTable}`;
+  }
+
+  const explicitPkSet = new Set(
+    (opts?.primaryKeyColumns ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean)
+  );
+  let pkIndices = result.columns
+    .map((c, idx) =>
+      c.isPrimaryKey || explicitPkSet.has(c.name.trim().toLowerCase()) ? idx : -1
+    )
+    .filter((idx) => idx >= 0);
+
+  let usedFallbackKey = false;
+  if (pkIndices.length === 0) {
+    pkIndices = [0];
+    usedFallbackKey = true;
+  }
+
+  const pkSet = new Set(pkIndices);
+  const nonPkIndices = result.columns
+    .map((_, idx) => idx)
+    .filter((idx) => !pkSet.has(idx));
+  const setIndices = nonPkIndices.length > 0 ? nonPkIndices : pkIndices;
+
+  const statements = result.rows.map((row) => {
+    const setPart = setIndices
+      .map(
+        (idx) =>
+          `${quoteSqlIdent(dialect, result.columns[idx].name)} = ${formatSqlValueLiteral(
+            row[idx] ?? null,
+            dialect
+          )}`
+      )
+      .join(', ');
+
+    const wherePart = pkIndices
+      .map((idx) => {
+        const col = quoteSqlIdent(dialect, result.columns[idx].name);
+        const val = row[idx] ?? null;
+        return val === null || val === undefined
+          ? `${col} IS NULL`
+          : `${col} = ${formatSqlValueLiteral(val, dialect)}`;
+      })
+      .join(' AND ');
+
+    return `UPDATE ${targetTable} SET ${setPart} WHERE ${wherePart};`;
+  });
+
+  if (usedFallbackKey) {
+    return `-- No Primary Key metadata; defaulting WHERE to ${result.columns[0].name}\n${statements.join('\n')}`;
+  }
+  return statements.join('\n');
+}
+
 function escapeMdCell(val: CellValue): string {
   if (val === null || val === undefined) return 'NULL';
   return String(val).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
