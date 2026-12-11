@@ -42,6 +42,11 @@ const VisualQueryBuilderModal = lazy(() =>
     default: m.VisualQueryBuilderModal,
   }))
 );
+const DataTransferModal = lazy(() =>
+  import('./components/DataTransferModal').then((m) => ({
+    default: m.DataTransferModal,
+  }))
+);
 const ForeignKeyPopover = lazy(() =>
   import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
 );
@@ -79,6 +84,7 @@ export function App(): React.JSX.Element {
   const schemaSyncOpen = useWorkspaceStore((s) => s.schemaSyncModal.open);
   const dataDictionaryOpen = useWorkspaceStore((s) => s.dataDictionaryModal.open);
   const visualQueryBuilderOpen = useWorkspaceStore((s) => s.visualQueryBuilderModal.open);
+  const dataTransferOpen = useWorkspaceStore((s) => s.dataTransferModal.open);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -485,6 +491,7 @@ export function App(): React.JSX.Element {
         {schemaSyncOpen && <SchemaSyncModal />}
         {dataDictionaryOpen && <DataDictionaryModal />}
         {visualQueryBuilderOpen && <VisualQueryBuilderModal />}
+        {dataTransferOpen && <DataTransferModal />}
         {hasFkPeek && <ForeignKeyPopover />}
       </Suspense>
     </div>

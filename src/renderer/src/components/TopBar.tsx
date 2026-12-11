@@ -16,6 +16,7 @@ import {
   Minus,
   Moon,
   MoreHorizontal,
+  Repeat,
   Save,
   Settings,
   Sparkles,
@@ -74,6 +75,7 @@ export function TopBar(): React.JSX.Element {
   const openSchemaSyncModal = useWorkspaceStore((s) => s.openSchemaSyncModal);
   const openDataDictionaryModal = useWorkspaceStore((s) => s.openDataDictionaryModal);
   const openVisualQueryBuilderModal = useWorkspaceStore((s) => s.openVisualQueryBuilderModal);
+  const openDataTransferModal = useWorkspaceStore((s) => s.openDataTransferModal);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -483,6 +485,17 @@ export function TopBar(): React.JSX.Element {
             style={{ color: 'var(--text-secondary)' }}
           >
             <Workflow className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openDataTransferModal()}
+            aria-label="Data Transfer & Sync"
+            title={language === 'id' ? 'Data Transfer & Sinkronisasi' : 'Data Transfer & Sync'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Repeat className="h-3.5 w-3.5" />
           </button>
 
           <button
