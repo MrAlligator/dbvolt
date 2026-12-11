@@ -1127,8 +1127,14 @@ export function SettingsModal(): React.JSX.Element | null {
                     type="button"
                     disabled={updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'}
                     onClick={() => void window.dbvolt?.updater?.check().then((s) => setUpdateStatus(s))}
+                    title={updateStatus?.message}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                    style={{ color: 'var(--text-secondary)' }}
+                    style={{
+                      color:
+                        updateStatus?.state === 'error'
+                          ? '#f87171'
+                          : 'var(--text-secondary)',
+                    }}
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${updateStatus?.state === 'checking' ? 'animate-spin' : ''}`}
@@ -1138,19 +1144,27 @@ export function SettingsModal(): React.JSX.Element | null {
                         ? language === 'id'
                           ? 'Memeriksa...'
                           : 'Checking...'
-                        : updateStatus?.state === 'downloading'
-                          ? `${language === 'id' ? 'Mengunduh' : 'Downloading'} ${updateStatus.progressPercent ?? 0}%`
-                          : updateStatus?.state === 'not-available'
-                            ? language === 'id'
-                              ? 'Sudah versi terbaru'
-                              : 'Up to date'
-                            : updateStatus?.state === 'dev'
+                        : updateStatus?.state === 'available'
+                          ? language === 'id'
+                            ? `Update v${updateStatus.availableVersion ?? ''} ditemukan...`
+                            : `Found v${updateStatus.availableVersion ?? ''}...`
+                          : updateStatus?.state === 'downloading'
+                            ? `${language === 'id' ? 'Mengunduh' : 'Downloading'} ${updateStatus.progressPercent ?? 0}%`
+                            : updateStatus?.state === 'not-available'
                               ? language === 'id'
-                                ? 'Mode Dev (update nonaktif)'
-                                : 'Dev mode'
-                              : language === 'id'
-                                ? 'Cek Update'
-                                : 'Check for Updates'}
+                                ? 'Sudah versi terbaru'
+                                : 'Up to date'
+                              : updateStatus?.state === 'dev'
+                                ? language === 'id'
+                                  ? 'Mode Dev (update nonaktif)'
+                                  : 'Dev mode'
+                                : updateStatus?.state === 'error'
+                                  ? language === 'id'
+                                    ? 'Gagal cek update (hover untuk detail)'
+                                    : 'Update check failed (hover for details)'
+                                  : language === 'id'
+                                    ? 'Cek Update'
+                                    : 'Check for Updates'}
                     </span>
                   </button>
                 )}

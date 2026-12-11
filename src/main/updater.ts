@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, ipcMain, type BrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
@@ -12,10 +12,14 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   initialized = true;
 
   const currentVersion = app.getVersion();
-  const updaterReady =
+  const appUpdatePath = join(process.resourcesPath, 'app-update.yml');
+  const hasAppUpdateFile =
     app.isPackaged &&
     !process.env['ELECTRON_RENDERER_URL'] &&
-    existsSync(join(process.resourcesPath, 'app-update.yml'));
+    existsSync(appUpdatePath);
+  const hasPublishConfig =
+    hasAppUpdateFile && /provider\s*:/i.test(readFileSync(appUpdatePath, 'utf8'));
+  const updaterReady = hasAppUpdateFile && hasPublishConfig;
 
   let status: AppUpdateStatus = {
     state: updaterReady ? 'idle' : 'dev',
@@ -33,7 +37,7 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(IPC_CHANNELS.UPDATER_GET_STATE, () => status);
 
   ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK, async () => {
-    if (!updaterReady) {
+    if (!hasAppUpdateFile) {
       const devStatus: AppUpdateStatus = {
         state: 'dev',
         currentVersion,
@@ -41,6 +45,16 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
       };
       broadcast(devStatus);
       return devStatus;
+    }
+
+    if (!hasPublishConfig) {
+      const unconfiguredStatus: AppUpdateStatus = {
+        state: 'error',
+        currentVersion,
+        message: 'GitHub repository (publish owner/repo) was not configured when this installer was built.',
+      };
+      broadcast(unconfiguredStatus);
+      return unconfiguredStatus;
     }
 
     try {
