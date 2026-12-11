@@ -10,10 +10,13 @@ import {
   FileCode2,
   FilePlus2,
   FileText,
+  History,
   Loader2,
   Maximize2,
   Minimize2,
+  Plus,
   RefreshCw,
+  Search,
   Send,
   Settings2,
   Sparkles,
@@ -27,10 +30,14 @@ import {
   AI_SKILL_OPTIONS,
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
+  deriveAiSessionTitle,
   extractMentionedTargets,
   findMentionQueryAtCursor,
   splitAiResponseSegments,
+  upsertAiChatSession,
   type AiChatMessage,
+  type AiChatSession,
+  type AiChatSessionEntry,
   type AiModelOption,
   type AiProviderKind,
   type AiSettingsConfig,
@@ -39,15 +46,43 @@ import {
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 
-interface ThreadEntry extends AiChatMessage {
-  extractedSql?: string | null;
-}
+type ThreadEntry = AiChatSessionEntry;
 
 const AI_SIDEBAR_WIDTH_KEY = 'dbvolt.aiSidebarWidth';
+const AI_SESSIONS_STORAGE_KEY = 'dbvolt.aiChatSessions';
+const AI_ACTIVE_SESSION_KEY = 'dbvolt.aiActiveSessionId';
 const MIN_AI_WIDTH = 320;
 const MAX_AI_WIDTH = 760;
 const DEFAULT_AI_WIDTH = 380;
 const WIDE_AI_WIDTH = 560;
+
+function createAiSessionId(): string {
+  return `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadSavedAiSessions(): AiChatSession[] {
+  try {
+    const raw = localStorage.getItem(AI_SESSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is AiChatSession =>
+        Boolean(item && typeof item.id === 'string' && Array.isArray(item.messages))
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistAiSessions(sessions: AiChatSession[], activeId: string): void {
+  try {
+    localStorage.setItem(AI_SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+    localStorage.setItem(AI_ACTIVE_SESSION_KEY, activeId);
+  } catch {
+    // Ignore storage error
+  }
+}
 
 function loadSavedAiWidth(): number {
   try {
@@ -125,7 +160,29 @@ export function AiSidebarPane(): React.JSX.Element {
   const [selectedDbOverride, setSelectedDbOverride] = useState<string | null>(null);
   const [cursorOffset, setCursorOffset] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
-  const [thread, setThread] = useState<ThreadEntry[]>([]);
+  const [sessions, setSessions] = useState<AiChatSession[]>(() => loadSavedAiSessions());
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    try {
+      const savedId = localStorage.getItem(AI_ACTIVE_SESSION_KEY);
+      const list = loadSavedAiSessions();
+      if (savedId && list.some((s) => s.id === savedId)) return savedId;
+    } catch {
+      // Ignore storage error
+    }
+    return createAiSessionId();
+  });
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [thread, setThread] = useState<ThreadEntry[]>(() => {
+    try {
+      const savedId = localStorage.getItem(AI_ACTIVE_SESSION_KEY);
+      const list = loadSavedAiSessions();
+      const found = list.find((s) => s.id === savedId);
+      return found?.messages ?? [];
+    } catch {
+      return [];
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSavedAiWidth());
@@ -136,6 +193,51 @@ export function AiSidebarPane(): React.JSX.Element {
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [thread.length, loading]);
+
+  const startNewChat = (): void => {
+    const nextId = createAiSessionId();
+    setActiveSessionId(nextId);
+    setThread([]);
+    setError(null);
+    setShowHistory(false);
+    setShowSettings(false);
+    persistAiSessions(sessions, nextId);
+  };
+
+  const openHistorySession = (session: AiChatSession): void => {
+    setActiveSessionId(session.id);
+    setThread(session.messages);
+    setSkillMode(session.skill ?? 'generate');
+    if (session.database) setSelectedDbOverride(session.database);
+    setError(null);
+    setShowHistory(false);
+    setShowSettings(false);
+    persistAiSessions(sessions, session.id);
+  };
+
+  const deleteHistorySession = (sessionId: string): void => {
+    const next = sessions.filter((s) => s.id !== sessionId);
+    setSessions(next);
+    if (sessionId === activeSessionId) {
+      const nextId = createAiSessionId();
+      setActiveSessionId(nextId);
+      setThread([]);
+      persistAiSessions(next, nextId);
+    } else {
+      persistAiSessions(next, activeSessionId);
+    }
+  };
+
+  const filteredSessions = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        (s.database ?? '').toLowerCase().includes(q) ||
+        s.messages.some((m) => m.content.toLowerCase().includes(q))
+    );
+  }, [sessions, historyQuery]);
 
   const startResize = (e: React.MouseEvent): void => {
     e.preventDefault();
@@ -392,10 +494,24 @@ export function AiSidebarPane(): React.JSX.Element {
         currentSql: effectiveSqlForAi,
         errorMessage: lastError ?? undefined,
       });
-      setThread((prev) => [
-        ...prev,
+      const completedThread: ThreadEntry[] = [
+        ...nextThread,
         { role: 'assistant', content: res.reply, extractedSql: res.extractedSql },
-      ]);
+      ];
+      setThread(completedThread);
+      const savedSession: AiChatSession = {
+        id: activeSessionId,
+        title: deriveAiSessionTitle(completedThread),
+        skill: skillMode,
+        database: activeTargetDb,
+        updatedAt: Date.now(),
+        messages: completedThread,
+      };
+      setSessions((prev) => {
+        const nextList = upsertAiChatSession(prev, savedSession);
+        persistAiSessions(nextList, activeSessionId);
+        return nextList;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -450,6 +566,32 @@ export function AiSidebarPane(): React.JSX.Element {
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
+            onClick={startNewChat}
+            title={language === 'id' ? 'Chat AI baru' : 'New AI chat'}
+            aria-label="New AI chat"
+            className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowSettings(false);
+              setShowHistory((v) => !v);
+            }}
+            title={language === 'id' ? 'Riwayat Chat AI' : 'AI Chat History'}
+            aria-label="AI Chat History"
+            className="relative flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: showHistory && !showSettings ? 'var(--accent-soft)' : undefined,
+              color: showHistory && !showSettings ? 'var(--accent-text)' : 'var(--text-muted)',
+            }}
+          >
+            <History className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={toggleWideWidth}
             title={
               sidebarWidth >= 480
@@ -470,20 +612,12 @@ export function AiSidebarPane(): React.JSX.Element {
               <Maximize2 className="h-3.5 w-3.5" />
             )}
           </button>
-          {thread.length > 0 && !showSettings && (
-            <button
-              type="button"
-              onClick={() => setThread([])}
-              title={language === 'id' ? 'Bersihkan chat' : 'Clear chat'}
-              className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
           <button
             type="button"
-            onClick={() => setShowSettings((v) => !v)}
+            onClick={() => {
+              setShowHistory(false);
+              setShowSettings((v) => !v);
+            }}
             title={t.aiConfigureBtn}
             aria-label={t.aiConfigureBtn}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
@@ -691,6 +825,123 @@ export function AiSidebarPane(): React.JSX.Element {
               {savedFlash && <Check className="h-3.5 w-3.5" />}
               <span>{savedFlash ? t.aiSavedToast : t.aiSaveConfigBtn}</span>
             </button>
+          </div>
+        </div>
+      ) : showHistory ? (
+        <div className="flex min-h-0 flex-1 flex-col text-xs">
+          <div
+            className="flex items-center justify-between gap-2 border-b px-3 py-2"
+            style={{
+              backgroundColor: 'var(--bg-tabstrip)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <span className="font-semibold">
+              {language === 'id' ? 'Riwayat Chat AI' : 'AI Chat History'} ({sessions.length})
+            </span>
+            {sessions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextId = createAiSessionId();
+                  setSessions([]);
+                  setActiveSessionId(nextId);
+                  setThread([]);
+                  persistAiSessions([], nextId);
+                }}
+                className="rounded px-2 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--status-err)' }}
+              >
+                {language === 'id' ? 'Hapus Semua' : 'Clear All'}
+              </button>
+            )}
+          </div>
+
+          <div className="border-b px-3 py-2" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div
+              className="flex items-center gap-1.5 rounded-lg px-2 py-1"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.target.value)}
+                placeholder={language === 'id' ? 'Cari riwayat chat...' : 'Search chat history...'}
+                className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+            {filteredSessions.length === 0 ? (
+              <div className="py-10 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {language === 'id' ? 'Belum ada riwayat chat AI.' : 'No AI chat history yet.'}
+              </div>
+            ) : (
+              filteredSessions.map((sess) => {
+                const isCurrent = sess.id === activeSessionId;
+                const skillOpt = AI_SKILL_OPTIONS.find((s) => s.id === sess.skill);
+                return (
+                  <div
+                    key={sess.id}
+                    className="group flex items-start justify-between gap-2 rounded-xl p-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: isCurrent ? 'var(--accent-soft)' : 'var(--bg-control)',
+                      border: `1px solid ${
+                        isCurrent ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                      }`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openHistorySession(sess)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div
+                        className="truncate text-[11.5px] font-medium"
+                        style={{ color: isCurrent ? 'var(--accent-text)' : 'var(--text-primary)' }}
+                      >
+                        {sess.title}
+                      </div>
+                      <div
+                        className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {skillOpt && (
+                          <span className="rounded bg-black/20 px-1.5 py-0.2">
+                            {language === 'id' ? skillOpt.labelId : skillOpt.labelEn}
+                          </span>
+                        )}
+                        {sess.database && (
+                          <span className="font-mono">{sess.database}</span>
+                        )}
+                        <span>
+                          · {sess.messages.length} msg ·{' '}
+                          {new Date(sess.updatedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteHistorySession(sess.id)}
+                      title={language === 'id' ? 'Hapus riwayat' : 'Delete session'}
+                      className="shrink-0 rounded p-1 opacity-60 transition-opacity hover:bg-black/20 hover:opacity-100"
+                      style={{ color: 'var(--status-err)' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       ) : (

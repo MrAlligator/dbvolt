@@ -3,11 +3,13 @@ import {
   buildAiSkillInstruction,
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
+  deriveAiSessionTitle,
   extractMentionedTargets,
   extractSqlFromAiResponse,
   findMentionQueryAtCursor,
   normalizeAiBaseUrl,
   splitAiResponseSegments,
+  upsertAiChatSession,
 } from '../../src/shared/ai-assistant';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
 
@@ -115,5 +117,32 @@ describe('ai-assistant helpers', () => {
       { kind: 'sql', lang: 'SQL', code: 'SELECT * FROM dbo.users;' },
       { kind: 'text', text: 'Gunakan indeks pada `role_id` untuk performa lebih baik.' },
     ]);
+  });
+
+  it('derives AI chat session titles and upserts most recent sessions', () => {
+    expect(
+      deriveAiSessionTitle([
+        { role: 'user', content: '  Buatkan query join\n@dbo.users dan @dbo.user_role  ' },
+      ])
+    ).toBe('Buatkan query join @dbo.users dan @dbo.user_role');
+
+    const older = {
+      id: 's1',
+      title: 'Old',
+      skill: 'generate' as const,
+      database: 'db1',
+      updatedAt: 100,
+      messages: [],
+    };
+    const newer = {
+      id: 's2',
+      title: 'New',
+      skill: 'explain' as const,
+      database: 'db2',
+      updatedAt: 200,
+      messages: [],
+    };
+    const updated = upsertAiChatSession([older], newer);
+    expect(updated.map((s) => s.id)).toEqual(['s2', 's1']);
   });
 });

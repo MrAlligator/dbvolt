@@ -271,3 +271,34 @@ export function splitAiResponseSegments(content: string): AiResponseSegment[] {
   }
   return segments;
 }
+
+export interface AiChatSessionEntry extends AiChatMessage {
+  extractedSql?: string | null;
+}
+
+export interface AiChatSession {
+  id: string;
+  title: string;
+  skill: AiSkillMode;
+  database: string | null;
+  updatedAt: number;
+  messages: AiChatSessionEntry[];
+}
+
+export function deriveAiSessionTitle(messages: AiChatMessage[]): string {
+  const firstUser = messages.find((m) => m.role === 'user')?.content ?? '';
+  const singleLine = firstUser.replace(/\s+/g, ' ').trim();
+  if (!singleLine) return 'New AI Chat';
+  return singleLine.length > 48 ? `${singleLine.slice(0, 47).trimEnd()}...` : singleLine;
+}
+
+export function upsertAiChatSession(
+  sessions: AiChatSession[],
+  session: AiChatSession,
+  maxSessions = 40
+): AiChatSession[] {
+  const filtered = sessions.filter((s) => s.id !== session.id);
+  return [session, ...filtered]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, maxSessions);
+}
