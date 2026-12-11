@@ -11,6 +11,7 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  GitCompareArrows,
   Minus,
   Moon,
   MoreHorizontal,
@@ -68,6 +69,7 @@ export function TopBar(): React.JSX.Element {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const openSchemaSyncModal = useWorkspaceStore((s) => s.openSchemaSyncModal);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -446,6 +448,17 @@ export function TopBar(): React.JSX.Element {
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
+          <button
+            type="button"
+            onClick={() => openSchemaSyncModal()}
+            aria-label={language === 'id' ? 'Sinkronisasi Struktur (Schema Sync)' : 'Structure Synchronization'}
+            title={language === 'id' ? 'Sinkronisasi Struktur (Schema Sync)' : 'Structure Synchronization'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <GitCompareArrows className="h-3.5 w-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={toggleAiSidebar}

@@ -31,6 +31,9 @@ const VaultSaveModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const SchemaSyncModal = lazy(() =>
+  import('./components/SchemaSyncModal').then((m) => ({ default: m.SchemaSyncModal }))
+);
 const ForeignKeyPopover = lazy(() =>
   import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
 );
@@ -65,6 +68,7 @@ export function App(): React.JSX.Element {
   const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
   const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
+  const schemaSyncOpen = useWorkspaceStore((s) => s.schemaSyncModal.open);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -468,6 +472,7 @@ export function App(): React.JSX.Element {
         {connectionModalOpen && <ConnectionModal />}
         {vaultSaveModalOpen && <VaultSaveModal />}
         {settingsOpen && <SettingsModal />}
+        {schemaSyncOpen && <SchemaSyncModal />}
         {hasFkPeek && <ForeignKeyPopover />}
       </Suspense>
     </div>
