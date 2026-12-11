@@ -92,6 +92,8 @@ export function pickPreferredDatabaseForConnection(
 
 export type SidebarMode = 'explorer' | 'vault';
 
+export type EditorGroupId = 'left' | 'right';
+
 export type ObjectDetailSection = 'data' | 'structure' | 'ddl' | 'columns' | 'definition';
 
 export interface ObjectTabTarget {
@@ -130,6 +132,7 @@ export interface QueryResultTabItem {
 
 export interface WorkspaceTab {
   id: string;
+  groupId?: EditorGroupId;
   tabType?: 'query' | 'object' | 'diagnostic';
   objectTarget?: ObjectTabTarget;
   diagnosticTarget?: DiagnosticTabTarget;
@@ -236,6 +239,11 @@ export interface WorkspaceState {
 
   tabs: WorkspaceTab[];
   activeTabId: string | null;
+  splitGroupOpen: boolean;
+  activeGroupId: EditorGroupId;
+  activeTabByGroup: Record<EditorGroupId, string | null>;
+  groupSplitRatio: number;
+  resultsMaximizedByGroup: Record<EditorGroupId, boolean>;
   pendingTxCloseTabId: string | null;
   pendingUnsavedCloseTabId: string | null;
   pendingCloseAfterVaultSaveTabId: string | null;
@@ -309,7 +317,7 @@ export interface WorkspaceState {
   openNewTab(
     init?: Partial<
       Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId'>
-    >
+    > & { groupId?: EditorGroupId }
   ): string;
   openObjectTab(
     target: Omit<ObjectTabTarget, 'activeSection'> & { activeSection?: ObjectDetailSection }
@@ -323,6 +331,12 @@ export interface WorkspaceState {
   setObjectTabSection(tabId: string, section: ObjectDetailSection): void;
   setObjectTabDirty(tabId: string, isDirty: boolean): void;
   setActiveTab(tabId: string): void;
+  setActiveGroup(groupId: EditorGroupId): void;
+  setGroupSplitRatio(ratio: number): void;
+  splitEditorRight(sourceTabId?: string): void;
+  moveTabToGroup(tabId: string, targetGroupId: EditorGroupId): void;
+  duplicateQueryTabToRight(tabId: string): void;
+  closeSplitGroup(): void;
   updateTabSql(tabId: string, sql: string): void;
   updateTabSelection(
     tabId: string,
@@ -343,7 +357,7 @@ export interface WorkspaceState {
   setActiveResultTab(tabId: string, resultTabId: string): void;
   togglePinResultTab(tabId: string, resultTabId: string): void;
   closeResultTab(tabId: string, resultTabId: string): void;
-  toggleResultsMaximized(): void;
+  toggleResultsMaximized(groupId?: EditorGroupId): void;
   patchTabResultSet(
     tabId: string,
     resultTabId: string | null,
@@ -360,6 +374,17 @@ export interface WorkspaceState {
     overrideSql?: string;
     overrideTitle?: string;
   }): Promise<void>;
+  runTabQuery(
+    tabId: string,
+    opts?: {
+      mode?: 'smart' | 'all';
+      explicitRange?: { from: number; to: number };
+      cursorOffset?: number;
+      inNewResultTab?: boolean;
+      overrideSql?: string;
+      overrideTitle?: string;
+    }
+  ): Promise<void>;
   reRunResultTab(tabId: string, resultTabId?: string | null): Promise<void>;
   runMultiTargetQuery(opts: {
     targets: MultiDbTargetSpec[];
@@ -368,6 +393,16 @@ export interface WorkspaceState {
     cursorOffset?: number;
     overrideSql?: string;
   }): Promise<void>;
+  runMultiTargetQueryForTab(
+    tabId: string,
+    opts: {
+      targets: MultiDbTargetSpec[];
+      mode?: 'smart' | 'all';
+      explicitRange?: { from: number; to: number };
+      cursorOffset?: number;
+      overrideSql?: string;
+    }
+  ): Promise<void>;
   cancelActiveQuery(): Promise<void>;
   closeTab(
     tabId: string,
@@ -466,7 +501,7 @@ function createBlankTab(
   init?: Partial<
     Pick<
       WorkspaceTab,
-      'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId' | 'rowLimit'
+      'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId' | 'rowLimit' | 'groupId'
     >
   >,
   indexHint = 1,
@@ -480,6 +515,7 @@ function createBlankTab(
 
   return {
     id: nextTabId(),
+    groupId: init?.groupId ?? 'left',
     tabType: 'query',
     title: init?.title ?? `Query ${indexHint}`,
     connectionId: connId,
@@ -598,6 +634,95 @@ function applyDocumentFontScale(scale: UiFontScale): void {
   }
 }
 
+function reconcileGroups(
+  rawTabs: WorkspaceTab[],
+  prev: {
+    activeGroupId: EditorGroupId;
+    activeTabByGroup: Record<EditorGroupId, string | null>;
+    resultsMaximizedByGroup: Record<EditorGroupId, boolean>;
+  },
+  opts?: {
+    preferredGroupId?: EditorGroupId;
+    preferredTabId?: string | null;
+    keepEmptyRightOpen?: boolean;
+  }
+): {
+  tabs: WorkspaceTab[];
+  splitGroupOpen: boolean;
+  activeGroupId: EditorGroupId;
+  activeTabByGroup: Record<EditorGroupId, string | null>;
+  activeTabId: string | null;
+  resultsMaximizedByGroup: Record<EditorGroupId, boolean>;
+  resultsMaximized: boolean;
+} {
+  let tabs = rawTabs.map((t) => ({ ...t, groupId: (t.groupId ?? 'left') as EditorGroupId }));
+  let leftTabs = tabs.filter((t) => t.groupId === 'left');
+  let rightTabs = tabs.filter((t) => t.groupId === 'right');
+
+  // Never leave left group empty while right group holds tabs
+  if (leftTabs.length === 0 && rightTabs.length > 0) {
+    tabs = tabs.map((t) => ({ ...t, groupId: 'left' as EditorGroupId }));
+    leftTabs = tabs;
+    rightTabs = [];
+  }
+
+  const splitGroupOpen =
+    rightTabs.length > 0 || Boolean(opts?.keepEmptyRightOpen && leftTabs.length > 0);
+  const activeGroupId: EditorGroupId = splitGroupOpen
+    ? opts?.preferredGroupId ?? prev.activeGroupId
+    : 'left';
+
+  const pickActiveFor = (
+    groupTabs: WorkspaceTab[],
+    prevId: string | null,
+    preferredId?: string | null
+  ): string | null => {
+    if (preferredId && groupTabs.some((t) => t.id === preferredId)) {
+      return preferredId;
+    }
+    if (prevId && groupTabs.some((t) => t.id === prevId)) {
+      return prevId;
+    }
+    return groupTabs[groupTabs.length - 1]?.id ?? null;
+  };
+
+  const leftActive = pickActiveFor(
+    leftTabs,
+    prev.activeTabByGroup.left,
+    opts?.preferredGroupId === 'left' || !opts?.preferredGroupId ? opts?.preferredTabId : undefined
+  );
+  const rightActive = splitGroupOpen
+    ? pickActiveFor(
+        rightTabs,
+        prev.activeTabByGroup.right,
+        opts?.preferredGroupId === 'right' || !opts?.preferredGroupId
+          ? opts?.preferredTabId
+          : undefined
+      )
+    : null;
+
+  const activeTabByGroup: Record<EditorGroupId, string | null> = {
+    left: leftActive,
+    right: rightActive,
+  };
+  const resultsMaximizedByGroup: Record<EditorGroupId, boolean> = splitGroupOpen
+    ? prev.resultsMaximizedByGroup
+    : { left: prev.resultsMaximizedByGroup.left, right: false };
+
+  const activeTabId = activeTabByGroup[activeGroupId] ?? leftActive ?? rightActive ?? null;
+  const resultsMaximized = resultsMaximizedByGroup[activeGroupId] ?? false;
+
+  return {
+    tabs,
+    splitGroupOpen,
+    activeGroupId,
+    activeTabByGroup,
+    activeTabId,
+    resultsMaximizedByGroup,
+    resultsMaximized,
+  };
+}
+
 export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<WorkspaceState> {
   const getApi = (): DbVoltApi => {
     if (injectedApi) return injectedApi;
@@ -705,6 +830,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     tabs: [],
     activeTabId: null,
+    splitGroupOpen: false,
+    activeGroupId: 'left',
+    activeTabByGroup: { left: null, right: null },
+    groupSplitRatio: 0.5,
+    resultsMaximizedByGroup: { left: false, right: false },
     pendingTxCloseTabId: null,
     pendingUnsavedCloseTabId: null,
     pendingCloseAfterVaultSaveTabId: null,
@@ -766,12 +896,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         tabs = [];
       }
 
+      const firstId = tabs[0]?.id ?? null;
       set({
         initialized: true,
         connections,
         savedQueries,
         tabs,
-        activeTabId: tabs[0]?.id ?? null,
+        activeTabId: firstId,
+        splitGroupOpen: false,
+        activeGroupId: 'left',
+        activeTabByGroup: { left: firstId, right: null },
+        resultsMaximizedByGroup: { left: false, right: false },
+        resultsMaximized: false,
       });
     },
 
@@ -1244,10 +1380,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openNewTab(init): string {
       const state = get();
-      const active = state.tabs.find((t) => t.id === state.activeTabId);
+      const targetGroup: EditorGroupId =
+        init?.groupId ?? (state.splitGroupOpen ? state.activeGroupId : 'left');
+      const groupActiveId = state.activeTabByGroup[targetGroup] ?? state.activeTabId;
+      const active = state.tabs.find((t) => t.id === groupActiveId);
       const tab = createBlankTab(
         state.connections,
         {
+          groupId: targetGroup,
           connectionId: init?.connectionId ?? active?.connectionId ?? state.connections[0]?.id ?? null,
           database: init?.database ?? active?.database ?? state.connections[0]?.database ?? null,
           title: init?.title,
@@ -1258,9 +1398,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         state.tabs.length + 1,
         state.defaultRowLimit
       );
-      const nextTabs = [...state.tabs, tab];
-      set({ tabs: nextTabs, activeTabId: tab.id });
-      persistDrafts(nextTabs);
+      const reconciled = reconcileGroups([...state.tabs, tab], state, {
+        preferredGroupId: targetGroup,
+        preferredTabId: tab.id,
+      });
+      set(reconciled);
+      persistDrafts(reconciled.tabs);
       return tab.id;
     },
 
@@ -1296,12 +1439,19 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
                 : t
             )
           : state.tabs;
-        set({ tabs: nextTabs, activeTabId: existing.id, fkPeek: null });
+        const existingGroup: EditorGroupId = existing.groupId ?? 'left';
+        const reconciled = reconcileGroups(nextTabs, state, {
+          preferredGroupId: existingGroup,
+          preferredTabId: existing.id,
+        });
+        set({ ...reconciled, fkPeek: null });
         return existing.id;
       }
 
+      const targetGroup: EditorGroupId = state.splitGroupOpen ? state.activeGroupId : 'left';
       const tab: WorkspaceTab = {
         id: nextTabId(),
+        groupId: targetGroup,
         tabType: 'object',
         objectTarget: {
           connectionId: target.connectionId,
@@ -1326,8 +1476,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         jumpToLine: null,
       };
 
-      const nextTabs = [...state.tabs, tab];
-      set({ tabs: nextTabs, activeTabId: tab.id, fkPeek: null });
+      const reconciled = reconcileGroups([...state.tabs, tab], state, {
+        preferredGroupId: targetGroup,
+        preferredTabId: tab.id,
+      });
+      set({ ...reconciled, fkPeek: null });
       return tab.id;
     },
 
@@ -1367,12 +1520,19 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       );
 
       if (existing) {
-        set({ activeTabId: existing.id, fkPeek: null });
+        const existingGroup: EditorGroupId = existing.groupId ?? 'left';
+        const reconciled = reconcileGroups(state.tabs, state, {
+          preferredGroupId: existingGroup,
+          preferredTabId: existing.id,
+        });
+        set({ ...reconciled, fkPeek: null });
         return existing.id;
       }
 
+      const targetGroup: EditorGroupId = state.splitGroupOpen ? state.activeGroupId : 'left';
       const tab: WorkspaceTab = {
         id: nextTabId(),
+        groupId: targetGroup,
         tabType: 'diagnostic',
         diagnosticTarget: {
           connectionId: args.connectionId,
@@ -1394,13 +1554,149 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         jumpToLine: null,
       };
 
-      const nextTabs = [...state.tabs, tab];
-      set({ tabs: nextTabs, activeTabId: tab.id, fkPeek: null });
+      const reconciled = reconcileGroups([...state.tabs, tab], state, {
+        preferredGroupId: targetGroup,
+        preferredTabId: tab.id,
+      });
+      set({ ...reconciled, fkPeek: null });
       return tab.id;
     },
 
     setActiveTab(tabId: string): void {
-      set({ activeTabId: tabId, fkPeek: null });
+      const state = get();
+      const target = state.tabs.find((t) => t.id === tabId);
+      if (!target) return;
+      const targetGroup: EditorGroupId = target.groupId ?? 'left';
+      const reconciled = reconcileGroups(state.tabs, state, {
+        preferredGroupId: targetGroup,
+        preferredTabId: tabId,
+      });
+      set({ ...reconciled, fkPeek: null });
+    },
+
+    setActiveGroup(groupId: EditorGroupId): void {
+      const state = get();
+      if (!state.splitGroupOpen && groupId === 'right') return;
+      const groupTabs = state.tabs.filter((t) => (t.groupId ?? 'left') === groupId);
+      const preferredTab = state.activeTabByGroup[groupId] ?? groupTabs[0]?.id ?? null;
+      const reconciled = reconcileGroups(state.tabs, state, {
+        preferredGroupId: groupId,
+        preferredTabId: preferredTab,
+      });
+      set(reconciled);
+    },
+
+    setGroupSplitRatio(ratio: number): void {
+      set({ groupSplitRatio: Math.max(0.25, Math.min(0.75, ratio)) });
+    },
+
+    splitEditorRight(sourceTabId?: string): void {
+      const state = get();
+      const targetId = sourceTabId ?? state.activeTabId;
+      const sourceTab = targetId ? state.tabs.find((t) => t.id === targetId) ?? null : null;
+      const leftTabs = state.tabs.filter((t) => (t.groupId ?? 'left') === 'left');
+
+      // Case 1: Split not open yet and left has 2+ tabs -> move the chosen tab right cleanly
+      if (!state.splitGroupOpen && sourceTab && leftTabs.length >= 2) {
+        const nextTabs = state.tabs.map((t) =>
+          t.id === sourceTab.id ? { ...t, groupId: 'right' as EditorGroupId } : t
+        );
+        const remainingLeft = nextTabs.filter((t) => (t.groupId ?? 'left') === 'left');
+        const nextLeftActive =
+          state.activeTabByGroup.left && state.activeTabByGroup.left !== sourceTab.id
+            ? state.activeTabByGroup.left
+            : remainingLeft[remainingLeft.length - 1]?.id ?? null;
+        const reconciled = reconcileGroups(
+          nextTabs,
+          {
+            ...state,
+            activeTabByGroup: { left: nextLeftActive, right: sourceTab.id },
+          },
+          { preferredGroupId: 'right', preferredTabId: sourceTab.id }
+        );
+        set(reconciled);
+        return;
+      }
+
+      // Case 2: Split already open and sourceTab is in left & left has 2+ tabs -> move it right
+      if (
+        state.splitGroupOpen &&
+        sourceTab &&
+        (sourceTab.groupId ?? 'left') === 'left' &&
+        leftTabs.length >= 2
+      ) {
+        get().moveTabToGroup(sourceTab.id, 'right');
+        return;
+      }
+
+      // Case 3: Open a fresh companion query tab in 'right' inheriting connection/database
+      const newTab = createBlankTab(
+        state.connections,
+        {
+          groupId: 'right',
+          connectionId: sourceTab?.connectionId ?? state.connections[0]?.id ?? null,
+          database: sourceTab?.database ?? state.connections[0]?.database ?? null,
+        },
+        state.tabs.length + 1,
+        state.defaultRowLimit
+      );
+      const reconciled = reconcileGroups([...state.tabs, newTab], state, {
+        preferredGroupId: 'right',
+        preferredTabId: newTab.id,
+      });
+      set(reconciled);
+      persistDrafts(reconciled.tabs);
+    },
+
+    moveTabToGroup(tabId: string, targetGroupId: EditorGroupId): void {
+      const state = get();
+      const target = state.tabs.find((t) => t.id === tabId);
+      if (!target || (target.groupId ?? 'left') === targetGroupId) return;
+      const nextTabs = state.tabs.map((t) =>
+        t.id === tabId ? { ...t, groupId: targetGroupId } : t
+      );
+      const reconciled = reconcileGroups(nextTabs, state, {
+        preferredGroupId: targetGroupId,
+        preferredTabId: tabId,
+      });
+      set(reconciled);
+    },
+
+    duplicateQueryTabToRight(tabId: string): void {
+      const state = get();
+      const source = state.tabs.find((t) => t.id === tabId);
+      if (!source || (source.tabType && source.tabType !== 'query')) return;
+      const copyTab = createBlankTab(
+        state.connections,
+        {
+          groupId: 'right',
+          title: `${source.title.replace(/\.sql$/i, '')} (Copy)`,
+          connectionId: source.connectionId,
+          database: source.database,
+          sql: source.sql,
+          rowLimit: source.rowLimit,
+        },
+        state.tabs.length + 1,
+        state.defaultRowLimit
+      );
+      const reconciled = reconcileGroups([...state.tabs, copyTab], state, {
+        preferredGroupId: 'right',
+        preferredTabId: copyTab.id,
+      });
+      set(reconciled);
+      persistDrafts(reconciled.tabs);
+    },
+
+    closeSplitGroup(): void {
+      const state = get();
+      if (!state.splitGroupOpen) return;
+      const mergedTabs = state.tabs.map((t) => ({ ...t, groupId: 'left' as EditorGroupId }));
+      const preferredId = state.activeTabId ?? state.activeTabByGroup.left;
+      const reconciled = reconcileGroups(mergedTabs, state, {
+        preferredGroupId: 'left',
+        preferredTabId: preferredId,
+      });
+      set(reconciled);
     },
 
     updateTabSql(tabId: string, sql: string): void {
@@ -1567,10 +1863,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setTabResultsHidden(tabId: string, hidden: boolean): void {
-      set((s) => ({
-        resultsMaximized: hidden ? false : s.resultsMaximized,
-        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, resultsHidden: hidden } : t)),
-      }));
+      set((s) => {
+        const target = s.tabs.find((t) => t.id === tabId);
+        const grp: EditorGroupId = target?.groupId ?? 'left';
+        const nextMaxByGroup = hidden
+          ? { ...s.resultsMaximizedByGroup, [grp]: false }
+          : s.resultsMaximizedByGroup;
+        return {
+          resultsMaximizedByGroup: nextMaxByGroup,
+          resultsMaximized: nextMaxByGroup[s.activeGroupId] ?? false,
+          tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, resultsHidden: hidden } : t)),
+        };
+      });
     },
 
     dismissTabResultSet(tabId: string, resultSetIndex: number): void {
@@ -1684,8 +1988,18 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }));
     },
 
-    toggleResultsMaximized(): void {
-      set((s) => ({ resultsMaximized: !s.resultsMaximized }));
+    toggleResultsMaximized(groupId?: EditorGroupId): void {
+      set((s) => {
+        const grp = groupId ?? s.activeGroupId;
+        const nextByGroup = {
+          ...s.resultsMaximizedByGroup,
+          [grp]: !s.resultsMaximizedByGroup[grp],
+        };
+        return {
+          resultsMaximizedByGroup: nextByGroup,
+          resultsMaximized: nextByGroup[s.activeGroupId] ?? false,
+        };
+      });
     },
 
     patchTabResultSet(
@@ -1741,8 +2055,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     async runActiveQuery(opts): Promise<void> {
+      const targetId = get().activeTabId;
+      if (!targetId) return;
+      await get().runTabQuery(targetId, opts);
+    },
+
+    async runTabQuery(tabId, opts): Promise<void> {
       const state = get();
-      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      const tab = state.tabs.find((t) => t.id === tabId);
       if (!tab || tab.isRunning || !tab.connectionId) {
         return;
       }
@@ -1994,19 +2314,21 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         get().togglePinResultTab(tabId, entry.id);
       }
 
-      const prevActiveTabId = state.activeTabId;
-      if (prevActiveTabId !== tabId) {
-        set({ activeTabId: tabId });
-      }
-      await get().runActiveQuery({
+      await get().runTabQuery(tabId, {
         overrideSql: fallbackSql,
         overrideTitle: entry?.lastRunRequest?.title,
       });
     },
 
     async runMultiTargetQuery(opts): Promise<void> {
+      const targetId = get().activeTabId;
+      if (!targetId) return;
+      await get().runMultiTargetQueryForTab(targetId, opts);
+    },
+
+    async runMultiTargetQueryForTab(tabId, opts): Promise<void> {
       const state = get();
-      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      const tab = state.tabs.find((t) => t.id === tabId);
       if (!tab || tab.isRunning || opts.targets.length === 0) {
         return;
       }
@@ -2309,14 +2631,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }
 
       const remaining = get().tabs.filter((t) => t.id !== tabId);
-      const nextTabs = remaining;
-      const currentActive = get().activeTabId;
-      const nextActive =
-        currentActive === tabId ? nextTabs[nextTabs.length - 1]?.id ?? null : currentActive;
+      const state = get();
+      const reconciled = reconcileGroups(remaining, state);
 
       set((s) => ({
-        tabs: nextTabs,
-        activeTabId: nextActive,
+        ...reconciled,
         pendingTxCloseTabId: s.pendingTxCloseTabId === tabId ? null : s.pendingTxCloseTabId,
         pendingUnsavedCloseTabId:
           s.pendingUnsavedCloseTabId === tabId ? null : s.pendingUnsavedCloseTabId,
@@ -2325,7 +2644,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             ? null
             : s.pendingCloseAfterVaultSaveTabId,
       }));
-      persistDrafts(nextTabs, true);
+      persistDrafts(reconciled.tabs, true);
       return { closed: true };
     },
 

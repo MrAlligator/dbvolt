@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import type { DbDialect } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
-import { useWorkspaceStore, type QueryResultTabItem } from '../store/workspace-store';
+import {
+  useWorkspaceStore,
+  type EditorGroupId,
+  type QueryResultTabItem,
+} from '../store/workspace-store';
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { MultiDbCompareView } from './MultiDbCompareView';
@@ -27,16 +31,28 @@ function formatResultTabChipLabel(rt: QueryResultTabItem, index: number): string
   return rt.title || `Result #${index + 1}`;
 }
 
-export function StackedResultsPane(): React.JSX.Element {
+export function StackedResultsPane({
+  groupId,
+  isUserResized = false,
+}: {
+  groupId?: EditorGroupId;
+  isUserResized?: boolean;
+} = {}): React.JSX.Element {
   const headerRef = useRef<HTMLDivElement | null>(null);
   const headerWidth = useElementWidth(headerRef, 960);
   const density = classifyToolbarDensity(headerWidth, { mediumBelow: 820, compactBelow: 580 });
 
   const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const storeActiveTabId = useWorkspaceStore((s) => s.activeTabId);
+  const activeTabByGroup = useWorkspaceStore((s) => s.activeTabByGroup);
+  const activeTabId = groupId ? activeTabByGroup[groupId] : storeActiveTabId;
   const connections = useWorkspaceStore((s) => s.connections);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
-  const resultsMaximized = useWorkspaceStore((s) => s.resultsMaximized);
+  const globalResultsMaximized = useWorkspaceStore((s) => s.resultsMaximized);
+  const resultsMaximizedByGroup = useWorkspaceStore((s) => s.resultsMaximizedByGroup);
+  const resultsMaximized = groupId
+    ? resultsMaximizedByGroup[groupId]
+    : globalResultsMaximized;
   const language = useWorkspaceStore((s) => s.language);
 
   const setTabSubView = useWorkspaceStore((s) => s.setTabSubView);
@@ -291,7 +307,7 @@ export function StackedResultsPane(): React.JSX.Element {
 
           <button
             type="button"
-            onClick={toggleResultsMaximized}
+            onClick={() => toggleResultsMaximized(groupId)}
             title={resultsMaximized ? t.resRestoreBtn : t.resMaximizeBtn}
             aria-label={resultsMaximized ? t.resRestoreBtn : t.resMaximizeBtn}
             className="flex h-[26px] w-[26px] items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
@@ -368,6 +384,7 @@ export function StackedResultsPane(): React.JSX.Element {
                   hasOpenTransaction={activeTab.hasOpenTransaction}
                   totalGrids={result.resultSets.length}
                   resultsMaximized={resultsMaximized}
+                  isUserResized={isUserResized}
                   rowLimit={activeTab.rowLimit}
                   isRunning={activeTab.isRunning}
                   onChangeRowLimit={(nextLimit) => {

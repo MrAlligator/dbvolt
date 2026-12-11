@@ -70,6 +70,7 @@ import {
   hasUnsavedTabChanges,
   pickPreferredDatabaseForConnection,
   useWorkspaceStore,
+  type EditorGroupId,
 } from '../store/workspace-store';
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
@@ -337,9 +338,11 @@ function buildSqlDiagnosticsExtension(
   return [plugin, tooltipExt];
 }
 
-export function SqlEditor(): React.JSX.Element {
+export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const storeActiveTabId = useWorkspaceStore((s) => s.activeTabId);
+  const activeTabByGroup = useWorkspaceStore((s) => s.activeTabByGroup);
+  const activeTabId = groupId ? activeTabByGroup[groupId] : storeActiveTabId;
   const connections = useWorkspaceStore((s) => s.connections);
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
@@ -608,7 +611,7 @@ export function SqlEditor(): React.JSX.Element {
           selection: { anchor: explicitStmt.from, head: explicitStmt.to },
         });
         view.focus();
-        void store.runActiveQuery({
+        void store.runTabQuery(tab.id, {
           mode: 'smart',
           explicitRange: { from: explicitStmt.from, to: explicitStmt.to },
           inNewResultTab,
@@ -621,7 +624,7 @@ export function SqlEditor(): React.JSX.Element {
       }
 
       if (mode === 'all') {
-        void getWorkspaceStore().getState().runActiveQuery({
+        void getWorkspaceStore().getState().runTabQuery(tab.id, {
           mode: 'all',
           inNewResultTab,
         });
@@ -632,7 +635,7 @@ export function SqlEditor(): React.JSX.Element {
         const sel = view.state.selection.main;
         const docText = view.state.doc.toString();
         if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
-          void getWorkspaceStore().getState().runActiveQuery({
+          void getWorkspaceStore().getState().runTabQuery(tab.id, {
             mode: 'smart',
             explicitRange: { from: sel.from, to: sel.to },
             inNewResultTab,
@@ -647,7 +650,7 @@ export function SqlEditor(): React.JSX.Element {
             view.dispatch({
               selection: { anchor: hit.from, head: hit.to },
             });
-            void getWorkspaceStore().getState().runActiveQuery({
+            void getWorkspaceStore().getState().runTabQuery(tab.id, {
               mode: 'smart',
               explicitRange: { from: hit.from, to: hit.to },
               inNewResultTab,
@@ -657,7 +660,7 @@ export function SqlEditor(): React.JSX.Element {
         }
       }
 
-      void getWorkspaceStore().getState().runActiveQuery({
+      void getWorkspaceStore().getState().runTabQuery(tab.id, {
         mode: 'smart',
         inNewResultTab,
       });
@@ -684,13 +687,15 @@ export function SqlEditor(): React.JSX.Element {
   useEffect(() => {
     const onWindowKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === 'Enter') {
+        const s = getWorkspaceStore().getState();
+        if (groupId && s.activeGroupId !== groupId) return;
         e.preventDefault();
         toggleMultiDbRef.current();
       }
     };
     window.addEventListener('keydown', onWindowKey);
     return () => window.removeEventListener('keydown', onWindowKey);
-  }, []);
+  }, [groupId]);
 
   const executeMultiDbTargets = useCallback((targets: MultiDbTargetSpec[]) => {
     const view = viewRef.current;
@@ -707,7 +712,7 @@ export function SqlEditor(): React.JSX.Element {
       const sel = view.state.selection.main;
       const docText = view.state.doc.toString();
       if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
-        void store.runMultiTargetQuery({
+        void store.runMultiTargetQueryForTab(tab.id, {
           targets,
           mode: 'smart',
           explicitRange: { from: sel.from, to: sel.to },
@@ -722,7 +727,7 @@ export function SqlEditor(): React.JSX.Element {
           view.dispatch({
             selection: { anchor: hit.from, head: hit.to },
           });
-          void store.runMultiTargetQuery({
+          void store.runMultiTargetQueryForTab(tab.id, {
             targets,
             mode: 'smart',
             explicitRange: { from: hit.from, to: hit.to },
@@ -732,7 +737,7 @@ export function SqlEditor(): React.JSX.Element {
       }
     }
 
-    void store.runMultiTargetQuery({
+    void store.runMultiTargetQueryForTab(tab.id, {
       targets,
       mode: 'smart',
     });

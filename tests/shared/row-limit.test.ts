@@ -18,3 +18,4 @@ describe('row-limit helpers', () => {
     expect(normalizeRowLimit(null, 100, { allowNull: false })).toBe(100);
   });
 });
+

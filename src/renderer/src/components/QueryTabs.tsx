@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertTriangle,
   BookmarkCheck,
   Braces,
   ChevronsRight,
+  Columns2,
   Eye,
   FileCode2,
   FilePlus2,
+  PanelLeftClose,
   Save,
   Table2,
   X,
@@ -18,6 +21,8 @@ import {
   hasUnsavedTabChanges,
   markAppExitConfirmed,
   useWorkspaceStore,
+  type EditorGroupId,
+  type WorkspaceTab,
 } from '../store/workspace-store';
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 
@@ -28,9 +33,19 @@ const DIALECT_ICON_COLOR: Record<DbDialect, string> = {
   sqlite: '#34d399',
 };
 
-export function QueryTabs(): React.JSX.Element {
+export function QueryTabs({
+  groupId = 'left',
+}: {
+  groupId?: EditorGroupId;
+} = {}): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const splitGroupOpen = useWorkspaceStore((s) => s.splitGroupOpen);
+  const activeGroupId = useWorkspaceStore((s) => s.activeGroupId);
+  const activeTabByGroup = useWorkspaceStore((s) => s.activeTabByGroup);
+  const storeActiveTabId = useWorkspaceStore((s) => s.activeTabId);
+  const activeTabId = splitGroupOpen
+    ? activeTabByGroup[groupId] ?? null
+    : storeActiveTabId;
   const connections = useWorkspaceStore((s) => s.connections);
   const language = useWorkspaceStore((s) => s.language);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
@@ -44,12 +59,43 @@ export function QueryTabs(): React.JSX.Element {
   const closeTab = useWorkspaceStore((s) => s.closeTab);
   const saveAndCloseTab = useWorkspaceStore((s) => s.saveAndCloseTab);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
+  const splitEditorRight = useWorkspaceStore((s) => s.splitEditorRight);
+  const moveTabToGroup = useWorkspaceStore((s) => s.moveTabToGroup);
+  const duplicateQueryTabToRight = useWorkspaceStore((s) => s.duplicateQueryTabToRight);
+  const closeSplitGroup = useWorkspaceStore((s) => s.closeSplitGroup);
   const confirmPendingTxTargetChange = useWorkspaceStore((s) => s.confirmPendingTxTargetChange);
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
   const dismissUnsavedClose = useWorkspaceStore((s) => s.dismissUnsavedClose);
   const dismissAppCloseConfirm = useWorkspaceStore((s) => s.dismissAppCloseConfirm);
 
+  const [tabCtxMenu, setTabCtxMenu] = useState<{
+    tab: WorkspaceTab;
+    x: number;
+    y: number;
+  } | null>(null);
+  const tabCtxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!tabCtxMenu) return;
+    const onDown = (e: MouseEvent): void => {
+      if (tabCtxRef.current && !tabCtxRef.current.contains(e.target as Node)) {
+        setTabCtxMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setTabCtxMenu(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabCtxMenu]);
+
   const t = getTranslations(language);
+  const groupTabs = tabs.filter((tab) => (tab.groupId ?? 'left') === groupId);
+  const isGroupFocused = !splitGroupOpen || activeGroupId === groupId;
 
   const pendingCloseTab = tabs.find((tab) => tab.id === pendingTxCloseTabId) ?? null;
   const pendingUnsavedTab =
@@ -66,14 +112,15 @@ export function QueryTabs(): React.JSX.Element {
     <>
       {/* Flush Row-2 Seamless SQL Tab Strip matching reference screenshot */}
       <div
-        className="dbvolt-no-scrollbar flex h-[36px] shrink-0 items-stretch overflow-x-auto border-b select-none"
+        className="flex h-[36px] shrink-0 items-stretch justify-between border-b select-none"
         style={{
           backgroundColor: 'var(--bg-tabstrip)',
           borderColor: 'var(--border-hairline)',
         }}
         role="tablist"
       >
-        {sidebarCollapsed && (
+        <div className="dbvolt-no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {sidebarCollapsed && groupId === 'left' && (
           <button
             type="button"
             onClick={toggleSidebar}
@@ -89,7 +136,7 @@ export function QueryTabs(): React.JSX.Element {
           </button>
         )}
 
-        {tabs.map((tab) => {
+        {groupTabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const isObjectTab = tab.tabType === 'object' && Boolean(tab.objectTarget);
           const isDiagTab = tab.tabType === 'diagnostic' && Boolean(tab.diagnosticTarget);
@@ -111,17 +158,26 @@ export function QueryTabs(): React.JSX.Element {
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setTabCtxMenu({ tab, x: e.clientX, y: e.clientY });
+              }}
               className="group relative flex h-full shrink-0 cursor-pointer items-center gap-2 border-r px-3.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
               style={{
                 backgroundColor: isActive ? 'var(--tab-active-bg)' : undefined,
                 borderColor: 'var(--border-hairline)',
                 color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                opacity: isActive && !isGroupFocused ? 0.78 : 1,
               }}
             >
               {isActive && (
                 <span
                   className="absolute inset-x-0 bottom-0 h-[2px]"
-                  style={{ backgroundColor: 'var(--tab-active-accent)' }}
+                  style={{
+                    backgroundColor: isGroupFocused
+                      ? 'var(--tab-active-accent)'
+                      : 'var(--border-strong)',
+                  }}
                 />
               )}
 
@@ -203,7 +259,7 @@ export function QueryTabs(): React.JSX.Element {
           type="button"
           aria-label={t.newQuery}
           title={`${t.newQuery} (Ctrl+T)`}
-          onClick={() => openNewTab()}
+          onClick={() => openNewTab({ groupId })}
           className="flex h-full w-9 shrink-0 items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)]"
           style={{
             borderColor: 'var(--border-hairline)',
@@ -212,9 +268,141 @@ export function QueryTabs(): React.JSX.Element {
         >
           <FilePlus2 className="h-3.5 w-3.5" />
         </button>
+        </div>
+
+        {/* Right VS Code-style Group Split / Merge Actions */}
+        <div
+          className="flex h-full shrink-0 items-center border-l"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          {groupId === 'left' && groupTabs.length > 0 && (
+            <button
+              type="button"
+              aria-label={t.splitEditorRightBtn}
+              title={t.splitEditorRightBtn}
+              onClick={() => splitEditorRight(activeTabId ?? undefined)}
+              className="flex h-full w-8 items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                color: splitGroupOpen ? 'var(--accent-text)' : 'var(--text-muted)',
+              }}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {splitGroupOpen && groupId === 'right' && (
+            <button
+              type="button"
+              aria-label={t.closeSplitEditorBtn}
+              title={t.closeSplitEditorBtn}
+              onClick={closeSplitGroup}
+              className="flex h-full w-8 items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {activeDialogTab && (
+      {/* Tab Right-Click Context Menu */}
+      {tabCtxMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={tabCtxRef}
+            role="menu"
+            className="dbvolt-pane-enter fixed z-[120] min-w-52 rounded-xl p-1.5 shadow-2xl"
+            style={{
+              left: `${Math.min(tabCtxMenu.x, window.innerWidth - 220)}px`,
+              top: `${Math.min(tabCtxMenu.y, window.innerHeight - 210)}px`,
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {groupId === 'left' ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = tabCtxMenu.tab;
+                    setTabCtxMenu(null);
+                    splitEditorRight(target.id);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <Columns2 className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                  <span>{t.moveTabRightMenu}</span>
+                </button>
+                {(!tabCtxMenu.tab.tabType || tabCtxMenu.tab.tabType === 'query') && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = tabCtxMenu.tab;
+                      setTabCtxMenu(null);
+                      duplicateQueryTabToRight(target.id);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    <span>{t.duplicateTabRightMenu}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = tabCtxMenu.tab;
+                  setTabCtxMenu(null);
+                  moveTabToGroup(target.id, 'left');
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                <span>{t.moveTabLeftMenu}</span>
+              </button>
+            )}
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = tabCtxMenu.tab;
+                setTabCtxMenu(null);
+                void closeTab(target.id);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>{t.closeTabMenu}</span>
+            </button>
+            {groupTabs.length > 1 && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const keepId = tabCtxMenu.tab.id;
+                  const others = groupTabs.filter((gt) => gt.id !== keepId);
+                  setTabCtxMenu(null);
+                  for (const o of others) {
+                    void closeTab(o.id);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <X className="h-3.5 w-3.5 opacity-60" />
+                <span>{t.closeOthersInGroupMenu}</span>
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
+
+      {groupId === 'left' && activeDialogTab && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
           role="dialog"
@@ -273,7 +461,7 @@ export function QueryTabs(): React.JSX.Element {
       )}
 
       {/* Unsaved Tab Changes Confirmation Modal */}
-      {pendingUnsavedTab &&
+      {groupId === 'left' && pendingUnsavedTab &&
         (() => {
           const hasSqlTextUnsaved = Boolean(
             (!pendingUnsavedTab.tabType || pendingUnsavedTab.tabType === 'query') &&
@@ -370,7 +558,7 @@ export function QueryTabs(): React.JSX.Element {
         })()}
 
       {/* Unsaved Work Before App Exit Confirmation Modal */}
-      {pendingAppCloseConfirm && dirtyOrTxTabs.length > 0 && (
+      {groupId === 'left' && pendingAppCloseConfirm && dirtyOrTxTabs.length > 0 && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
           role="dialog"

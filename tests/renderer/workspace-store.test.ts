@@ -889,4 +889,50 @@ describe('workspace-store', () => {
     expect(harness.executedRequests[1].sql).toBe('SELECT * FROM dbo.Orders;');
     expect(harness.executedRequests[1].rowLimit).toBe(250);
   });
+
+  it('splits editor right with move or companion blank tab, maintains activeTabId focus sync, and auto-closes split when right empties', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const tab1 = store.getState().openNewTab({ title: 'Q1' });
+    store.getState().splitEditorRight(tab1);
+    expect(store.getState().splitGroupOpen).toBe(true);
+    expect(store.getState().tabs).toHaveLength(2);
+    expect(store.getState().activeGroupId).toBe('right');
+    const rightTab = store.getState().activeTabByGroup.right!;
+    expect(rightTab).not.toBe(tab1);
+    expect(store.getState().activeTabId).toBe(rightTab);
+
+    // Focusing left switches activeTabId cleanly
+    store.getState().setActiveGroup('left');
+    expect(store.getState().activeTabId).toBe(tab1);
+
+    // Moving a second left tab to right and closing right tabs auto-closes split when right empties
+    const tabLeft2 = store.getState().openNewTab({ title: 'Q3' });
+    expect(store.getState().tabs.find((t) => t.id === tabLeft2)?.groupId ?? 'left').toBe('left');
+    store.getState().moveTabToGroup(tabLeft2, 'right');
+    expect(store.getState().activeGroupId).toBe('right');
+    expect(store.getState().activeTabByGroup.right).toBe(tabLeft2);
+
+    await store.getState().closeTab(rightTab);
+    await store.getState().closeTab(tabLeft2);
+    expect(store.getState().splitGroupOpen).toBe(false);
+    expect(store.getState().activeGroupId).toBe('left');
+    expect(store.getState().activeTabId).toBe(tab1);
+  });
+
+  it('executes left and right group queries against their explicit tabIds independently', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    const leftId = store.getState().openNewTab({ sql: 'SELECT 111;' });
+    store.getState().splitEditorRight(leftId);
+    const rightId = store.getState().activeTabByGroup.right!;
+    store.getState().updateTabSql(rightId, 'SELECT 222;');
+
+    // Even while right is focused, running leftId via runTabQuery targets SELECT 111
+    await store.getState().runTabQuery(leftId);
+    expect(harness.executedRequests[0].tabId).toBe(leftId);
+    expect(harness.executedRequests[0].sql).toBe('SELECT 111;');
+  });
 });

@@ -2,9 +2,8 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { DatabaseZap, FilePlus2, FolderOpen } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { ObjectExplorer } from './components/ObjectExplorer';
-import { QueryTabs } from './components/QueryTabs';
-import { FullGridSkeleton } from './components/TableSkeleton';
 import { TopBar } from './components/TopBar';
+import { WorkspaceGroupPane } from './components/WorkspaceGroupPane';
 import { getTranslations } from './i18n/translations';
 import {
   getWorkspaceStore,
@@ -17,18 +16,6 @@ import {
   type DragMetaPayload,
 } from './utils/explorer-actions';
 
-const SqlEditor = lazy(() =>
-  import('./components/SqlEditor').then((m) => ({ default: m.SqlEditor }))
-);
-const StackedResultsPane = lazy(() =>
-  import('./components/StackedResultsPane').then((m) => ({ default: m.StackedResultsPane }))
-);
-const ObjectDetailPane = lazy(() =>
-  import('./components/ObjectDetailPane').then((m) => ({ default: m.ObjectDetailPane }))
-);
-const SystemDiagnosticPane = lazy(() =>
-  import('./components/SystemDiagnosticPane').then((m) => ({ default: m.SystemDiagnosticPane }))
-);
 const RecordInspector = lazy(() =>
   import('./components/RecordInspector').then((m) => ({ default: m.RecordInspector }))
 );
@@ -65,12 +52,12 @@ export function App(): React.JSX.Element {
   const initialized = useWorkspaceStore((s) => s.initialized);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const splitGroupOpen = useWorkspaceStore((s) => s.splitGroupOpen);
+  const groupSplitRatio = useWorkspaceStore((s) => s.groupSplitRatio);
+  const setGroupSplitRatio = useWorkspaceStore((s) => s.setGroupSplitRatio);
   const hasOpenTabs = tabs.length > 0;
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const language = useWorkspaceStore((s) => s.language);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
-  const resultsMaximized = useWorkspaceStore((s) => s.resultsMaximized);
   const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
   const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
@@ -83,7 +70,6 @@ export function App(): React.JSX.Element {
   const t = getTranslations(language);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSavedSidebarWidth());
-  const [editorRatio, setEditorRatio] = useState(0.46);
 
   useEffect(() => {
     void bootstrap();
@@ -113,13 +99,35 @@ export function App(): React.JSX.Element {
         return;
       }
 
-      if (mod && (e.key === '\\' || e.code === 'Backslash')) {
+      if (mod && e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
+        e.preventDefault();
+        store.splitEditorRight();
+        return;
+      }
+
+      if (mod && !e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
         e.preventDefault();
         void store.runActiveQuery({
           mode: e.shiftKey ? 'all' : 'smart',
           inNewResultTab: true,
         });
         return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && e.key === '1') {
+        if (store.splitGroupOpen) {
+          e.preventDefault();
+          store.setActiveGroup('left');
+          return;
+        }
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && e.key === '2') {
+        if (store.splitGroupOpen) {
+          e.preventDefault();
+          store.setActiveGroup('right');
+          return;
+        }
       }
 
       if (mod && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
@@ -253,14 +261,14 @@ export function App(): React.JSX.Element {
     window.addEventListener('mouseup', onUp);
   };
 
-  const startVerticalResize = (e: React.MouseEvent): void => {
+  const startGroupSplitResize = (e: React.MouseEvent): void => {
     e.preventDefault();
     const container = e.currentTarget.parentElement;
     if (!container) return;
     const rect = container.getBoundingClientRect();
     const onMove = (ev: MouseEvent): void => {
-      const rel = (ev.clientY - rect.top) / rect.height;
-      setEditorRatio(Math.max(0.2, Math.min(0.8, rel)));
+      const rel = (ev.clientX - rect.left) / rect.width;
+      setGroupSplitRatio(rel);
     };
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove);
@@ -311,74 +319,33 @@ export function App(): React.JSX.Element {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <QueryTabs />
-
           {hasOpenTabs ? (
-            <Suspense fallback={<FullGridSkeleton />}>
-              {activeTab?.tabType === 'object' ? (
+            splitGroupOpen ? (
+              <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div
-                  key={activeTab.id}
-                  className="dbvolt-pane-enter flex min-h-0 flex-1 flex-col overflow-hidden"
+                  className="flex min-w-0 flex-col overflow-hidden"
+                  style={{ width: `${Math.round(groupSplitRatio * 100)}%` }}
                 >
-                  <ObjectDetailPane tab={activeTab} />
+                  <WorkspaceGroupPane groupId="left" />
                 </div>
-              ) : activeTab?.tabType === 'diagnostic' ? (
+
                 <div
-                  key={activeTab.id}
-                  className="dbvolt-pane-enter flex min-h-0 flex-1 flex-col overflow-hidden"
-                >
-                  <SystemDiagnosticPane tab={activeTab} />
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize Split Editor Groups"
+                  onMouseDown={startGroupSplitResize}
+                  onDoubleClick={() => setGroupSplitRatio(0.5)}
+                  className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                  style={{ backgroundColor: 'var(--border-hairline)' }}
+                />
+
+                <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                  <WorkspaceGroupPane groupId="right" />
                 </div>
-              ) : (
-                (() => {
-                  const showResultsPane = Boolean(
-                    (activeTab?.isRunning ||
-                      activeTab?.result ||
-                      (activeTab?.resultTabs && activeTab.resultTabs.length > 0)) &&
-                      !activeTab?.resultsHidden
-                  );
-                  const isMaxResults = showResultsPane && resultsMaximized;
-                  return (
-                    <div
-                      key={activeTab?.id ?? 'sql-pane'}
-                      className="dbvolt-pane-enter flex min-h-0 flex-1 flex-col overflow-hidden"
-                    >
-                      <div
-                        style={
-                          isMaxResults
-                            ? { display: 'none' }
-                            : showResultsPane
-                              ? { height: `${Math.round(editorRatio * 100)}%` }
-                              : undefined
-                        }
-                        className={showResultsPane ? 'min-h-0 shrink-0' : 'min-h-0 flex-1'}
-                      >
-                        <SqlEditor />
-                      </div>
-
-                      {showResultsPane && (
-                        <>
-                          {!isMaxResults && (
-                            <div
-                              role="separator"
-                              aria-orientation="horizontal"
-                              aria-label="Resize Editor and Results Split"
-                              onMouseDown={startVerticalResize}
-                              className="h-px shrink-0 cursor-row-resize py-[2px] transition-colors hover:bg-[var(--accent)]"
-                              style={{ backgroundColor: 'var(--border-hairline)' }}
-                            />
-                          )}
-
-                          <div className="min-h-0 flex-1 overflow-hidden">
-                            <StackedResultsPane />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })()
-              )}
-            </Suspense>
+              </div>
+            ) : (
+              <WorkspaceGroupPane groupId="left" />
+            )
           ) : (
             <div
               onDragOver={(e) => {
