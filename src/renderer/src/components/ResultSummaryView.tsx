@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { BarChart2, Hash, Layers, Rows3 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { BarChart2, Hash, Layers, Rows3, Search } from 'lucide-react';
 import { profileResultSetColumns } from '../../../shared/result-analytics';
 import type { BatchResultSet } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
@@ -17,9 +17,17 @@ export function ResultSummaryView({
 }: {
   resultSet: BatchResultSet;
   t: TranslationDictionary;
-  onFilterValue?: (val: string) => void;
+  onFilterValue?: (val: string, colName?: string) => void;
 }): React.JSX.Element {
+  const [colQuery, setColQuery] = useState('');
   const profile = useMemo(() => profileResultSetColumns(resultSet), [resultSet]);
+  const filteredColumns = useMemo(() => {
+    const q = colQuery.trim().toLowerCase();
+    if (!q) return profile.columns;
+    return profile.columns.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.dataType.toLowerCase().includes(q)
+    );
+  }, [profile.columns, colQuery]);
   const completenessPct =
     profile.totalCells > 0
       ? Math.round(((profile.totalCells - profile.nullCells) / profile.totalCells) * 100)
@@ -94,9 +102,33 @@ export function ResultSummaryView({
         </div>
       </div>
 
+      {/* Column Filter Bar */}
+      {profile.columns.length > 3 && (
+        <div
+          className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+          <input
+            type="text"
+            value={colQuery}
+            onChange={(e) => setColQuery(e.target.value)}
+            placeholder="Filter columns..."
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+            style={{ color: 'var(--text-primary)' }}
+          />
+          <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+            {filteredColumns.length} / {profile.columns.length}
+          </span>
+        </div>
+      )}
+
       {/* Per-Column Profile Cards */}
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-        {profile.columns.map((col) => {
+        {filteredColumns.map((col) => {
           const histMax = Math.max(1, ...col.histogram);
           return (
             <div
@@ -129,9 +161,14 @@ export function ResultSummaryView({
 
               {/* Null vs Non-Null Bar */}
               <div>
-                <div className="mb-1 flex justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>non-null: {col.nonNullCount}</span>
-                  <span>null: {col.nullCount} ({col.nullPct.toFixed(0)}%)</span>
+                <div className="mb-1 flex flex-wrap justify-between gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  <span>
+                    non-null: {col.nonNullCount} · dup: {col.duplicateCount} ({col.uniquePct.toFixed(0)}% uniq)
+                  </span>
+                  <span>
+                    null: {col.nullCount} ({col.nullPct.toFixed(0)}%)
+                    {col.emptyCount > 0 ? ` · empty: ${col.emptyCount}` : ''}
+                  </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-control)' }}>
                   <div
@@ -186,11 +223,16 @@ export function ResultSummaryView({
                 </>
               ) : (
                 <div className="space-y-1">
+                  {col.minLength !== undefined && col.maxLength !== undefined && (
+                    <div className="flex items-center gap-2 pb-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <span>len: {col.minLength}..{col.maxLength} chars</span>
+                    </div>
+                  )}
                   {col.topValues.map((tv) => (
                     <button
                       key={tv.label}
                       type="button"
-                      onClick={() => onFilterValue?.(tv.label)}
+                      onClick={() => onFilterValue?.(tv.label, col.name)}
                       className="block w-full rounded px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                     >
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">

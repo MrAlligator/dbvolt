@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BarChart2,
   BookOpen,
   Camera,
   Check,
@@ -76,6 +77,7 @@ import {
 } from '../utils/object-view-cache';
 import { ClauseSuggestInput } from './ClauseSuggestInput';
 import { ResultExportMenu } from './ResultExportMenu';
+import { ResultSummaryView } from './ResultSummaryView';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
 import {
@@ -191,6 +193,7 @@ export function ObjectDataGrid({
     });
   });
   const [rows, setRows] = useState<CellValue[][]>(() => initialCached?.rows ?? []);
+  const [viewMode, setViewMode] = useState<'data' | 'profile'>('data');
   const [mutationStatus, setMutationStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const statusTimerRef = useRef<number | null>(null);
 
@@ -908,6 +911,24 @@ export function ObjectDataGrid({
 
           <button
             type="button"
+            onClick={() => setViewMode((m) => (m === 'data' ? 'profile' : 'data'))}
+            title={language === 'id' ? 'Data Profiling (Statistik Kolom)' : 'Data Profiling (Column Stats)'}
+            aria-label="Data Profiling"
+            className="flex h-[26px] items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: viewMode === 'profile' ? 'var(--accent-soft)' : 'var(--bg-control)',
+              border: `1px solid ${
+                viewMode === 'profile' ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+              }`,
+              color: viewMode === 'profile' ? 'var(--accent-text)' : 'var(--text-secondary)',
+            }}
+          >
+            <BarChart2 className="h-3.5 w-3.5 shrink-0" />
+            {filterDensity === 'wide' && <span>Profile</span>}
+          </button>
+
+          <button
+            type="button"
             title={t.objRefresh}
             aria-label={t.objRefresh}
             onClick={() => {
@@ -1040,7 +1061,24 @@ export function ObjectDataGrid({
       {/* Smooth Top Indeterminate Progress Bar during Refresh / Filter / Sort / Page Change */}
       <LoadingProgressBar visible={loading} />
 
-      {/* Main DBX-Style 2-Line Header Data Grid */}
+      {/* Main DBX-Style 2-Line Header Data Grid OR Data Profiling View */}
+      {viewMode === 'profile' ? (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <ResultSummaryView
+            resultSet={exportableSliceResult}
+            t={t}
+            onFilterValue={(val, colName) => {
+              if (colName) {
+                const expr = `${quoteIdent(connection.dialect, colName)} = '${val.replace(/'/g, "''")}'`;
+                setWhereInput(expr);
+                setAppliedWhere(expr);
+                setPage(1);
+              }
+              setViewMode('data');
+            }}
+          />
+        </div>
+      ) : (
       <div
         tabIndex={0}
         onKeyDown={(e) => {
@@ -1639,6 +1677,7 @@ export function ObjectDataGrid({
           </tbody>
         </table>
       </div>
+      )}
 
       {/* DBX-Style Bottom Status, Total Count, Active SQL Copy, Pagination & Export Footer */}
       <div

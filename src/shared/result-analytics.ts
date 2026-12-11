@@ -9,7 +9,12 @@ export interface ColumnProfile {
   nullCount: number;
   nullPct: number;
   distinctCount: number;
+  duplicateCount: number;
+  uniquePct: number;
+  emptyCount: number;
   isNumeric: boolean;
+  minLength?: number;
+  maxLength?: number;
   min?: number;
   max?: number;
   sum?: number;
@@ -60,6 +65,9 @@ export function profileResultSetColumns(result: BatchResultSet): ResultSetProfil
 
   const columns: ColumnProfile[] = result.columns.map((col, colIndex) => {
     let nullCount = 0;
+    let emptyCount = 0;
+    let minLen = Infinity;
+    let maxLen = 0;
     const freq = new Map<string, number>();
     const nums: number[] = [];
 
@@ -71,6 +79,11 @@ export function profileResultSetColumns(result: BatchResultSet): ResultSetProfil
         continue;
       }
       const key = String(val);
+      if (key.length === 0) {
+        emptyCount++;
+      }
+      if (key.length < minLen) minLen = key.length;
+      if (key.length > maxLen) maxLen = key.length;
       freq.set(key, (freq.get(key) ?? 0) + 1);
       const n = toFiniteNumber(val);
       if (n !== null) {
@@ -81,6 +94,8 @@ export function profileResultSetColumns(result: BatchResultSet): ResultSetProfil
     const nonNullCount = totalRows - nullCount;
     const isNumeric = nonNullCount > 0 && nums.length === nonNullCount;
     if (isNumeric) numericColCount++;
+    const duplicateCount = Math.max(0, nonNullCount - freq.size);
+    const uniquePct = nonNullCount > 0 ? (freq.size / nonNullCount) * 100 : 0;
 
     let min: number | undefined;
     let max: number | undefined;
@@ -131,7 +146,12 @@ export function profileResultSetColumns(result: BatchResultSet): ResultSetProfil
       nullCount,
       nullPct: totalRows > 0 ? (nullCount / totalRows) * 100 : 0,
       distinctCount: freq.size,
+      duplicateCount,
+      uniquePct,
+      emptyCount,
       isNumeric,
+      minLength: nonNullCount > 0 ? minLen : undefined,
+      maxLength: nonNullCount > 0 ? maxLen : undefined,
       min,
       max,
       sum,

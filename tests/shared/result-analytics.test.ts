@@ -30,6 +30,11 @@ describe('result-analytics', () => {
     const deptCol = profile.columns[0];
     expect(deptCol.isNumeric).toBe(false);
     expect(deptCol.distinctCount).toBe(2);
+    expect(deptCol.duplicateCount).toBe(2);
+    expect(deptCol.uniquePct).toBe(50);
+    expect(deptCol.emptyCount).toBe(0);
+    expect(deptCol.minLength).toBe(5);
+    expect(deptCol.maxLength).toBe(11);
     expect(deptCol.topValues[0]).toMatchObject({ label: 'Engineering', count: 2 });
 
     const salCol = profile.columns[1];
