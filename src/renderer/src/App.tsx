@@ -57,6 +57,16 @@ const BackupRestoreModal = lazy(() =>
     default: m.BackupRestoreModal,
   }))
 );
+const DefinitionSearchModal = lazy(() =>
+  import('./components/DefinitionSearchModal').then((m) => ({
+    default: m.DefinitionSearchModal,
+  }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({
+    default: m.CommandPaletteModal,
+  }))
+);
 const ForeignKeyPopover = lazy(() =>
   import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
 );
@@ -97,6 +107,8 @@ export function App(): React.JSX.Element {
   const dataTransferOpen = useWorkspaceStore((s) => s.dataTransferModal.open);
   const dataImportOpen = useWorkspaceStore((s) => s.dataImportModal.open);
   const backupRestoreOpen = useWorkspaceStore((s) => s.backupRestoreModal.open);
+  const definitionSearchOpen = useWorkspaceStore((s) => s.definitionSearchModal.open);
+  const commandPaletteOpen = useWorkspaceStore((s) => s.commandPaletteOpen);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -202,6 +214,12 @@ export function App(): React.JSX.Element {
       if (mod && (e.key === 'o' || e.key === 'O')) {
         e.preventDefault();
         void store.openSqlFromDisk();
+        return;
+      }
+
+      if (mod && (e.key === 'p' || e.key === 'P')) {
+        e.preventDefault();
+        store.setCommandPaletteOpen(!store.commandPaletteOpen);
         return;
       }
 
@@ -506,6 +524,8 @@ export function App(): React.JSX.Element {
         {dataTransferOpen && <DataTransferModal />}
         {dataImportOpen && <DataImportModal />}
         {backupRestoreOpen && <BackupRestoreModal />}
+        {definitionSearchOpen && <DefinitionSearchModal />}
+        {commandPaletteOpen && <CommandPaletteModal />}
         {hasFkPeek && <ForeignKeyPopover />}
       </Suspense>
     </div>

@@ -576,3 +576,82 @@ export function buildKillSessionSql(
       return `KILL ${num};`;
   }
 }
+
+/** Builds a cross-object SQL definition search query (Views, Procedures, Functions, Triggers). */
+export function buildDefinitionSearchQuery(
+  dialect: DbDialect,
+  database: string,
+  keyword: string
+): string {
+  const esc = (s: string) => s.replace(/'/g, "''");
+  const likeTerm = `%${esc(keyword.trim().replace(/%/g, ''))}%`;
+
+  if (dialect === 'mssql') {
+    const dbQ = quoteIdent('mssql', database || 'master');
+    return `SELECT TOP 200
+  s.name AS [Schema],
+  o.name AS [Object_Name],
+  o.type_desc AS [Object_Type],
+  LEFT(m.definition, 4000) AS [Definition]
+FROM ${dbQ}.sys.sql_modules m
+INNER JOIN ${dbQ}.sys.objects o ON o.object_id = m.object_id
+INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+WHERE m.definition LIKE '${likeTerm}'
+ORDER BY o.type_desc ASC, s.name ASC, o.name ASC;`;
+  }
+
+  if (dialect === 'postgres') {
+    return `SELECT
+  n.nspname AS "Schema",
+  p.proname AS "Object_Name",
+  'FUNCTION' AS "Object_Type",
+  pg_get_functiondef(p.oid) AS "Definition"
+FROM pg_catalog.pg_proc p
+INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND p.prosrc ILIKE '${likeTerm}'
+UNION ALL
+SELECT
+  schemaname AS "Schema",
+  viewname AS "Object_Name",
+  'VIEW' AS "Object_Type",
+  definition AS "Definition"
+FROM pg_catalog.pg_views
+WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+  AND definition ILIKE '${likeTerm}'
+LIMIT 200;`;
+  }
+
+  if (dialect === 'mysql') {
+    const dbEsc = esc(database);
+    return `SELECT
+  ROUTINE_SCHEMA AS \`Schema\`,
+  ROUTINE_NAME AS \`Object_Name\`,
+  ROUTINE_TYPE AS \`Object_Type\`,
+  ROUTINE_DEFINITION AS \`Definition\`
+FROM INFORMATION_SCHEMA.ROUTINES
+WHERE ROUTINE_SCHEMA = '${dbEsc}'
+  AND ROUTINE_DEFINITION LIKE '${likeTerm}'
+UNION ALL
+SELECT
+  TABLE_SCHEMA AS \`Schema\`,
+  TABLE_NAME AS \`Object_Name\`,
+  'VIEW' AS \`Object_Type\`,
+  VIEW_DEFINITION AS \`Definition\`
+FROM INFORMATION_SCHEMA.VIEWS
+WHERE TABLE_SCHEMA = '${dbEsc}'
+  AND VIEW_DEFINITION LIKE '${likeTerm}'
+LIMIT 200;`;
+  }
+
+  return `SELECT
+  'main' AS "Schema",
+  name AS "Object_Name",
+  UPPER(type) AS "Object_Type",
+  sql AS "Definition"
+FROM sqlite_master
+WHERE type IN ('view', 'trigger')
+  AND sql LIKE '${likeTerm}'
+ORDER BY name COLLATE NOCASE ASC
+LIMIT 200;`;
+}

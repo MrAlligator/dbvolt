@@ -273,6 +273,12 @@ export interface WorkspaceState {
     connectionId?: string;
     database?: string;
   };
+  definitionSearchModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
+  commandPaletteOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
   savedQueries: SavedQueryItem[];
@@ -381,6 +387,9 @@ export interface WorkspaceState {
   closeDataImportModal(): void;
   openBackupRestoreModal(opts?: { connectionId?: string; database?: string }): void;
   closeBackupRestoreModal(): void;
+  openDefinitionSearchModal(opts?: { connectionId?: string; database?: string }): void;
+  closeDefinitionSearchModal(): void;
+  setCommandPaletteOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
   closeConnectionModal(): void;
@@ -938,6 +947,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     dataTransferModal: { open: false },
     dataImportModal: { open: false },
     backupRestoreModal: { open: false },
+    definitionSearchModal: { open: false },
+    commandPaletteOpen: false,
     initialized: false,
     connections: [],
     savedQueries: [],
@@ -1266,6 +1277,24 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     closeBackupRestoreModal(): void {
       set({ backupRestoreModal: { open: false } });
+    },
+
+    openDefinitionSearchModal(opts): void {
+      set({
+        definitionSearchModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeDefinitionSearchModal(): void {
+      set({ definitionSearchModal: { open: false } });
+    },
+
+    setCommandPaletteOpen(open: boolean): void {
+      set({ commandPaletteOpen: open });
     },
 
     toggleInspectorDrawer(): void {

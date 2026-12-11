@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDefinitionSearchQuery,
   buildDiagnosticQuery,
   buildKillSessionSql,
   buildSchemaTriggersQuery,
@@ -130,5 +131,18 @@ describe('db-diagnostics: connection subtitle and DBeaver-style tree sections', 
     expect(
       buildDiagnosticQuery({ dialect: 'mysql', kind: 'permissions', database: 'shop' })
     ).toContain('INFORMATION_SCHEMA.TABLE_PRIVILEGES');
+  });
+
+  it('builds cross-object SQL definition search queries across MSSQL, Postgres, MySQL, and SQLite', () => {
+    expect(buildDefinitionSearchQuery('mssql', 'orion2602', 'tbmMachine')).toContain(
+      '[orion2602].sys.sql_modules'
+    );
+    expect(buildDefinitionSearchQuery('postgres', 'app', 'user_id')).toContain(
+      "p.prosrc ILIKE '%user_id%'"
+    );
+    expect(buildDefinitionSearchQuery('mysql', 'shop', 'orders')).toContain(
+      'INFORMATION_SCHEMA.ROUTINES'
+    );
+    expect(buildDefinitionSearchQuery('sqlite', 'main', 'audit')).toContain('sqlite_master');
   });
 });

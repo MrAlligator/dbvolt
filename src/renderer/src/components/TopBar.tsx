@@ -11,6 +11,7 @@ import {
   DatabaseZap,
   Download,
   FilePlus2,
+  FileSearch,
   FileUp,
   FolderOpen,
   GitCompareArrows,
@@ -20,6 +21,7 @@ import {
   MoreHorizontal,
   Repeat,
   Save,
+  Search,
   Settings,
   Sparkles,
   Square,
@@ -80,6 +82,8 @@ export function TopBar(): React.JSX.Element {
   const openDataTransferModal = useWorkspaceStore((s) => s.openDataTransferModal);
   const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
+  const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
+  const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -522,6 +526,28 @@ export function TopBar(): React.JSX.Element {
             style={{ color: 'var(--text-secondary)' }}
           >
             <HardDriveDownload className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openDefinitionSearchModal()}
+            aria-label="Global SQL Definition Search"
+            title={language === 'id' ? 'Cari Definisi SQL (SP/View/Func)' : 'Global SQL Definition Search'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <FileSearch className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            aria-label="Command Palette (Ctrl+P)"
+            title={language === 'id' ? 'Command Palette / Quick Open (Ctrl+P)' : 'Command Palette / Quick Open (Ctrl+P)'}
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Search className="h-3.5 w-3.5" />
           </button>
 
           <button

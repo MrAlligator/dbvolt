@@ -4,9 +4,32 @@ import type { CellValue } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 
-function tryFormatJson(val: CellValue): { isJson: boolean; formatted: string } {
+function formatXmlString(xml: string): string {
+  const tokens = xml.replace(/>\s*</g, '><').split(/(<[^>]+>)/g).filter(Boolean);
+  let indent = 0;
+  const lines: string[] = [];
+  for (const tok of tokens) {
+    if (tok.startsWith('</')) {
+      indent = Math.max(0, indent - 1);
+      lines.push(`${'  '.repeat(indent)}${tok}`);
+    } else if (tok.startsWith('<') && !tok.endsWith('/>') && !tok.startsWith('<?') && !tok.startsWith('<!')) {
+      lines.push(`${'  '.repeat(indent)}${tok}`);
+      indent++;
+    } else {
+      lines.push(`${'  '.repeat(indent)}${tok}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function inspectCellFormat(val: CellValue): {
+  kind: 'json' | 'xml' | 'image' | 'hex' | 'text';
+  formatted: string;
+  imageSrc?: string;
+  hexBytes?: number;
+} {
   if (typeof val !== 'string') {
-    return { isJson: false, formatted: val === null ? '' : String(val) };
+    return { kind: 'text', formatted: val === null ? '' : String(val) };
   }
   const trimmed = val.trim();
   if (
@@ -15,12 +38,33 @@ function tryFormatJson(val: CellValue): { isJson: boolean; formatted: string } {
   ) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
-      return { isJson: true, formatted: JSON.stringify(parsed, null, 2) };
+      return { kind: 'json', formatted: JSON.stringify(parsed, null, 2) };
     } catch {
-      return { isJson: false, formatted: val };
+      // fall through
     }
   }
-  return { isJson: false, formatted: val };
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,/i.test(trimmed)) {
+    return { kind: 'image', formatted: trimmed, imageSrc: trimmed };
+  }
+  if (/^(?:iVBORw0KGgo|\/9j\/|R0lGOD)/i.test(trimmed) && trimmed.length > 32) {
+    const mime = trimmed.startsWith('/9j/')
+      ? 'image/jpeg'
+      : trimmed.startsWith('R0lGOD')
+        ? 'image/gif'
+        : 'image/png';
+    return { kind: 'image', formatted: trimmed, imageSrc: `data:${mime};base64,${trimmed}` };
+  }
+  if (/^0x[0-9a-f]+$/i.test(trimmed) && trimmed.length >= 6) {
+    return {
+      kind: 'hex',
+      formatted: trimmed,
+      hexBytes: Math.floor((trimmed.length - 2) / 2),
+    };
+  }
+  if (trimmed.startsWith('<') && trimmed.endsWith('>') && trimmed.length > 4) {
+    return { kind: 'xml', formatted: formatXmlString(trimmed) };
+  }
+  return { kind: 'text', formatted: val };
 }
 
 export function RecordInspector(): React.JSX.Element | null {
@@ -124,7 +168,8 @@ export function RecordInspector(): React.JSX.Element | null {
                 return null;
               }
               const cellVal = inspectedRow.row[idx] ?? null;
-              const { isJson, formatted } = tryFormatJson(cellVal);
+              const inspected = inspectCellFormat(cellVal);
+              const { formatted } = inspected;
 
               return (
                 <div
@@ -146,15 +191,17 @@ export function RecordInspector(): React.JSX.Element | null {
                       >
                         {col.dataType}
                       </span>
-                      {isJson && (
+                      {inspected.kind !== 'text' && (
                         <span
-                          className="rounded px-1 text-[9.5px] font-semibold"
+                          className="rounded px-1 text-[9.5px] font-semibold uppercase"
                           style={{
                             backgroundColor: 'var(--accent-soft)',
                             color: 'var(--accent-text)',
                           }}
                         >
-                          JSON
+                          {inspected.kind === 'hex'
+                            ? `HEX (${inspected.hexBytes}B)`
+                            : inspected.kind}
                         </span>
                       )}
                     </div>
@@ -180,6 +227,18 @@ export function RecordInspector(): React.JSX.Element | null {
                       <span className="italic opacity-60" style={{ color: 'var(--text-muted)' }}>
                         null
                       </span>
+                    ) : inspected.imageSrc ? (
+                      <div className="space-y-1.5">
+                        <img
+                          src={inspected.imageSrc}
+                          alt={col.name}
+                          className="max-h-36 max-w-full rounded-lg border object-contain"
+                          style={{ borderColor: 'var(--border-hairline)' }}
+                        />
+                        <pre className="max-h-16 overflow-auto whitespace-pre-wrap break-all text-[10px] opacity-65">
+                          {formatted.slice(0, 120)}...
+                        </pre>
+                      </div>
                     ) : (
                       <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all leading-relaxed">
                         {formatted}
