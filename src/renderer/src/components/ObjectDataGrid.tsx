@@ -54,6 +54,7 @@ import {
   resolveSeedColumnsFromCatalog,
   setCachedObjectData,
 } from '../utils/object-view-cache';
+import { ClauseSuggestInput } from './ClauseSuggestInput';
 import { ResultExportMenu } from './ResultExportMenu';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
@@ -640,17 +641,14 @@ export function ObjectDataGrid({
             >
               WHERE
             </span>
-            <input
-              type="text"
+            <ClauseSuggestInput
+              kind="where"
               value={whereInput}
-              onChange={(e) => setWhereInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleApplyFilterAndOrder();
-              }}
+              onChange={setWhereInput}
+              onSubmit={handleApplyFilterAndOrder}
+              columns={columns}
               placeholder={t.objWherePlaceholder}
-              aria-label="WHERE filter"
-              className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 font-mono-tabular text-xs focus:bg-[var(--bg-control)] focus:outline-none"
-              style={{ color: 'var(--text-primary)' }}
+              ariaLabel="WHERE filter"
             />
           </div>
 
@@ -668,17 +666,14 @@ export function ObjectDataGrid({
             >
               ORDER BY
             </span>
-            <input
-              type="text"
+            <ClauseSuggestInput
+              kind="orderBy"
               value={orderByInput}
-              onChange={(e) => setOrderByInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleApplyFilterAndOrder();
-              }}
+              onChange={setOrderByInput}
+              onSubmit={handleApplyFilterAndOrder}
+              columns={columns}
               placeholder={t.objOrderByPlaceholder}
-              aria-label="ORDER BY clause"
-              className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 font-mono-tabular text-xs focus:bg-[var(--bg-control)] focus:outline-none"
-              style={{ color: 'var(--text-primary)' }}
+              ariaLabel="ORDER BY clause"
             />
           </div>
         </div>
