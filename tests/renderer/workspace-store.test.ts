@@ -139,7 +139,7 @@ describe('workspace-store', () => {
     await store.getState().bootstrap();
 
     const tabId = store.getState().openNewTab();
-    store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 1;');
+    store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 1 WHERE id = 1;');
     await store.getState().runActiveQuery();
 
     expect(store.getState().tabs.find((t) => t.id === tabId)?.hasOpenTransaction).toBe(true);
@@ -159,7 +159,7 @@ describe('workspace-store', () => {
     await store.getState().bootstrap();
 
     const tabId = store.getState().openNewTab();
-    store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 2;');
+    store.getState().updateTabSql(tabId, 'BEGIN TRAN; UPDATE dbo.Orders SET status = 2 WHERE id = 2;');
     await store.getState().runActiveQuery();
 
     const blocked = await store.getState().updateTabTarget(tabId, null, null);
@@ -1029,5 +1029,25 @@ describe('workspace-store', () => {
     const lastReq = harness.executedRequests[harness.executedRequests.length - 1];
     expect(lastReq.database).toBe('LiveDb');
     expect(lastReq.rowLimit).toBe(50);
+  });
+
+  it('gates dangerous SQL statements (DELETE/UPDATE without WHERE, TRUNCATE, DROP) behind confirmation and executes on confirm', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      sql: 'DELETE FROM dbo.Orders;',
+    });
+
+    await store.getState().runTabQuery(tabId);
+    expect(harness.executedRequests).toHaveLength(0);
+    expect(store.getState().pendingDangerousRun?.tabId).toBe(tabId);
+    expect(store.getState().pendingDangerousRun?.findings[0]?.kind).toBe('delete_no_where');
+
+    // Confirm executes the guarded query
+    await store.getState().confirmPendingDangerousRun();
+    expect(store.getState().pendingDangerousRun).toBeNull();
+    expect(harness.executedRequests).toHaveLength(1);
+    expect(harness.executedRequests[0].sql).toBe('DELETE FROM dbo.Orders;');
   });
 });

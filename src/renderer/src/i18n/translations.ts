@@ -576,6 +576,32 @@ export interface TranslationDictionary {
   splitResultTabHint: string;
   closeSplitResultHint: string;
   secondaryResultLabel: string;
+
+  // Phase 6: Safety Guard, TX Commit/Rollback, Find/Replace, History, Export Selected, Auto-Refresh, Word Wrap
+  safeGuardTitle: string;
+  safeGuardProdBanner: string;
+  safeGuardBody: string;
+  safeGuardExecuteBtn: string;
+  safeGuardDeleteNoWhere: string;
+  safeGuardUpdateNoWhere: string;
+  safeGuardTruncate: string;
+  safeGuardDrop: string;
+  commitTxBtn: string;
+  rollbackTxBtn: string;
+  findInEditorTooltip: string;
+  historyNavTab: string;
+  historySearchPlaceholder: string;
+  historyErrorsOnly: string;
+  historyClearBtn: string;
+  historyEmptyTitle: string;
+  historyEmptyHint: string;
+  historyOpenNewTab: string;
+  historyInsertSql: string;
+  exportScopeAll: string;
+  exportScopeSelected: string;
+  autoRefreshOff: string;
+  autoRefreshLabel: string;
+  wordWrapToggleBtn: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1166,6 +1192,31 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     splitResultTabHint: 'Compare side-by-side',
     closeSplitResultHint: 'Close side-by-side result',
     secondaryResultLabel: 'Compare Result',
+
+    safeGuardTitle: 'Potentially Destructive SQL Detected',
+    safeGuardProdBanner: 'PRODUCTION CONNECTION: Double-check every statement before proceeding.',
+    safeGuardBody: 'The following statement(s) can permanently modify or drop data without a WHERE filter:',
+    safeGuardExecuteBtn: 'Execute Anyway',
+    safeGuardDeleteNoWhere: 'DELETE without WHERE',
+    safeGuardUpdateNoWhere: 'UPDATE without WHERE',
+    safeGuardTruncate: 'TRUNCATE TABLE',
+    safeGuardDrop: 'DROP object / database',
+    commitTxBtn: 'Commit',
+    rollbackTxBtn: 'Rollback',
+    findInEditorTooltip: 'Find & Replace (Ctrl+F / Ctrl+H)',
+    historyNavTab: 'History',
+    historySearchPlaceholder: 'Search executed SQL, DB, or error...',
+    historyErrorsOnly: 'Errors only',
+    historyClearBtn: 'Clear',
+    historyEmptyTitle: 'No query history yet',
+    historyEmptyHint: 'Executed queries will appear here automatically.',
+    historyOpenNewTab: 'Open in New Tab',
+    historyInsertSql: 'Insert into Active Editor',
+    exportScopeAll: 'All rows',
+    exportScopeSelected: 'Selected rows',
+    autoRefreshOff: 'Off',
+    autoRefreshLabel: 'Auto-refresh',
+    wordWrapToggleBtn: 'Wrap cell text',
   },
 
   id: {
@@ -1757,6 +1808,31 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     splitResultTabHint: 'Bandingkan bersebelahan',
     closeSplitResultHint: 'Tutup panel hasil sebelah',
     secondaryResultLabel: 'Hasil Pembanding',
+
+    safeGuardTitle: 'Peringatan Kueri Berisiko Tinggi',
+    safeGuardProdBanner: 'KONEKSI PRODUCTION: Periksa ulang setiap perintah sebelum melanjutkan.',
+    safeGuardBody: 'Perintah berikut dapat menghapus atau mengubah seluruh data tanpa filter WHERE:',
+    safeGuardExecuteBtn: 'Tetap Jalankan',
+    safeGuardDeleteNoWhere: 'DELETE tanpa WHERE',
+    safeGuardUpdateNoWhere: 'UPDATE tanpa WHERE',
+    safeGuardTruncate: 'TRUNCATE TABLE',
+    safeGuardDrop: 'DROP objek / database',
+    commitTxBtn: 'Commit',
+    rollbackTxBtn: 'Rollback',
+    findInEditorTooltip: 'Cari & Ganti (Ctrl+F / Ctrl+H)',
+    historyNavTab: 'Riwayat',
+    historySearchPlaceholder: 'Cari SQL, DB, atau pesan error...',
+    historyErrorsOnly: 'Error saja',
+    historyClearBtn: 'Bersihkan',
+    historyEmptyTitle: 'Belum ada riwayat eksekusi',
+    historyEmptyHint: 'Setiap kueri yang dijalankan akan tercatat otomatis di sini.',
+    historyOpenNewTab: 'Buka di Tab Baru',
+    historyInsertSql: 'Sisipkan ke Editor Aktif',
+    exportScopeAll: 'Semua baris',
+    exportScopeSelected: 'Baris terpilih',
+    autoRefreshOff: 'Mati',
+    autoRefreshLabel: 'Segarkan otomatis',
+    wordWrapToggleBtn: 'Bungkus teks sel',
   },
 };
 

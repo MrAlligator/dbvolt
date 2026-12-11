@@ -1358,6 +1358,42 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             </ToolbarHoverTip>
           )}
 
+          {activeTab.hasOpenTransaction && !activeTab.isRunning && (
+            <div className="ml-1 flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  void getWorkspaceStore().getState().runTabQuery(activeTab.id, {
+                    overrideSql: 'COMMIT;',
+                    overrideTitle: 'COMMIT',
+                    bypassSafetyGuard: true,
+                  })
+                }
+                title="COMMIT;"
+                className="dbvolt-btn-run flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold"
+              >
+                <Check className="h-3 w-3" />
+                {toolbarDensity !== 'compact' && <span>{t.commitTxBtn}</span>}
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  void getWorkspaceStore().getState().runTabQuery(activeTab.id, {
+                    overrideSql: 'ROLLBACK;',
+                    overrideTitle: 'ROLLBACK',
+                    bypassSafetyGuard: true,
+                  })
+                }
+                title="ROLLBACK;"
+                className="dbvolt-btn-danger flex h-7 items-center rounded-md px-2 text-[11px] font-semibold"
+              >
+                {toolbarDensity !== 'compact' ? t.rollbackTxBtn : 'RB'}
+              </button>
+            </div>
+          )}
+
           <span
             className="mx-1 h-4 w-px shrink-0"
             style={{ backgroundColor: 'var(--border-hairline)' }}

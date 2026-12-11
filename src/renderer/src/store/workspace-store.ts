@@ -14,6 +14,10 @@ import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
 } from '../../../shared/sql-statements';
+import {
+  detectDangerousSqlStatements,
+  type DangerousSqlFinding,
+} from '../../../shared/sql-safety';
 import type {
   BatchResultSet,
   CellValue,
@@ -257,6 +261,27 @@ export interface WorkspaceState {
     connectionId: string | null;
     database: string | null;
   } | null;
+  pendingDangerousRun: {
+    tabId: string;
+    sql: string;
+    selectionStartLine: number;
+    findings: DangerousSqlFinding[];
+    connectionName: string;
+    database: string | null;
+    environment?: ConnectionEnvironment;
+    opts?: {
+      mode?: 'smart' | 'all';
+      explicitRange?: { from: number; to: number };
+      cursorOffset?: number;
+      inNewResultTab?: boolean;
+      overrideSql?: string;
+      overrideTitle?: string;
+      overrideStartLine?: number;
+      overrideConnectionId?: string | null;
+      overrideDatabase?: string | null;
+      skipDirtyConfirm?: boolean;
+    };
+  } | null;
 
   inspectedRow: InspectedRowState | null;
   inspectorOpen: boolean;
@@ -379,6 +404,7 @@ export interface WorkspaceState {
     inNewResultTab?: boolean;
     overrideSql?: string;
     overrideTitle?: string;
+    bypassSafetyGuard?: boolean;
   }): Promise<void>;
   runTabQuery(
     tabId: string,
@@ -393,8 +419,11 @@ export interface WorkspaceState {
       overrideConnectionId?: string | null;
       overrideDatabase?: string | null;
       skipDirtyConfirm?: boolean;
+      bypassSafetyGuard?: boolean;
     }
   ): Promise<void>;
+  confirmPendingDangerousRun(): Promise<void>;
+  dismissPendingDangerousRun(): void;
   reRunResultTab(
     tabId: string,
     resultTabId?: string | null,
@@ -855,6 +884,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     pendingCloseAfterVaultSaveTabId: null,
     pendingAppCloseConfirm: false,
     pendingTxTargetChange: null,
+    pendingDangerousRun: null,
 
     inspectedRow: null,
     inspectorOpen: false,
@@ -2212,6 +2242,36 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return;
       }
 
+      if (!opts?.bypassSafetyGuard) {
+        const targetConn = state.connections.find(
+          (c) =>
+            c.id ===
+            (opts?.overrideConnectionId !== undefined
+              ? opts.overrideConnectionId
+              : tab.connectionId)
+        );
+        const findings = detectDangerousSqlStatements(
+          sqlToRun,
+          targetConn?.dialect ?? 'mssql'
+        );
+        if (findings.length > 0) {
+          set({
+            pendingDangerousRun: {
+              tabId: tab.id,
+              sql: sqlToRun,
+              selectionStartLine,
+              findings,
+              connectionName: targetConn?.name ?? 'Database',
+              database:
+                opts?.overrideDatabase !== undefined ? opts.overrideDatabase : tab.database,
+              environment: targetConn?.environment,
+              opts,
+            },
+          });
+          return;
+        }
+      }
+
       const existingResultTabs: QueryResultTabItem[] =
         tab.resultTabs && tab.resultTabs.length > 0
           ? tab.resultTabs
@@ -2481,6 +2541,22 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         overrideDatabase: entry?.lastRunRequest?.database,
         skipDirtyConfirm: true,
       });
+    },
+
+    async confirmPendingDangerousRun(): Promise<void> {
+      const pending = get().pendingDangerousRun;
+      if (!pending) return;
+      set({ pendingDangerousRun: null });
+      await get().runTabQuery(pending.tabId, {
+        ...pending.opts,
+        overrideSql: pending.sql,
+        overrideStartLine: pending.selectionStartLine,
+        bypassSafetyGuard: true,
+      });
+    },
+
+    dismissPendingDangerousRun(): void {
+      set({ pendingDangerousRun: null });
     },
 
     async cancelTabQuery(tabId: string): Promise<void> {

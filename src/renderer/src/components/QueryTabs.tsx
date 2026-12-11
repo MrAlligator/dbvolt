@@ -53,6 +53,7 @@ export function QueryTabs({
   const pendingUnsavedCloseTabId = useWorkspaceStore((s) => s.pendingUnsavedCloseTabId);
   const pendingAppCloseConfirm = useWorkspaceStore((s) => s.pendingAppCloseConfirm);
   const pendingTxTargetChange = useWorkspaceStore((s) => s.pendingTxTargetChange);
+  const pendingDangerousRun = useWorkspaceStore((s) => s.pendingDangerousRun);
 
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -67,6 +68,8 @@ export function QueryTabs({
   const dismissPendingTxClose = useWorkspaceStore((s) => s.dismissPendingTxClose);
   const dismissUnsavedClose = useWorkspaceStore((s) => s.dismissUnsavedClose);
   const dismissAppCloseConfirm = useWorkspaceStore((s) => s.dismissAppCloseConfirm);
+  const confirmPendingDangerousRun = useWorkspaceStore((s) => s.confirmPendingDangerousRun);
+  const dismissPendingDangerousRun = useWorkspaceStore((s) => s.dismissPendingDangerousRun);
 
   const [tabCtxMenu, setTabCtxMenu] = useState<{
     tab: WorkspaceTab;
@@ -557,7 +560,7 @@ export function QueryTabs({
           );
         })()}
 
-      {/* Unsaved Work Before App Exit Confirmation Modal */}
+      {/* App Exit Unsaved / Open Transaction Warning Modal */}
       {groupId === 'left' && pendingAppCloseConfirm && dirtyOrTxTabs.length > 0 && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
@@ -646,6 +649,112 @@ export function QueryTabs({
                 className="dbvolt-btn-danger rounded-lg px-3.5 py-1.5 text-xs font-semibold"
               >
                 {t.discardAndExitBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Safe Execution Guard Modal (DELETE/UPDATE without WHERE, TRUNCATE, DROP) */}
+      {groupId === 'left' && pendingDangerousRun && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="safe-guard-title"
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl p-5 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              border: '1px solid var(--border-popover)',
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: 'rgba(248, 113, 113, 0.16)' }}
+              >
+                <AlertTriangle className="h-4 w-4" style={{ color: 'var(--status-err)' }} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 id="safe-guard-title" className="text-sm font-semibold">
+                  {t.safeGuardTitle}
+                </h3>
+                <p className="mt-0.5 text-[11px] font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                  {pendingDangerousRun.connectionName}
+                  {pendingDangerousRun.database ? ` / ${pendingDangerousRun.database}` : ''}
+                </p>
+
+                {pendingDangerousRun.environment === 'production' && (
+                  <div
+                    className="mt-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold"
+                    style={{
+                      backgroundColor: 'rgba(248, 113, 113, 0.15)',
+                      border: '1px solid rgba(248, 113, 113, 0.35)',
+                      color: 'var(--status-err)',
+                    }}
+                  >
+                    {t.safeGuardProdBanner}
+                  </div>
+                )}
+
+                <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {t.safeGuardBody}
+                </p>
+
+                <ul
+                  className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-lg p-2.5 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  {pendingDangerousRun.findings.map((f, idx) => {
+                    const label =
+                      f.kind === 'delete_no_where'
+                        ? t.safeGuardDeleteNoWhere
+                        : f.kind === 'update_no_where'
+                          ? t.safeGuardUpdateNoWhere
+                          : f.kind === 'truncate_table'
+                            ? t.safeGuardTruncate
+                            : t.safeGuardDrop;
+                    return (
+                      <li key={idx} className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold" style={{ color: 'var(--status-err)' }}>
+                          <span>{label}</span>
+                          <span className="font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                            {t.lineLabel} {f.line}
+                          </span>
+                        </div>
+                        <div className="truncate font-mono-tabular text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                          {f.snippet}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={dismissPendingDangerousRun}
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmPendingDangerousRun()}
+                className="dbvolt-btn-danger rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+              >
+                {t.safeGuardExecuteBtn}
               </button>
             </div>
           </div>
