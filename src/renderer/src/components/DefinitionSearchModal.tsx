@@ -187,7 +187,7 @@ export function DefinitionSearchModal(): React.JSX.Element | null {
           </select>
 
           <div
-            className="flex min-w-[220px] flex-1 items-center gap-1.5 rounded-lg px-2.5 py-1.5"
+            className="dbvolt-search-shell flex min-w-[220px] flex-1 items-center gap-1.5 rounded-xl px-2.5 py-1.5"
             style={{
               backgroundColor: 'var(--bg-control)',
               border: '1px solid var(--border-hairline)',

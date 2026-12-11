@@ -220,6 +220,21 @@ body,
   outline-offset: -1px;
 }
 
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
+.dbvolt-search-shell {
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.dbvolt-search-shell:focus-within {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;

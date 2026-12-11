@@ -239,49 +239,54 @@ export function CommandPaletteModal(): React.JSX.Element | null {
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div
-          className="flex items-center gap-2.5 border-b px-3.5 py-2.5"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIdx(0);
+        <div className="p-2.5 pb-1.5">
+          <div
+            className="dbvolt-search-shell flex items-center gap-2.5 rounded-xl border px-3.5 py-2"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              borderColor: 'var(--border-hairline)',
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setOpen(false);
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSelectedIdx((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSelectedIdx((i) =>
-                  filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
-                );
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                executeEntry(filtered[selectedIdx]);
-              }
-            }}
-            placeholder={
-              language === 'id'
-                ? 'Cari tabel, query Vault, atau tool DBVolt... (Ctrl+P)'
-                : 'Search tables, Vault queries, or DBVolt tools... (Ctrl+P)'
-            }
-            className="min-w-0 flex-1 bg-transparent text-xs outline-none"
-          />
-          <kbd
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px]"
-            style={{ backgroundColor: 'var(--bg-control)', color: 'var(--text-muted)' }}
           >
-            <Command className="h-2.5 w-2.5" />P
-          </kbd>
+            <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setOpen(false);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSelectedIdx((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSelectedIdx((i) =>
+                    filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
+                  );
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  executeEntry(filtered[selectedIdx]);
+                }
+              }}
+              placeholder={
+                language === 'id'
+                  ? 'Cari tabel, query Vault, atau tool DBVolt... (Ctrl+P)'
+                  : 'Search tables, Vault queries, or DBVolt tools... (Ctrl+P)'
+              }
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+            />
+            <kbd
+              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[10px]"
+              style={{ backgroundColor: 'var(--bg-panel)', color: 'var(--text-muted)' }}
+            >
+              <Command className="h-2.5 w-2.5" />P
+            </kbd>
+          </div>
         </div>
 
         <div className="max-h-[54vh] overflow-y-auto p-1.5">
