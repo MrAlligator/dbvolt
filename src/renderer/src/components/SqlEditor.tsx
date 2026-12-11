@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+} from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
 import {
@@ -875,6 +880,10 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         highlightActiveLine(),
         history(),
         bracketMatching(),
+        closeBrackets(),
+        EditorState.languageData.of(() => [
+          { closeBrackets: { brackets: ['(', '[', '{', "'", '"', '`'] } },
+        ]),
         autocompletion({
           override: [
             createSmartSqlCompletionSource((): SmartSqlCompletionConfig => {
@@ -1024,6 +1033,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               return true;
             },
           },
+          ...closeBracketsKeymap,
           ...searchKeymap,
           ...defaultKeymap,
           ...historyKeymap,
