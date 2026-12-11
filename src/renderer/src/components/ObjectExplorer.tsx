@@ -301,8 +301,8 @@ export function ObjectExplorer(): React.JSX.Element {
   const headerBarRef = useRef<HTMLDivElement | null>(null);
   const headerOverflowRef = useRef<HTMLDivElement | null>(null);
   const sidebarWidth = useElementWidth(headerBarRef, 280);
-  const isCompactHeader = sidebarWidth < 340;
-  const isVeryCompactHeader = sidebarWidth < 260;
+  const isCompactHeader = sidebarWidth < 280;
+  const isVeryCompactHeader = sidebarWidth < 210;
 
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const treeScrollRef = useRef<HTMLDivElement | null>(null);
@@ -3134,7 +3134,7 @@ export function ObjectExplorer(): React.JSX.Element {
             onClick={() => setSidebarMode('explorer')}
             title={t.explorerNavTab}
             aria-label={t.explorerNavTab}
-            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors"
+            className="flex h-6 items-center justify-center rounded-md px-2 transition-colors"
             style={{
               backgroundColor:
                 sidebarMode === 'explorer' ? 'var(--bg-elevated)' : 'transparent',
@@ -3144,18 +3144,15 @@ export function ObjectExplorer(): React.JSX.Element {
                   : 'var(--text-muted)',
             }}
           >
-            <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} />
-            {(!isCompactHeader || (sidebarMode === 'explorer' && !isVeryCompactHeader)) && (
-              <span className="truncate">{t.explorerNavTab}</span>
-            )}
+            <Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
           </button>
 
           <button
             type="button"
             onClick={() => setSidebarMode('vault')}
-            title={t.queryVaultNavTab}
+            title={`${t.queryVaultNavTab} (Ctrl+Shift+L)`}
             aria-label={t.queryVaultNavTab}
-            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors"
+            className="flex h-6 items-center justify-center gap-1 rounded-md px-2 transition-colors"
             style={{
               backgroundColor:
                 sidebarMode === 'vault' ? 'var(--bg-elevated)' : 'transparent',
@@ -3165,10 +3162,7 @@ export function ObjectExplorer(): React.JSX.Element {
                   : 'var(--text-muted)',
             }}
           >
-            <Sparkles className="h-3 w-3 shrink-0" style={{ color: '#fbbf24' }} />
-            {(!isCompactHeader || (sidebarMode === 'vault' && !isVeryCompactHeader)) && (
-              <span className="truncate">{t.queryVaultNavTab}</span>
-            )}
+            <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: '#fbbf24' }} />
             {savedQueries.length > 0 && (
               <span
                 className="rounded-full px-1 font-mono-tabular text-[9.5px]"
@@ -3187,7 +3181,7 @@ export function ObjectExplorer(): React.JSX.Element {
             onClick={() => setSidebarMode('history')}
             title={`${t.historyNavTab} (Ctrl+Shift+H)`}
             aria-label={t.historyNavTab}
-            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors"
+            className="flex h-6 items-center justify-center rounded-md px-2 transition-colors"
             style={{
               backgroundColor:
                 sidebarMode === 'history' ? 'var(--bg-elevated)' : 'transparent',
@@ -3197,10 +3191,7 @@ export function ObjectExplorer(): React.JSX.Element {
                   : 'var(--text-muted)',
             }}
           >
-            <Clock className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} />
-            {(!isCompactHeader || (sidebarMode === 'history' && !isVeryCompactHeader)) && (
-              <span className="truncate">{t.historyNavTab}</span>
-            )}
+            <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
           </button>
         </div>
 
