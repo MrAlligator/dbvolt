@@ -11,6 +11,7 @@ import { SessionManager } from './db/session-manager';
 import { registerIpcHandlers } from './ipc';
 import { createElectronCredentialVault } from './security/credential-vault';
 import { ConfigStore } from './store/config-store';
+import { initAutoUpdater } from './updater';
 
 let mainWindow: BrowserWindow | null = null;
 let store: ConfigStore | null = null;
@@ -202,6 +203,7 @@ void app.whenReady().then(() => {
   });
 
   mainWindow = createMainWindow();
+  initAutoUpdater(() => mainWindow);
 });
 
 app.on('window-all-closed', () => {

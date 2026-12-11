@@ -286,4 +286,28 @@ export interface DbVoltApi {
     isMaximized(): Promise<boolean>;
     close(): Promise<void>;
   };
+  updater?: {
+    getState(): Promise<AppUpdateStatus>;
+    check(): Promise<AppUpdateStatus>;
+    install(): Promise<void>;
+    onStatus(cb: (status: AppUpdateStatus) => void): () => void;
+  };
+}
+
+export type AppUpdateState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+  | 'dev';
+
+export interface AppUpdateStatus {
+  state: AppUpdateState;
+  currentVersion: string;
+  availableVersion?: string;
+  progressPercent?: number;
+  message?: string;
 }

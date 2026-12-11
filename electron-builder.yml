@@ -4,6 +4,9 @@ artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   buildResources: build
   output: release
+publish:
+  provider: github
+  releaseType: draft
 files:
   - "!**/.vscode/*"
   - "!src/*"

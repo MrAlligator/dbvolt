@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
-import type { DbVoltApi } from '../shared/types';
+import type { AppUpdateStatus, DbVoltApi } from '../shared/types';
 
 const api: DbVoltApi = {
   connections: {
@@ -63,6 +63,20 @@ const api: DbVoltApi = {
     toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE),
     isMaximized: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_MAXIMIZED),
     close: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CLOSE),
+  },
+  updater: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_STATE),
+    check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK),
+    install: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_INSTALL),
+    onStatus: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, next: AppUpdateStatus): void => {
+        cb(next);
+      };
+      ipcRenderer.on(IPC_CHANNELS.UPDATER_STATUS, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.UPDATER_STATUS, listener);
+      };
+    },
   },
 };
 

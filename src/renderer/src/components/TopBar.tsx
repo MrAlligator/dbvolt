@@ -37,6 +37,7 @@ import {
   formatResultSetMarkdown,
   formatResultSetSqlInsert,
 } from '../../../shared/export-formatters';
+import type { AppUpdateStatus } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
@@ -101,6 +102,7 @@ export function TopBar(): React.JSX.Element {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [showSavedFlash, setShowSavedFlash] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const toolsRef = useRef<HTMLDivElement | null>(null);
@@ -116,6 +118,13 @@ export function TopBar(): React.JSX.Element {
     const timer = setTimeout(() => setShowSavedFlash(false), 1800);
     return () => clearTimeout(timer);
   }, [lastVaultSaveFlash]);
+
+  useEffect(() => {
+    const updater = window.dbvolt?.updater;
+    if (!updater) return;
+    void updater.getState().then((s) => setUpdateStatus(s)).catch(() => undefined);
+    return updater.onStatus((next) => setUpdateStatus(next));
+  }, []);
 
   useEffect(() => {
     const syncMaximized = (): void => {
@@ -471,6 +480,43 @@ export function TopBar(): React.JSX.Element {
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
+          {updateStatus?.state === 'downloaded' && (
+            <button
+              type="button"
+              onClick={() => void window.dbvolt?.updater?.install()}
+              title={
+                language === 'id'
+                  ? `Update v${updateStatus.availableVersion ?? ''} siap. Klik untuk restart.`
+                  : `Update v${updateStatus.availableVersion ?? ''} ready. Click to restart.`
+              }
+              className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors"
+              style={{
+                backgroundColor: 'rgba(52, 211, 153, 0.16)',
+                color: '#34d399',
+                border: '1px solid rgba(52, 211, 153, 0.3)',
+              }}
+            >
+              <Download className="h-3 w-3 shrink-0" />
+              <span>
+                {language === 'id' ? 'Restart Update' : 'Restart to Update'}
+              </span>
+            </button>
+          )}
+
+          {updateStatus?.state === 'downloading' && (
+            <span
+              className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <Download className="h-3 w-3 shrink-0 animate-pulse" />
+              <span>{updateStatus.progressPercent ?? 0}%</span>
+            </span>
+          )}
+
           <div ref={toolsRef} className="relative">
             <button
               type="button"

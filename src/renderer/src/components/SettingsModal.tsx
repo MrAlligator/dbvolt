@@ -26,7 +26,7 @@ import {
   type AiSettingsConfig,
 } from '../../../shared/ai-assistant';
 import type { SqlFormatStyle } from '../../../shared/sql-formatter';
-import type { UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
+import type { AppUpdateStatus, UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { RowLimitControl } from './RowLimitControl';
@@ -60,6 +60,15 @@ export function SettingsModal(): React.JSX.Element | null {
   const [aiStatusMsg, setAiStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const updater = window.dbvolt?.updater;
+    if (!updater) return;
+    void updater.getState().then((s) => setUpdateStatus(s)).catch(() => undefined);
+    return updater.onStatus((next) => setUpdateStatus(next));
+  }, [settingsOpen]);
   const [aiBusy, setAiBusy] = useState(false);
   const [availableModels, setAvailableModels] = useState<AiModelOption[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -1093,9 +1102,61 @@ export function SettingsModal(): React.JSX.Element | null {
 
         {/* Footer */}
         <div
-          className="flex shrink-0 items-center justify-end border-t px-5 py-3"
+          className="flex shrink-0 items-center justify-between gap-3 border-t px-5 py-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
+          <div className="flex min-w-0 items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="font-mono-tabular">
+              DBVolt v{updateStatus?.currentVersion ?? '0.1.0'}
+            </span>
+            {window.dbvolt?.updater && (
+              <>
+                <span>·</span>
+                {updateStatus?.state === 'downloaded' ? (
+                  <button
+                    type="button"
+                    onClick={() => void window.dbvolt?.updater?.install()}
+                    className="rounded-md px-2 py-0.5 font-semibold text-emerald-400 hover:bg-emerald-500/15"
+                  >
+                    {language === 'id'
+                      ? `Restart untuk update v${updateStatus.availableVersion ?? ''}`
+                      : `Restart to install v${updateStatus.availableVersion ?? ''}`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'}
+                    onClick={() => void window.dbvolt?.updater?.check().then((s) => setUpdateStatus(s))}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${updateStatus?.state === 'checking' ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {updateStatus?.state === 'checking'
+                        ? language === 'id'
+                          ? 'Memeriksa...'
+                          : 'Checking...'
+                        : updateStatus?.state === 'downloading'
+                          ? `${language === 'id' ? 'Mengunduh' : 'Downloading'} ${updateStatus.progressPercent ?? 0}%`
+                          : updateStatus?.state === 'not-available'
+                            ? language === 'id'
+                              ? 'Sudah versi terbaru'
+                              : 'Up to date'
+                            : updateStatus?.state === 'dev'
+                              ? language === 'id'
+                                ? 'Mode Dev (update nonaktif)'
+                                : 'Dev mode'
+                              : language === 'id'
+                                ? 'Cek Update'
+                                : 'Check for Updates'}
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
