@@ -402,3 +402,31 @@ export function computeSelectionAggregates(values: CellValue[]): SelectionAggreg
     max,
   };
 }
+
+/** Formats selected or column values into a SQL `col IN (...)` clause, deduplicating non-null items. */
+export function formatSqlInClause(values: CellValue[], columnName?: string): string {
+  const seen = new Set<string>();
+  const literals: string[] = [];
+
+  for (const val of values) {
+    if (val === null || val === undefined) continue;
+    let literal: string;
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      literal = String(val);
+    } else if (typeof val === 'boolean') {
+      literal = val ? '1' : '0';
+    } else {
+      literal = `'${String(val).replace(/'/g, "''")}'`;
+    }
+    if (!seen.has(literal)) {
+      seen.add(literal);
+      literals.push(literal);
+    }
+  }
+
+  if (literals.length === 0) {
+    return columnName ? `${columnName} IS NULL` : 'IN ()';
+  }
+  const inPart = `IN (${literals.join(', ')})`;
+  return columnName ? `${columnName} IN (${literals.join(', ')})` : inPart;
+}

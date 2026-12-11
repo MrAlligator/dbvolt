@@ -8,9 +8,11 @@ import React, {
 } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Braces,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Columns3,
@@ -49,6 +51,7 @@ import {
   computeSelectionAggregates,
   filterAndSortResultRows,
   formatCompactDataType,
+  formatSqlInClause,
   type ResultSortState,
   type ResultValueCategory,
 } from '../../../shared/result-grid-utils';
@@ -280,6 +283,22 @@ export function SmartResultGrid({
   const [vkOpen, setVkOpen] = useState(false);
   const [previewStatements, setPreviewStatements] = useState<string[] | null>(null);
   const [gridError, setGridError] = useState<string | null>(null);
+  const [mutationStatus, setMutationStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  const showMutationStatus = useCallback((status: { ok: boolean; text: string }) => {
+    setMutationStatus(status);
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    if (status.ok) {
+      statusTimerRef.current = window.setTimeout(() => {
+        setMutationStatus(null);
+        statusTimerRef.current = null;
+      }, 4500);
+    }
+  }, []);
 
   const [cellCtxMenu, setCellCtxMenu] = useState<{
     open: boolean;
@@ -997,122 +1016,141 @@ export function SmartResultGrid({
       return;
     }
     const targetDb = activeTarget.database || effectiveDb;
+    const stmtCount = previewStatements.length;
+    const t0 = performance.now();
 
-    if (hasOpenTransaction) {
-      if (
-        dialect === 'postgres' &&
-        activeTarget.database &&
-        database &&
-        activeTarget.database.toLowerCase() !== database.toLowerCase()
-      ) {
-        throw new Error(
-          `Cannot apply cross-database changes to "${activeTarget.database}" inside an open PostgreSQL transaction on "${database}".`
-        );
-      }
-      // [Builder Call 2] Execute inside active tab's pinned session (passing tab's own database so SessionManager never rolls back or runs unintended USE)
-      const res = await window.dbvolt.query.execute({
-        tabId,
-        connectionId,
-        database: database || undefined,
-        sql: previewStatements.join('\n'),
-        rowLimit: null,
-      });
-      const err = res.messages.find((m) => m.level === 'error');
-      if (err) {
-        throw new Error(err.text);
-      }
-    } else {
-      await applyObjectMutationsWithFallback(window.dbvolt, dialect, {
-        connectionId,
-        database: targetDb,
-        statements: previewStatements,
-        transactional: true,
-      });
-    }
-
-    // [Builder Call 3] Patch BatchResultSet.rows in-memory so scroll/widths/filter stay intact!
-    const targetSnap = activeTarget;
-    const updatesSnap = activeTargetUpdates;
-    const deletesSnap = activeTargetDeletes;
-    const insertsSnap = isSingleTableQuery ? [...stagedInserts].reverse() : [];
-
-    patchTabResultSet(tabId, resultTabId, resultSet.index, (prevRs) => {
-      const nextRows: CellValue[][] = [];
-
-      for (let rIdx = 0; rIdx < prevRs.rows.length; rIdx++) {
-        const origRowRef = prevRs.rows[rIdx];
-        const wasLockedGen = isRowLockedGeneratedKey(origRowRef);
-        const rowCopy = [...origRowRef];
-        if (wasLockedGen) {
-          markRowLockedGeneratedKey(rowCopy);
-          nextRows.push(rowCopy);
-          continue;
+    try {
+      if (hasOpenTransaction) {
+        if (
+          dialect === 'postgres' &&
+          activeTarget.database &&
+          database &&
+          activeTarget.database.toLowerCase() !== database.toLowerCase()
+        ) {
+          throw new Error(
+            `Cannot apply cross-database changes to "${activeTarget.database}" inside an open PostgreSQL transaction on "${database}".`
+          );
         }
-
-        const sigInfo = computeRowPkSignature({
-          row: rowCopy,
-          targetId: targetSnap.id,
-          keyDbColumns: effectiveKeyDbCols,
-          formalPkMode,
-          columnsLineage: editAnalysis.columns,
+        // [Builder Call 2] Execute inside active tab's pinned session (passing tab's own database so SessionManager never rolls back or runs unintended USE)
+        const res = await window.dbvolt.query.execute({
+          tabId,
+          connectionId,
+          database: database || undefined,
+          sql: previewStatements.join('\n'),
+          rowLimit: null,
         });
+        const err = res.messages.find((m) => m.level === 'error');
+        if (err) {
+          throw new Error(err.text);
+        }
+      } else {
+        await applyObjectMutationsWithFallback(window.dbvolt, dialect, {
+          connectionId,
+          database: targetDb,
+          statements: previewStatements,
+          transactional: true,
+        });
+      }
 
-        if (sigInfo && deletesSnap[sigInfo.signature]) {
-          if (isSingleTableQuery || targetSnap.isPrimaryFrom || !targetSnap.isOuterJoined) {
-            // Remove deleted base or INNER JOINed row
+      // [Builder Call 3] Patch BatchResultSet.rows in-memory so scroll/widths/filter stay intact!
+      const targetSnap = activeTarget;
+      const updatesSnap = activeTargetUpdates;
+      const deletesSnap = activeTargetDeletes;
+      const insertsSnap = isSingleTableQuery ? [...stagedInserts].reverse() : [];
+
+      patchTabResultSet(tabId, resultTabId, resultSet.index, (prevRs) => {
+        const nextRows: CellValue[][] = [];
+
+        for (let rIdx = 0; rIdx < prevRs.rows.length; rIdx++) {
+          const origRowRef = prevRs.rows[rIdx];
+          const wasLockedGen = isRowLockedGeneratedKey(origRowRef);
+          const rowCopy = [...origRowRef];
+          if (wasLockedGen) {
+            markRowLockedGeneratedKey(rowCopy);
+            nextRows.push(rowCopy);
             continue;
           }
-          // Outer-joined secondary target deleted: null out its projected columns
-          for (const cl of editAnalysis.columns) {
-            if (cl.targetId === targetSnap.id) {
-              rowCopy[cl.colIdx] = null;
-            }
-          }
-          nextRows.push(rowCopy);
-          continue;
-        }
 
-        if (sigInfo && updatesSnap[sigInfo.signature]) {
-          const patchMap = updatesSnap[sigInfo.signature].changesByDbCol;
-          for (const cl of editAnalysis.columns) {
-            if (cl.targetId === targetSnap.id && cl.dbColumnName) {
-              const matchedKey = findCaseInsensitiveKey(patchMap, cl.dbColumnName);
-              if (matchedKey !== undefined) {
-                rowCopy[cl.colIdx] = patchMap[matchedKey];
+          const sigInfo = computeRowPkSignature({
+            row: rowCopy,
+            targetId: targetSnap.id,
+            keyDbColumns: effectiveKeyDbCols,
+            formalPkMode,
+            columnsLineage: editAnalysis.columns,
+          });
+
+          if (sigInfo && deletesSnap[sigInfo.signature]) {
+            if (isSingleTableQuery || targetSnap.isPrimaryFrom || !targetSnap.isOuterJoined) {
+              // Remove deleted base or INNER JOINed row
+              continue;
+            }
+            // Outer-joined secondary target deleted: null out its projected columns
+            for (const cl of editAnalysis.columns) {
+              if (cl.targetId === targetSnap.id) {
+                rowCopy[cl.colIdx] = null;
+              }
+            }
+            nextRows.push(rowCopy);
+            continue;
+          }
+
+          if (sigInfo && updatesSnap[sigInfo.signature]) {
+            const patchMap = updatesSnap[sigInfo.signature].changesByDbCol;
+            for (const cl of editAnalysis.columns) {
+              if (cl.targetId === targetSnap.id && cl.dbColumnName) {
+                const matchedKey = findCaseInsensitiveKey(patchMap, cl.dbColumnName);
+                if (matchedKey !== undefined) {
+                  rowCopy[cl.colIdx] = patchMap[matchedKey];
+                }
               }
             }
           }
+          nextRows.push(rowCopy);
         }
-        nextRows.push(rowCopy);
-      }
 
-      for (const ins of insertsSnap) {
-        let missingGeneratedKey = false;
-        const newRow: CellValue[] = prevRs.columns.map((_, cIdx) => {
-          const lin = editAnalysis.columns[cIdx];
-          const colMeta = enrichedColumns[cIdx];
-          if (!lin?.dbColumnName) return null;
-          const matchedKey = findCaseInsensitiveKey(ins.valuesByDbCol, lin.dbColumnName);
-          const explicit = matchedKey !== undefined ? ins.valuesByDbCol[matchedKey] : undefined;
-          if (explicit !== undefined) return explicit;
-          if (colMeta?.isPrimaryKey || colMeta?.isAutoIncrement) {
-            missingGeneratedKey = true;
+        for (const ins of insertsSnap) {
+          let missingGeneratedKey = false;
+          const newRow: CellValue[] = prevRs.columns.map((_, cIdx) => {
+            const lin = editAnalysis.columns[cIdx];
+            const colMeta = enrichedColumns[cIdx];
+            if (!lin?.dbColumnName) return null;
+            const matchedKey = findCaseInsensitiveKey(ins.valuesByDbCol, lin.dbColumnName);
+            const explicit = matchedKey !== undefined ? ins.valuesByDbCol[matchedKey] : undefined;
+            if (explicit !== undefined) return explicit;
+            if (colMeta?.isPrimaryKey || colMeta?.isAutoIncrement) {
+              missingGeneratedKey = true;
+            }
+            return null;
+          });
+          if (missingGeneratedKey) {
+            markRowLockedGeneratedKey(newRow);
           }
-          return null;
-        });
-        if (missingGeneratedKey) {
-          markRowLockedGeneratedKey(newRow);
+          nextRows.push(newRow);
         }
-        nextRows.push(newRow);
-      }
 
-      return {
-        ...prevRs,
-        rows: nextRows,
-      };
-    });
+        return {
+          ...prevRs,
+          rows: nextRows,
+        };
+      });
 
-    handleDiscardTargetChanges();
+      handleDiscardTargetChanges();
+      const elapsed = Math.max(1, Math.round(performance.now() - t0));
+      showMutationStatus({
+        ok: true,
+        text:
+          language === 'id'
+            ? `Eksekusi berhasil: ${stmtCount} perubahan diterapkan (${elapsed} ms).`
+            : `Execution succeeded: ${stmtCount} change(s) applied (${elapsed} ms).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showMutationStatus({
+        ok: false,
+        text: language === 'id' ? `Eksekusi gagal: ${msg}` : `Execution failed: ${msg}`,
+      });
+      throw err;
+    }
   };
 
   const copySelectionToClipboard = useCallback(async () => {
@@ -1814,6 +1852,35 @@ export function SmartResultGrid({
           </div>
         )}
       </div>
+
+      {mutationStatus && !collapsed && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: mutationStatus.ok
+              ? 'rgba(52, 211, 153, 0.12)'
+              : 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'var(--border-hairline)',
+            color: mutationStatus.ok ? 'var(--status-ok)' : 'var(--status-err)',
+          }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            {mutationStatus.ok ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="truncate font-medium">{mutationStatus.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setMutationStatus(null)}
+            className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {gridError && !collapsed && (
         <div
@@ -2732,6 +2799,19 @@ export function SmartResultGrid({
               return v === null || v === undefined ? '' : String(v);
             });
             void navigator.clipboard.writeText(vals.join('\n')).catch(() => undefined);
+          }}
+          onCopyAsIn={() => {
+            const colName = enrichedColumns[cellCtxMenu.colIdx]?.name;
+            const useSelectedRows =
+              selectionBounds !== null && selectionBounds.maxRow > selectionBounds.minRow;
+            const targetRowIndices = useSelectedRows
+              ? filteredRowIndices.slice(selectionBounds.minRow, selectionBounds.maxRow + 1)
+              : filteredRowIndices;
+            const vals = targetRowIndices.map(
+              (origIdx) => getEffectiveCellValue(origIdx, cellCtxMenu.colIdx).val
+            );
+            const inClause = formatSqlInClause(vals, colName);
+            void navigator.clipboard.writeText(inClause).catch(() => undefined);
           }}
           onCopyRowAs={(format: RowCopyFormat) => {
             const singleRowSet: BatchResultSet = {

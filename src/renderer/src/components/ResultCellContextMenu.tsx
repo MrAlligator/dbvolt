@@ -37,6 +37,7 @@ export interface ResultCellContextMenuProps {
   onViewFull: () => void;
   onCopyCell: () => void;
   onCopyColumn: () => void;
+  onCopyAsIn?: () => void;
   onCopyRowAs: (format: RowCopyFormat) => void;
   onFilterEquals: () => void;
   onFilterNotEquals: () => void;
@@ -63,6 +64,7 @@ export function ResultCellContextMenu({
   onViewFull,
   onCopyCell,
   onCopyColumn,
+  onCopyAsIn,
   onCopyRowAs,
   onFilterEquals,
   onFilterNotEquals,
@@ -233,6 +235,23 @@ export function ResultCellContextMenu({
           </span>
         </span>
       </button>
+
+      {onCopyAsIn && (
+        <button
+          type="button"
+          role="menuitem"
+          onMouseEnter={() => setRowSubOpen(false)}
+          onClick={() => run(onCopyAsIn)}
+          className={itemClass}
+        >
+          <span className="flex items-center gap-2">
+            <Filter className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+            <span className="truncate">
+              Copy as Query IN ({columnName})
+            </span>
+          </span>
+        </button>
+      )}
 
       <div className="relative" onMouseEnter={() => setRowSubOpen(true)}>
         <button

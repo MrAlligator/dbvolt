@@ -7,6 +7,7 @@ import {
   computeSelectionAggregates,
   filterAndSortResultRows,
   formatCompactDataType,
+  formatSqlInClause,
   MAX_AUTO_RESULT_ROWS,
 } from '../../src/shared/result-grid-utils';
 
@@ -108,5 +109,13 @@ describe('result-grid-utils', () => {
     expect(fiveHundred.cappedAtMaxRows).toBe(true);
     expect(fiveHundred.viewportHeightPx).toBe(36 + 10 * 32 + 9);
     expect(zero.viewportHeightPx).toBeGreaterThanOrEqual(72);
+  });
+
+  it('formats deduplicated SQL IN (...) clauses for numeric and string values', () => {
+    expect(formatSqlInClause([1, 2, 2, null, 3], 'id')).toBe('id IN (1, 2, 3)');
+    expect(formatSqlInClause(["O'Brien", 'Admin', 'Admin'], 'role')).toBe(
+      "role IN ('O''Brien', 'Admin')"
+    );
+    expect(formatSqlInClause([null, null], 'deleted_at')).toBe('deleted_at IS NULL');
   });
 });

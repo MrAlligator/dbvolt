@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   BookOpen,
   Camera,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -26,8 +28,10 @@ import {
   Sparkles,
   Trash2,
   Workflow,
+  X,
 } from 'lucide-react';
 import { formatResultSetSqlInsert } from '../../../shared/export-formatters';
+import { formatSqlInClause } from '../../../shared/result-grid-utils';
 import { captureGridScreenshot } from '../utils/grid-screenshot';
 import {
   MAX_OBJECT_PAGE_SIZE,
@@ -181,6 +185,22 @@ export function ObjectDataGrid({
     });
   });
   const [rows, setRows] = useState<CellValue[][]>(() => initialCached?.rows ?? []);
+  const [mutationStatus, setMutationStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  const showMutationStatus = (status: { ok: boolean; text: string }): void => {
+    setMutationStatus(status);
+    if (statusTimerRef.current) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    if (status.ok) {
+      statusTimerRef.current = window.setTimeout(() => {
+        setMutationStatus(null);
+        statusTimerRef.current = null;
+      }, 4500);
+    }
+  };
   const [executedSql, setExecutedSql] = useState(() => initialCached?.executedSql ?? '');
   const [elapsedMs, setElapsedMs] = useState(() => initialCached?.elapsedMs ?? 0);
   const [loading, setLoading] = useState<boolean>(() => !initialCached);
@@ -637,14 +657,33 @@ export function ObjectDataGrid({
 
   const handleExecuteMutations = async (): Promise<void> => {
     if (!previewStatements || previewStatements.length === 0) return;
-    await applyObjectMutationsWithFallback(window.dbvolt, connection.dialect, {
-      connectionId: connection.id,
-      database: target.database,
-      statements: previewStatements,
-      transactional: true,
-    });
-    invalidateObjectViewCache(connection.id, target.database, target.schema, target.name);
-    await fetchData({ resetTotalCount: true });
+    const stmtCount = previewStatements.length;
+    const t0 = performance.now();
+    try {
+      await applyObjectMutationsWithFallback(window.dbvolt, connection.dialect, {
+        connectionId: connection.id,
+        database: target.database,
+        statements: previewStatements,
+        transactional: true,
+      });
+      invalidateObjectViewCache(connection.id, target.database, target.schema, target.name);
+      await fetchData({ resetTotalCount: true });
+      const elapsed = Math.max(1, Math.round(performance.now() - t0));
+      showMutationStatus({
+        ok: true,
+        text:
+          language === 'id'
+            ? `Eksekusi berhasil: ${stmtCount} perubahan diterapkan (${elapsed} ms).`
+            : `Execution succeeded: ${stmtCount} change(s) applied (${elapsed} ms).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showMutationStatus({
+        ok: false,
+        text: language === 'id' ? `Eksekusi gagal: ${msg}` : `Execution failed: ${msg}`,
+      });
+      throw err;
+    }
   };
 
   const exportableSliceResult = useMemo((): BatchResultSet => {
@@ -926,6 +965,35 @@ export function ObjectDataGrid({
         >
           <Info className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} />
           <span>{t.objViewReadOnlyBanner}</span>
+        </div>
+      )}
+
+      {mutationStatus && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          style={{
+            backgroundColor: mutationStatus.ok
+              ? 'rgba(52, 211, 153, 0.12)'
+              : 'rgba(248, 113, 113, 0.12)',
+            borderColor: 'var(--border-hairline)',
+            color: mutationStatus.ok ? 'var(--status-ok)' : 'var(--status-err)',
+          }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            {mutationStatus.ok ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span className="truncate font-medium">{mutationStatus.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setMutationStatus(null)}
+            className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+          >
+            <X className="h-3 w-3" />
+          </button>
         </div>
       )}
 
@@ -1639,6 +1707,32 @@ export function ObjectDataGrid({
             >
               <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
               <span className="truncate">{t.rowCtxCopyCell}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const colName = rowCtxMenu.col.name;
+                const colIdx = colIndexByName.get(colName) ?? -1;
+                const vals =
+                  colIdx >= 0
+                    ? rows.map((row, rIdx) => {
+                        const patch = cellEdits[rIdx];
+                        return patch &&
+                          Object.prototype.hasOwnProperty.call(patch, colName)
+                          ? patch[colName]
+                          : (row[colIdx] ?? null);
+                      })
+                    : [rowCtxMenu.cellVal];
+                const inClause = formatSqlInClause(vals, colName);
+                void navigator.clipboard.writeText(inClause).catch(() => undefined);
+                setRowCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Filter className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="truncate">Copy as Query IN ({rowCtxMenu.col.name})</span>
             </button>
 
             <button
