@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { app, ipcMain, type BrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
@@ -10,8 +12,13 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   initialized = true;
 
   const currentVersion = app.getVersion();
+  const updaterReady =
+    app.isPackaged &&
+    !process.env['ELECTRON_RENDERER_URL'] &&
+    existsSync(join(process.resourcesPath, 'app-update.yml'));
+
   let status: AppUpdateStatus = {
-    state: app.isPackaged ? 'idle' : 'dev',
+    state: updaterReady ? 'idle' : 'dev',
     currentVersion,
   };
 
@@ -26,7 +33,7 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(IPC_CHANNELS.UPDATER_GET_STATE, () => status);
 
   ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK, async () => {
-    if (!app.isPackaged) {
+    if (!updaterReady) {
       const devStatus: AppUpdateStatus = {
         state: 'dev',
         currentVersion,
@@ -49,12 +56,12 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.UPDATER_INSTALL, () => {
-    if (app.isPackaged && status.state === 'downloaded') {
+    if (updaterReady && status.state === 'downloaded') {
       autoUpdater.quitAndInstall();
     }
   });
 
-  if (!app.isPackaged) {
+  if (!updaterReady) {
     return;
   }
 
