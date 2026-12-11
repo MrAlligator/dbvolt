@@ -21,6 +21,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Workflow,
   X,
 } from 'lucide-react';
 import {
@@ -72,6 +73,7 @@ export function TopBar(): React.JSX.Element {
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const openSchemaSyncModal = useWorkspaceStore((s) => s.openSchemaSyncModal);
   const openDataDictionaryModal = useWorkspaceStore((s) => s.openDataDictionaryModal);
+  const openVisualQueryBuilderModal = useWorkspaceStore((s) => s.openVisualQueryBuilderModal);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
   const t = getTranslations(language);
@@ -470,6 +472,17 @@ export function TopBar(): React.JSX.Element {
             style={{ color: 'var(--text-secondary)' }}
           >
             <BookText className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openVisualQueryBuilderModal()}
+            aria-label="Visual Query Builder"
+            title="Visual Query Builder"
+            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Workflow className="h-3.5 w-3.5" />
           </button>
 
           <button

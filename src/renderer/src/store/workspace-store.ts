@@ -253,6 +253,11 @@ export interface WorkspaceState {
     connectionId?: string;
     database?: string;
   };
+  visualQueryBuilderModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
   initialized: boolean;
   connections: ConnectionProfile[];
   savedQueries: SavedQueryItem[];
@@ -353,6 +358,8 @@ export interface WorkspaceState {
   closeSchemaSyncModal(): void;
   openDataDictionaryModal(opts?: { connectionId?: string; database?: string }): void;
   closeDataDictionaryModal(): void;
+  openVisualQueryBuilderModal(opts?: { connectionId?: string; database?: string }): void;
+  closeVisualQueryBuilderModal(): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
   closeConnectionModal(): void;
@@ -906,6 +913,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     settingsOpen: false,
     schemaSyncModal: { open: false },
     dataDictionaryModal: { open: false },
+    visualQueryBuilderModal: { open: false },
     initialized: false,
     connections: [],
     savedQueries: [],
@@ -1178,6 +1186,20 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     closeDataDictionaryModal(): void {
       set({ dataDictionaryModal: { open: false } });
+    },
+
+    openVisualQueryBuilderModal(opts): void {
+      set({
+        visualQueryBuilderModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeVisualQueryBuilderModal(): void {
+      set({ visualQueryBuilderModal: { open: false } });
     },
 
     toggleInspectorDrawer(): void {

@@ -37,6 +37,11 @@ const SchemaSyncModal = lazy(() =>
 const DataDictionaryModal = lazy(() =>
   import('./components/DataDictionaryModal').then((m) => ({ default: m.DataDictionaryModal }))
 );
+const VisualQueryBuilderModal = lazy(() =>
+  import('./components/VisualQueryBuilderModal').then((m) => ({
+    default: m.VisualQueryBuilderModal,
+  }))
+);
 const ForeignKeyPopover = lazy(() =>
   import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
 );
@@ -73,6 +78,7 @@ export function App(): React.JSX.Element {
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const schemaSyncOpen = useWorkspaceStore((s) => s.schemaSyncModal.open);
   const dataDictionaryOpen = useWorkspaceStore((s) => s.dataDictionaryModal.open);
+  const visualQueryBuilderOpen = useWorkspaceStore((s) => s.visualQueryBuilderModal.open);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
@@ -478,6 +484,7 @@ export function App(): React.JSX.Element {
         {settingsOpen && <SettingsModal />}
         {schemaSyncOpen && <SchemaSyncModal />}
         {dataDictionaryOpen && <DataDictionaryModal />}
+        {visualQueryBuilderOpen && <VisualQueryBuilderModal />}
         {hasFkPeek && <ForeignKeyPopover />}
       </Suspense>
     </div>
