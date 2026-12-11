@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   AI_PROVIDER_DEFAULTS,
+  AI_SKILL_OPTIONS,
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
   extractMentionedTargets,
@@ -28,6 +29,7 @@ import {
   type AiModelOption,
   type AiProviderKind,
   type AiSettingsConfig,
+  type AiSkillMode,
 } from '../../../shared/ai-assistant';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -42,6 +44,7 @@ export function AiSidebarPane(): React.JSX.Element {
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const connections = useWorkspaceStore((s) => s.connections);
   const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
+  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const aiAttachedContext = useWorkspaceStore((s) => s.aiAttachedContext);
@@ -74,6 +77,8 @@ export function AiSidebarPane(): React.JSX.Element {
   const [loadingModels, setLoadingModels] = useState(false);
 
   const [prompt, setPrompt] = useState('');
+  const [skillMode, setSkillMode] = useState<AiSkillMode>('generate');
+  const [selectedDbOverride, setSelectedDbOverride] = useState<string | null>(null);
   const [cursorOffset, setCursorOffset] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [thread, setThread] = useState<ThreadEntry[]>([]);
@@ -126,7 +131,24 @@ export function AiSidebarPane(): React.JSX.Element {
       .catch(() => undefined);
   }, []);
 
-  const activeTargetDb = aiAttachedContext?.database || effectiveDb;
+  const activeTargetDb =
+    selectedDbOverride || aiAttachedContext?.database || effectiveDb;
+  const connDatabases = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
+
+  useEffect(() => {
+    if (!activeConn || activeConn.dialect === 'sqlite') return;
+    if (connDatabases.length === 0) {
+      void loadDatabases(activeConn.id).catch(() => undefined);
+    }
+  }, [activeConn, connDatabases.length, loadDatabases]);
+
+  useEffect(() => {
+    if (!activeConn || !activeTargetDb) return;
+    const key = `${activeConn.id}::${activeTargetDb}`;
+    if (!schemaBundles[key]) {
+      void loadSchemaBundle(activeConn.id, activeTargetDb).catch(() => undefined);
+    }
+  }, [activeConn, activeTargetDb, schemaBundles, loadSchemaBundle]);
   const activeBundle =
     activeConn && activeTargetDb
       ? schemaBundles[`${activeConn.id}::${activeTargetDb}`] ?? bundle
@@ -271,6 +293,7 @@ export function AiSidebarPane(): React.JSX.Element {
         aiAttachedContext?.sql?.trim() || selectedSql.trim() || currentSql;
       const res = await api.ai.ask({
         messages: nextThread.map((m) => ({ role: m.role, content: m.content })),
+        skill: skillMode,
         dialect,
         database: activeTargetDb,
         schemaContext,
@@ -548,34 +571,80 @@ export function AiSidebarPane(): React.JSX.Element {
         </div>
       ) : (
         <>
-          {/* Quick Actions */}
+          {/* Skill Mode + Target Database Selector */}
           <div
-            className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2"
+            className="space-y-1.5 border-b px-3 py-2"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            {[
-              { label: t.aiQuickExplain, prompt: 'Explain what the current SQL query does step by step.' },
-              { label: t.aiQuickOptimize, prompt: 'Optimize the current SQL query and point out any missing indexes or bottlenecks.' },
-              ...(lastError
-                ? [{ label: t.aiQuickFixError, prompt: 'Fix the reported SQL error in the current query.' }]
-                : []),
-            ].map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                disabled={loading}
-                onClick={() => void sendPrompt(chip.prompt)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <Wand2 className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
-                <span>{chip.label}</span>
-              </button>
-            ))}
+            <div className="flex flex-wrap items-center gap-1">
+              {AI_SKILL_OPTIONS.map((sk) => {
+                const active = skillMode === sk.id;
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    onClick={() => setSkillMode(sk.id)}
+                    className="rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-control)',
+                      border: `1px solid ${
+                        active ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                      }`,
+                      color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {language === 'id' ? sk.labelId : sk.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeConn && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <select
+                  value={activeTargetDb ?? ''}
+                  onChange={(e) => setSelectedDbOverride(e.target.value || null)}
+                  aria-label="Target AI Database"
+                  className="min-w-0 flex-1 rounded-md px-2 py-0.5 font-mono text-[11px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {connDatabases.length === 0 ? (
+                    <option value={activeTargetDb ?? ''}>
+                      {activeTargetDb || 'No database'}
+                    </option>
+                  ) : (
+                    connDatabases.map((db) => (
+                      <option key={db} value={db}>
+                        {db}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {lastError && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setSkillMode('optimize');
+                      void sendPrompt('Fix the reported SQL error in the current query.');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                    style={{
+                      backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                      color: 'var(--status-err)',
+                    }}
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>{t.aiQuickFixError}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Chat Thread */}

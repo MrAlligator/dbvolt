@@ -2,6 +2,36 @@ import type { DatabaseSchemaBundle, DbDialect } from './types';
 
 export type AiProviderKind = 'openai' | 'gemini' | 'anthropic' | 'ollama';
 
+export type AiSkillMode = 'generate' | 'explain' | 'optimize' | 'seed' | 'general';
+
+export const AI_SKILL_OPTIONS: Array<{
+  id: AiSkillMode;
+  labelEn: string;
+  labelId: string;
+}> = [
+  { id: 'generate', labelEn: 'Generate SQL', labelId: 'Buat SQL' },
+  { id: 'explain', labelEn: 'Explain', labelId: 'Jelaskan' },
+  { id: 'optimize', labelEn: 'Optimize', labelId: 'Optimasi' },
+  { id: 'seed', labelEn: 'Sample Data', labelId: 'Data Contoh' },
+  { id: 'general', labelEn: 'General', labelId: 'Umum' },
+];
+
+export function buildAiSkillInstruction(skill: AiSkillMode = 'generate'): string {
+  switch (skill) {
+    case 'explain':
+      return 'Mode: EXPLAIN. Explain clearly step by step what the SQL or schema does, including joins, filters, and side effects.';
+    case 'optimize':
+      return 'Mode: OPTIMIZE. Analyze query performance, point out full scans or missing indexes, and provide an optimized SQL rewrite in a ```sql block.';
+    case 'seed':
+      return 'Mode: SAMPLE DATA. Generate realistic dummy INSERT INTO statements in a ```sql block matching the table columns, data types, and constraints.';
+    case 'general':
+      return 'Mode: GENERAL DBA. Answer general database administration, architecture, or SQL questions concisely.';
+    case 'generate':
+    default:
+      return 'Mode: GENERATE SQL. Return clean, accurate SQL wrapped in a ```sql code block with a brief explanation.';
+  }
+}
+
 export interface AiCustomHeader {
   key: string;
   value: string;
@@ -37,6 +67,7 @@ export interface AiChatMessage {
 
 export interface AiAskRequest {
   messages: AiChatMessage[];
+  skill?: AiSkillMode;
   dialect?: DbDialect;
   database?: string | null;
   schemaContext?: string;

@@ -1,5 +1,6 @@
 import {
   AI_PROVIDER_DEFAULTS,
+  buildAiSkillInstruction,
   extractSqlFromAiResponse,
   normalizeAiBaseUrl,
   type AiAskRequest,
@@ -37,7 +38,7 @@ export async function callAiAssistant(args: {
   const sysParts: string[] = [
     `You are an expert SQL and database assistant inside DBVolt.`,
     `Target SQL dialect: ${(req.dialect ?? 'mssql').toUpperCase()}.`,
-    `Return clear, accurate SQL wrapped in a \`\`\`sql code block when proposing queries, plus concise explanation.`,
+    buildAiSkillInstruction(req.skill),
   ];
 
   if (config.includeSchemaContext && req.schemaContext?.trim()) {

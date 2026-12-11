@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildAiSkillInstruction,
   buildCompactSchemaContext,
   DEFAULT_AI_SETTINGS,
   extractMentionedTargets,
@@ -95,5 +96,7 @@ describe('ai-assistant helpers', () => {
     const mentions = extractMentionedTargets('bandingkan @dbo.users dan @db:emeeting_db');
     expect(mentions.tables).toEqual(['dbo.users']);
     expect(mentions.databases).toEqual(['emeeting_db']);
+    expect(buildAiSkillInstruction('seed')).toContain('INSERT');
+    expect(buildAiSkillInstruction('optimize')).toContain('index');
   });
 });
