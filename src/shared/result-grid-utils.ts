@@ -430,3 +430,10 @@ export function formatSqlInClause(values: CellValue[], columnName?: string): str
   const inPart = `IN (${literals.join(', ')})`;
   return columnName ? `${columnName} IN (${literals.join(', ')})` : inPart;
 }
+
+/** Parses clipboard TSV/plain text into a 2D matrix for grid paste. */
+export function parseClipboardGridValues(raw: string): string[][] {
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  if (normalized.length === 0) return [];
+  return normalized.split('\n').map((line) => line.split('\t'));
+}

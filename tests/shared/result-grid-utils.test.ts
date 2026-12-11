@@ -9,6 +9,7 @@ import {
   formatCompactDataType,
   formatSqlInClause,
   MAX_AUTO_RESULT_ROWS,
+  parseClipboardGridValues,
 } from '../../src/shared/result-grid-utils';
 
 describe('result-grid-utils', () => {
@@ -117,5 +118,14 @@ describe('result-grid-utils', () => {
       "role IN ('O''Brien', 'Admin')"
     );
     expect(formatSqlInClause([null, null], 'deleted_at')).toBe('deleted_at IS NULL');
+  });
+
+  it('parses clipboard TSV/text values for multi-cell grid paste', () => {
+    expect(parseClipboardGridValues('active\r\n')).toEqual([['active']]);
+    expect(parseClipboardGridValues('a\tb\nc\td\n')).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+    ]);
+    expect(parseClipboardGridValues('')).toEqual([]);
   });
 });

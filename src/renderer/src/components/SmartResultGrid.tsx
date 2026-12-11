@@ -52,6 +52,7 @@ import {
   filterAndSortResultRows,
   formatCompactDataType,
   formatSqlInClause,
+  parseClipboardGridValues,
   type ResultSortState,
   type ResultValueCategory,
 } from '../../../shared/result-grid-utils';
@@ -1180,6 +1181,85 @@ export function SmartResultGrid({
     selectionBounds,
   ]);
 
+  const pasteClipboardIntoSelection = useCallback(async () => {
+    if (!selectionBounds || !activeTarget || !navigator.clipboard?.readText) return;
+    try {
+      const raw = await navigator.clipboard.readText();
+      const matrix = parseClipboardGridValues(raw);
+      if (matrix.length === 0) return;
+
+      const isSingleCellCopy = matrix.length === 1 && matrix[0].length === 1;
+      const isSingleTargetCell =
+        selectionBounds.minRow === selectionBounds.maxRow &&
+        selectionBounds.minCol === selectionBounds.maxCol;
+
+      const startRow = selectionBounds.minRow;
+      const endRow = isSingleTargetCell && !isSingleCellCopy
+        ? Math.min(filteredRowIndices.length - 1, startRow + matrix.length - 1)
+        : selectionBounds.maxRow;
+      const startCol = selectionBounds.minCol;
+      const endCol = isSingleTargetCell && !isSingleCellCopy
+        ? Math.min(orderedVisibleColIndices.length - 1, startCol + matrix[0].length - 1)
+        : selectionBounds.maxCol;
+
+      let pastedCount = 0;
+      for (let r = startRow; r <= endRow; r++) {
+        const origIdx = filteredRowIndices[r];
+        if (origIdx === undefined) continue;
+        const sigInfo = pkSigByOrigRow.get(origIdx);
+        if (!sigInfo) continue;
+
+        for (let c = startCol; c <= endCol; c++) {
+          const colIdx = orderedVisibleColIndices[c];
+          if (colIdx === undefined || !isCellEditable(origIdx, colIdx)) continue;
+          const lin = editAnalysis.columns[colIdx];
+          if (!lin?.dbColumnName) continue;
+
+          const rawVal = isSingleCellCopy
+            ? matrix[0][0]
+            : matrix[(r - startRow) % matrix.length][(c - startCol) % matrix[0].length];
+          const colMeta = enrichedColumns[colIdx];
+          const nextVal = parseInputToCellValue(rawVal, colMeta?.dataType ?? '');
+          const origVal = resultSet.rows[origIdx]?.[colIdx] ?? null;
+
+          stageSingleCellUpdate(
+            activeTarget.id,
+            { signature: sigInfo.signature, keyValues: sigInfo.keyValues },
+            lin.dbColumnName,
+            origVal,
+            nextVal
+          );
+          pastedCount++;
+        }
+      }
+
+      if (pastedCount > 0) {
+        showMutationStatus({
+          ok: true,
+          text:
+            language === 'id'
+              ? `Menempelkan nilai ke ${pastedCount} sel (staged). Klik Preview & Apply untuk menyimpan.`
+              : `Pasted value into ${pastedCount} cell(s) (staged). Click Preview & Apply to save.`,
+        });
+      }
+    } catch {
+      // Ignore clipboard read denial
+    }
+  }, [
+    activeTarget,
+    editAnalysis.columns,
+    enrichedColumns,
+    filteredRowIndices,
+    isCellEditable,
+    language,
+    orderedVisibleColIndices,
+    pkSigByOrigRow,
+    resultSet.rows,
+    selectionBounds,
+    showMutationStatus,
+    stageSingleCellUpdate,
+  ]);
+
   const exportSliceResultSet = useMemo((): BatchResultSet => {
     const visCols = orderedVisibleColIndices.map((idx) => enrichedColumns[idx]);
     const visRows = filteredRowIndices.map((origIdx) =>
@@ -1936,6 +2016,13 @@ export function SmartResultGrid({
               }
               return;
             }
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+              if (selectionBounds) {
+                e.preventDefault();
+                void pasteClipboardIntoSelection();
+              }
+              return;
+            }
             if (e.key === 'Enter' && focusCell) {
               const origIdx = filteredRowIndices[focusCell.displayRowIdx];
               const colIdx = orderedVisibleColIndices[focusCell.visColPos];
@@ -2203,6 +2290,7 @@ export function SmartResultGrid({
                               <input
                                 type="text"
                                 autoFocus
+                                onFocus={(e) => e.currentTarget.select()}
                                 value={editingState.text}
                                 onChange={(e) =>
                                   setEditingState({ ...editingState, text: e.target.value })
@@ -2495,6 +2583,7 @@ export function SmartResultGrid({
                                 <input
                                   type="text"
                                   autoFocus
+                                  onFocus={(e) => e.currentTarget.select()}
                                   value={editingState.text}
                                   onChange={(e) =>
                                     setEditingState({
@@ -2901,6 +2990,7 @@ export function SmartResultGrid({
             <input
               type="text"
               autoFocus
+              onFocus={(e) => e.currentTarget.select()}
               value={fillModal.valueText}
               onChange={(e) => setFillModal({ ...fillModal, valueText: e.target.value })}
               className="mt-2.5 w-full rounded-xl px-3 py-1.5 font-mono-tabular text-xs focus:outline-none"

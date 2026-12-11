@@ -31,7 +31,10 @@ import {
   X,
 } from 'lucide-react';
 import { formatResultSetSqlInsert } from '../../../shared/export-formatters';
-import { formatSqlInClause } from '../../../shared/result-grid-utils';
+import {
+  formatSqlInClause,
+  parseClipboardGridValues,
+} from '../../../shared/result-grid-utils';
 import { captureGridScreenshot } from '../utils/grid-screenshot';
 import {
   MAX_OBJECT_PAGE_SIZE,
@@ -225,6 +228,27 @@ export function ObjectDataGrid({
 
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
+  const [cellAnchor, setCellAnchor] = useState<{ rIdx: number; vIdx: number } | null>(null);
+  const [cellFocus, setCellFocus] = useState<{ rIdx: number; vIdx: number } | null>(null);
+  const isDragSelectingRef = useRef(false);
+
+  useEffect(() => {
+    const onUp = (): void => {
+      isDragSelectingRef.current = false;
+    };
+    window.addEventListener('mouseup', onUp);
+    return () => window.removeEventListener('mouseup', onUp);
+  }, []);
+
+  const cellSelBounds = useMemo(() => {
+    if (!cellAnchor || !cellFocus) return null;
+    return {
+      minRow: Math.min(cellAnchor.rIdx, cellFocus.rIdx),
+      maxRow: Math.max(cellAnchor.rIdx, cellFocus.rIdx),
+      minCol: Math.min(cellAnchor.vIdx, cellFocus.vIdx),
+      maxCol: Math.max(cellAnchor.vIdx, cellFocus.vIdx),
+    };
+  }, [cellAnchor, cellFocus]);
 
   // Staged row edits on existing rows: rowIdx -> { colName -> newVal }
   const [cellEdits, setCellEdits] = useState<Record<number, Record<string, CellValue>>>({});
@@ -1015,7 +1039,102 @@ export function ObjectDataGrid({
 
       {/* Main DBX-Style 2-Line Header Data Grid */}
       <div
-        className="min-h-0 flex-1 overflow-auto"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (editingCell || !cellSelBounds) return;
+          if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
+            e.preventDefault();
+            const lines: string[] = [];
+            for (let r = cellSelBounds.minRow; r <= cellSelBounds.maxRow; r++) {
+              const row = rows[r];
+              if (!row) continue;
+              const patch = cellEdits[r];
+              const cells: string[] = [];
+              for (let c = cellSelBounds.minCol; c <= cellSelBounds.maxCol; c++) {
+                const col = visibleColumns[c];
+                if (!col) continue;
+                const cIdx = colIndexByName.get(col.name) ?? 0;
+                const val =
+                  patch && Object.prototype.hasOwnProperty.call(patch, col.name)
+                    ? patch[col.name]
+                    : (row[cIdx] ?? null);
+                cells.push(val === null || val === undefined ? '' : String(val).replace(/\t/g, ' '));
+              }
+              lines.push(cells.join('\t'));
+            }
+            void navigator.clipboard.writeText(lines.join('\n')).catch(() => undefined);
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+            if (!canEditExistingRows || !navigator.clipboard?.readText) return;
+            e.preventDefault();
+            void navigator.clipboard
+              .readText()
+              .then((raw) => {
+                const matrix = parseClipboardGridValues(raw);
+                if (matrix.length === 0) return;
+
+                const isSingleCopy = matrix.length === 1 && matrix[0].length === 1;
+                const isSingleTarget =
+                  cellSelBounds.minRow === cellSelBounds.maxRow &&
+                  cellSelBounds.minCol === cellSelBounds.maxCol;
+
+                const startRow = cellSelBounds.minRow;
+                const endRow =
+                  isSingleTarget && !isSingleCopy
+                    ? Math.min(rows.length - 1, startRow + matrix.length - 1)
+                    : cellSelBounds.maxRow;
+                const startCol = cellSelBounds.minCol;
+                const endCol =
+                  isSingleTarget && !isSingleCopy
+                    ? Math.min(visibleColumns.length - 1, startCol + matrix[0].length - 1)
+                    : cellSelBounds.maxCol;
+
+                let pastedCount = 0;
+                setCellEdits((prev) => {
+                  const next = { ...prev };
+                  for (let r = startRow; r <= endRow; r++) {
+                    if (deletedRowIndices.has(r) || !rows[r]) continue;
+                    const rowCopy = { ...(next[r] ?? {}) };
+                    for (let c = startCol; c <= endCol; c++) {
+                      const col = visibleColumns[c];
+                      if (!col || col.isComputed) continue;
+                      const rawVal = isSingleCopy
+                        ? matrix[0][0]
+                        : matrix[(r - startRow) % matrix.length][(c - startCol) % matrix[0].length];
+                      const parsed = parseEditedInputValue(rawVal, col.dataType);
+                      const cIdx = colIndexByName.get(col.name) ?? 0;
+                      const origVal = rows[r][cIdx] ?? null;
+                      if (parsed === origVal) {
+                        delete rowCopy[col.name];
+                      } else {
+                        rowCopy[col.name] = parsed;
+                      }
+                      pastedCount++;
+                    }
+                    if (Object.keys(rowCopy).length === 0) {
+                      delete next[r];
+                    } else {
+                      next[r] = rowCopy;
+                    }
+                  }
+                  return next;
+                });
+
+                if (pastedCount > 0) {
+                  showMutationStatus({
+                    ok: true,
+                    text:
+                      language === 'id'
+                        ? `Menempelkan nilai ke ${pastedCount} sel (staged). Klik Preview & Apply untuk menyimpan.`
+                        : `Pasted value into ${pastedCount} cell(s) (staged). Click Preview & Apply to save.`,
+                  });
+                }
+              })
+              .catch(() => undefined);
+          }
+        }}
+        className="min-h-0 flex-1 overflow-auto focus:outline-none select-none"
         onContextMenu={(e) => {
           const el = e.target as HTMLElement | null;
           if (el && (el.closest('td[data-row-cell="true"]') || el.closest('th'))) {
@@ -1198,6 +1317,7 @@ export function ObjectDataGrid({
                             <input
                               type="text"
                               autoFocus
+                              onFocus={(e) => e.currentTarget.select()}
                               value={editingCell.text}
                               onChange={(e) =>
                                 setEditingCell({ ...editingCell, text: e.target.value })
@@ -1300,7 +1420,7 @@ export function ObjectDataGrid({
                     {rowNumber}
                   </td>
 
-                  {visibleColumns.map((col) => {
+                  {visibleColumns.map((col, vIdx) => {
                     const cIdx = colIndexByName.get(col.name) ?? 0;
                     const hasEdit =
                       rowPatch !== undefined &&
@@ -1311,11 +1431,32 @@ export function ObjectDataGrid({
                       editingCell?.kind === 'existing' &&
                       editingCell.rowKey === rIdx &&
                       editingCell.colName === col.name;
+                    const isCellSelected =
+                      cellSelBounds !== null &&
+                      rIdx >= cellSelBounds.minRow &&
+                      rIdx <= cellSelBounds.maxRow &&
+                      vIdx >= cellSelBounds.minCol &&
+                      vIdx <= cellSelBounds.maxCol;
 
                     return (
                       <td
                         key={col.name}
                         data-row-cell="true"
+                        onMouseDown={(e) => {
+                          if (e.button !== 0 || isEditing) return;
+                          if (e.shiftKey && cellAnchor) {
+                            setCellFocus({ rIdx, vIdx });
+                          } else {
+                            setCellAnchor({ rIdx, vIdx });
+                            setCellFocus({ rIdx, vIdx });
+                            isDragSelectingRef.current = true;
+                          }
+                        }}
+                        onMouseEnter={() => {
+                          if (isDragSelectingRef.current) {
+                            setCellFocus({ rIdx, vIdx });
+                          }
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -1349,7 +1490,11 @@ export function ObjectDataGrid({
                           backgroundColor:
                             hasEdit && !isDeleted
                               ? 'rgba(251, 191, 36, 0.14)'
-                              : undefined,
+                              : isCellSelected
+                                ? 'var(--accent-soft)'
+                                : undefined,
+                          outline: isCellSelected ? '1px solid var(--accent-text)' : undefined,
+                          outlineOffset: isCellSelected ? '-1px' : undefined,
                         }}
                       >
                         {isEditing ? (
@@ -1357,6 +1502,7 @@ export function ObjectDataGrid({
                             <input
                               type="text"
                               autoFocus
+                              onFocus={(e) => e.currentTarget.select()}
                               value={editingCell.text}
                               onChange={(e) =>
                                 setEditingCell({ ...editingCell, text: e.target.value })
