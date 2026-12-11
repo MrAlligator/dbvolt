@@ -865,6 +865,27 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   const inFlightSchemaBundles = new Map<string, Promise<DatabaseSchemaBundle | null>>();
+  const inFlightDatabases = new Map<string, Promise<string[]>>();
+
+  const closedModalsState = () => ({
+    settingsOpen: false,
+    commandPaletteOpen: false,
+    connectionModal: { open: false, editing: null, presetGroup: undefined },
+    vaultSaveModal: {
+      open: false,
+      tabId: null,
+      editingItem: null,
+      suggestedTitle: '',
+      initialCollection: '',
+    },
+    schemaSyncModal: { open: false },
+    dataDictionaryModal: { open: false },
+    visualQueryBuilderModal: { open: false },
+    dataTransferModal: { open: false },
+    dataImportModal: { open: false },
+    backupRestoreModal: { open: false },
+    definitionSearchModal: { open: false },
+  });
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
     const write = (): void => {
@@ -1192,11 +1213,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setSettingsOpen(open: boolean): void {
-      set({ settingsOpen: open });
+      set(open ? { ...closedModalsState(), settingsOpen: true } : { settingsOpen: false });
     },
 
     openSchemaSyncModal(opts): void {
       set({
+        ...closedModalsState(),
         schemaSyncModal: {
           open: true,
           sourceConnId: opts?.sourceConnId,
@@ -1211,6 +1233,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openDataDictionaryModal(opts): void {
       set({
+        ...closedModalsState(),
         dataDictionaryModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1225,6 +1248,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openVisualQueryBuilderModal(opts): void {
       set({
+        ...closedModalsState(),
         visualQueryBuilderModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1239,6 +1263,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openDataTransferModal(opts): void {
       set({
+        ...closedModalsState(),
         dataTransferModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1253,6 +1278,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openDataImportModal(opts): void {
       set({
+        ...closedModalsState(),
         dataImportModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1267,6 +1293,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openBackupRestoreModal(opts): void {
       set({
+        ...closedModalsState(),
         backupRestoreModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1281,6 +1308,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     openDefinitionSearchModal(opts): void {
       set({
+        ...closedModalsState(),
         definitionSearchModal: {
           open: true,
           connectionId: opts?.connectionId,
@@ -1294,7 +1322,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     setCommandPaletteOpen(open: boolean): void {
-      set({ commandPaletteOpen: open });
+      set(open ? { ...closedModalsState(), commandPaletteOpen: true } : { commandPaletteOpen: false });
     },
 
     toggleInspectorDrawer(): void {
@@ -1302,7 +1330,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     openConnectionModal(editing = null, presetGroup): void {
-      set({ connectionModal: { open: true, editing, presetGroup } });
+      set({ ...closedModalsState(), connectionModal: { open: true, editing, presetGroup } });
     },
 
     closeConnectionModal(): void {
@@ -1492,6 +1520,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       const cached = get().databasesByConn[connectionId];
       if (cached && !force) return cached;
 
+      if (!force) {
+        const inFlight = inFlightDatabases.get(connectionId);
+        if (inFlight) return inFlight;
+      }
+
       const key = `db:${connectionId}`;
       set((s) => {
         const nextDisc = { ...s.disconnectedConnectionIds };
@@ -1502,21 +1535,27 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           explorerErrors: { ...s.explorerErrors, [key]: '' },
         };
       });
-      try {
-        const dbs = await getApi().explorer.listDatabases(connectionId);
-        set((s) => ({
-          databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
-          explorerLoading: { ...s.explorerLoading, [key]: false },
-        }));
-        return dbs;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          explorerLoading: { ...s.explorerLoading, [key]: false },
-          explorerErrors: { ...s.explorerErrors, [key]: msg },
-        }));
-        return [];
-      }
+      const promise = (async (): Promise<string[]> => {
+        try {
+          const dbs = await getApi().explorer.listDatabases(connectionId);
+          set((s) => ({
+            databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
+            explorerLoading: { ...s.explorerLoading, [key]: false },
+          }));
+          return dbs;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          set((s) => ({
+            explorerLoading: { ...s.explorerLoading, [key]: false },
+            explorerErrors: { ...s.explorerErrors, [key]: msg },
+          }));
+          return [];
+        } finally {
+          inFlightDatabases.delete(connectionId);
+        }
+      })();
+      inFlightDatabases.set(connectionId, promise);
+      return promise;
     },
 
     async loadSchemas(connectionId: string, database: string, force = false): Promise<string[]> {
@@ -3576,6 +3615,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         ? state.savedQueries.find((q) => q.id === tab.savedQueryId) ?? null
         : null;
       set({
+        ...closedModalsState(),
         vaultSaveModal: {
           open: true,
           tabId: tab.id,

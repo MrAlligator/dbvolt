@@ -294,6 +294,54 @@ export function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
+    if (!initialized) return;
+    let cancelled = false;
+    const loaders: Array<() => Promise<unknown>> = [
+      () => import('./components/CommandPaletteModal'),
+      () => import('./components/ConnectionModal'),
+      () => import('./components/SettingsModal'),
+      () => import('./components/VaultSaveModal'),
+      () => import('./components/AiSidebarPane'),
+      () => import('./components/RecordInspector'),
+      () => import('./components/VisualQueryBuilderModal'),
+      () => import('./components/SchemaSyncModal'),
+      () => import('./components/DataDictionaryModal'),
+      () => import('./components/DataTransferModal'),
+      () => import('./components/DataImportModal'),
+      () => import('./components/BackupRestoreModal'),
+      () => import('./components/DefinitionSearchModal'),
+      () => import('./components/ForeignKeyPopover'),
+    ];
+    let idx = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const pump = (): void => {
+      if (cancelled || idx >= loaders.length) return;
+      const load = loaders[idx++];
+      void load()
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled && idx < loaders.length) {
+            timer = setTimeout(scheduleNext, 120);
+          }
+        });
+    };
+    const scheduleNext = (): void => {
+      if (cancelled || idx >= loaders.length) return;
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(pump, { timeout: 1000 });
+      } else {
+        timer = setTimeout(pump, 150);
+      }
+    };
+    timer = setTimeout(scheduleNext, 900);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [initialized]);
+
+  useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent): void => {
       if (isAppExitConfirmed()) {
         return;
@@ -514,20 +562,66 @@ export function App(): React.JSX.Element {
         )}
       </div>
 
-      <Suspense fallback={null}>
-        {connectionModalOpen && <ConnectionModal />}
-        {vaultSaveModalOpen && <VaultSaveModal />}
-        {settingsOpen && <SettingsModal />}
-        {schemaSyncOpen && <SchemaSyncModal />}
-        {dataDictionaryOpen && <DataDictionaryModal />}
-        {visualQueryBuilderOpen && <VisualQueryBuilderModal />}
-        {dataTransferOpen && <DataTransferModal />}
-        {dataImportOpen && <DataImportModal />}
-        {backupRestoreOpen && <BackupRestoreModal />}
-        {definitionSearchOpen && <DefinitionSearchModal />}
-        {commandPaletteOpen && <CommandPaletteModal />}
-        {hasFkPeek && <ForeignKeyPopover />}
-      </Suspense>
+      {connectionModalOpen && (
+        <Suspense fallback={null}>
+          <ConnectionModal />
+        </Suspense>
+      )}
+      {vaultSaveModalOpen && (
+        <Suspense fallback={null}>
+          <VaultSaveModal />
+        </Suspense>
+      )}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
+      {schemaSyncOpen && (
+        <Suspense fallback={null}>
+          <SchemaSyncModal />
+        </Suspense>
+      )}
+      {dataDictionaryOpen && (
+        <Suspense fallback={null}>
+          <DataDictionaryModal />
+        </Suspense>
+      )}
+      {visualQueryBuilderOpen && (
+        <Suspense fallback={null}>
+          <VisualQueryBuilderModal />
+        </Suspense>
+      )}
+      {dataTransferOpen && (
+        <Suspense fallback={null}>
+          <DataTransferModal />
+        </Suspense>
+      )}
+      {dataImportOpen && (
+        <Suspense fallback={null}>
+          <DataImportModal />
+        </Suspense>
+      )}
+      {backupRestoreOpen && (
+        <Suspense fallback={null}>
+          <BackupRestoreModal />
+        </Suspense>
+      )}
+      {definitionSearchOpen && (
+        <Suspense fallback={null}>
+          <DefinitionSearchModal />
+        </Suspense>
+      )}
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal />
+        </Suspense>
+      )}
+      {hasFkPeek && (
+        <Suspense fallback={null}>
+          <ForeignKeyPopover />
+        </Suspense>
+      )}
     </div>
   );
 }
