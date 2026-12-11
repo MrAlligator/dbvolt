@@ -77,6 +77,8 @@ import { CellValueViewerModal } from './CellValueViewerModal';
 import { FkLookupPopover } from './FkLookupPopover';
 import { ResultCellContextMenu, type RowCopyFormat } from './ResultCellContextMenu';
 import { ResultExportMenu } from './ResultExportMenu';
+import { ResultChartView } from './ResultChartView';
+import { ResultSummaryView } from './ResultSummaryView';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
@@ -640,6 +642,7 @@ export function SmartResultGrid({
   }, [activeTargetDeletes, activeTargetUpdates, isSingleTableQuery, stagedInserts.length]);
 
   const [wordWrap, setWordWrap] = useState(false);
+  const [viewMode, setViewMode] = useState<'grid' | 'chart' | 'summary'>('grid');
 
   const baseRowHeight =
     fontScale === 'xlarge' ? 38 : fontScale === 'large' ? 35 : fontScale === 'compact' ? 29 : 32;
@@ -1322,6 +1325,37 @@ export function SmartResultGrid({
             {toolbarDensity !== 'compact' ? ` · ${resultSet.elapsedMs} ms` : ''}
           </span>
 
+          <div
+            className="flex h-[24px] shrink-0 items-center gap-0.5 rounded-md p-0.5 text-[10.5px] font-medium"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            {(
+              [
+                { id: 'grid', label: t.resultModeGrid },
+                { id: 'chart', label: t.resultModeChart },
+                { id: 'summary', label: t.resultModeSummary },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setViewMode(m.id)}
+                className="rounded px-1.5 py-0.5 transition-colors"
+                style={{
+                  backgroundColor:
+                    viewMode === m.id ? 'var(--tab-active-bg)' : 'transparent',
+                  color:
+                    viewMode === m.id ? 'var(--accent-text)' : 'var(--text-muted)',
+                }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
           {resultSet.truncated && (
             <span
               className="flex h-[22px] shrink-0 items-center rounded-full px-2 text-[10px] font-medium"
@@ -1801,8 +1835,28 @@ export function SmartResultGrid({
         </div>
       )}
 
+      {/* 2. Chart / Summary / Virtualized Grid Viewport */}
+      {!collapsed && viewMode === 'chart' && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <ResultChartView resultSet={exportSliceResultSet} t={t} />
+        </div>
+      )}
+
+      {!collapsed && viewMode === 'summary' && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <ResultSummaryView
+            resultSet={exportSliceResultSet}
+            t={t}
+            onFilterValue={(val) => {
+              setQuickFilter(val);
+              setViewMode('grid');
+            }}
+          />
+        </div>
+      )}
+
       {/* 2. Virtualized Grid Viewport */}
-      {!collapsed && (
+      {!collapsed && viewMode === 'grid' && (
         <div
           ref={scrollParentRef}
           tabIndex={0}

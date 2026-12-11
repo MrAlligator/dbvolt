@@ -621,6 +621,14 @@ export interface TranslationDictionary {
   explainScanWarning: string;
   explainRawToggle: string;
   explainNoPlan: string;
+  resultModeGrid: string;
+  resultModeChart: string;
+  resultModeSummary: string;
+  chartNoNumericData: string;
+  summaryTotalRows: string;
+  summaryColumns: string;
+  summaryCompleteness: string;
+  summaryNullCells: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1255,6 +1263,14 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     explainScanWarning: 'Full Scan',
     explainRawToggle: 'Raw Plan',
     explainNoPlan: 'No execution plan steps returned.',
+    resultModeGrid: 'Grid',
+    resultModeChart: 'Chart',
+    resultModeSummary: 'Summary',
+    chartNoNumericData: 'Select a numeric Y column or switch aggregation to Count.',
+    summaryTotalRows: 'Total Rows',
+    summaryColumns: 'Columns',
+    summaryCompleteness: 'Completeness',
+    summaryNullCells: 'Null Cells',
   },
 
   id: {
@@ -1890,6 +1906,14 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     explainScanWarning: 'Full Scan',
     explainRawToggle: 'Plan Mentah',
     explainNoPlan: 'Tidak ada langkah execution plan yang dikembalikan.',
+    resultModeGrid: 'Tabel',
+    resultModeChart: 'Grafik',
+    resultModeSummary: 'Ringkasan',
+    chartNoNumericData: 'Pilih kolom Y numerik atau ubah agregasi ke Count.',
+    summaryTotalRows: 'Total Baris',
+    summaryColumns: 'Kolom',
+    summaryCompleteness: 'Kelengkapan',
+    summaryNullCells: 'Sel NULL',
   },
 };
 
