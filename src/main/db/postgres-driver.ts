@@ -119,7 +119,13 @@ export class PostgresDriver implements DatabaseDriver {
       database: dbName,
       user: this.profile.username || 'postgres',
       password: this.password || undefined,
-      ssl: this.profile.ssl ? { rejectUnauthorized: false } : false,
+      ssl: this.profile.ssl
+        ? {
+            rejectUnauthorized:
+              this.profile.sslRejectUnauthorized ?? Boolean(this.profile.sslCaCert),
+            ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
+          }
+        : false,
       max: 2,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 15000,
@@ -453,7 +459,13 @@ export class PostgresDriver implements DatabaseDriver {
         database: dbName,
         user: this.profile.username || 'postgres',
         password: this.password || undefined,
-        ssl: this.profile.ssl ? { rejectUnauthorized: false } : false,
+        ssl: this.profile.ssl
+        ? {
+            rejectUnauthorized:
+              this.profile.sslRejectUnauthorized ?? Boolean(this.profile.sslCaCert),
+            ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
+          }
+        : false,
         connectionTimeoutMillis: 15000,
       });
       await dedicated.connect();

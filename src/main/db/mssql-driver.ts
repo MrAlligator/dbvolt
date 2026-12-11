@@ -120,7 +120,9 @@ export class MssqlDriver implements DatabaseDriver {
     const dbName = databaseOverride || this.profile.database || 'master';
     const options: Record<string, unknown> = {
       encrypt: Boolean(this.profile.ssl),
-      trustServerCertificate: true,
+      trustServerCertificate:
+        this.profile.sslRejectUnauthorized === false || !this.profile.sslCaCert,
+      ...(this.profile.sslCaCert ? { cryptoCredentialsDetails: { ca: this.profile.sslCaCert } } : {}),
       enableArithAbort: true,
     };
     if (instanceName) {

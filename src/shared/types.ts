@@ -25,6 +25,13 @@ export interface ConnectionProfile {
   domain?: string;
   authType?: MssqlAuthType;
   ssl?: boolean;
+  sslCaCert?: string;
+  sslRejectUnauthorized?: boolean;
+  sshEnabled?: boolean;
+  sshHost?: string;
+  sshPort?: number;
+  sshUsername?: string;
+  sshKeyPath?: string;
   sqlitePath?: string;
   readOnly?: boolean;
   hasPassword: boolean;

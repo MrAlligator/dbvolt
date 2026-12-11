@@ -138,6 +138,13 @@ export function ConnectionModal(): React.JSX.Element | null {
   const [domain, setDomain] = useState('');
   const [authType, setAuthType] = useState<MssqlAuthType>('sql');
   const [ssl, setSsl] = useState(false);
+  const [sslCaCert, setSslCaCert] = useState('');
+  const [sslRejectUnauthorized, setSslRejectUnauthorized] = useState(true);
+  const [sshEnabled, setSshEnabled] = useState(false);
+  const [sshHost, setSshHost] = useState('');
+  const [sshPort, setSshPort] = useState('22');
+  const [sshUsername, setSshUsername] = useState('');
+  const [sshKeyPath, setSshKeyPath] = useState('');
   const [sqlitePath, setSqlitePath] = useState('');
   const [readOnly, setReadOnly] = useState(false);
 
@@ -200,6 +207,13 @@ export function ConnectionModal(): React.JSX.Element | null {
       setDomain(editing.domain ?? '');
       setAuthType(editing.authType ?? 'sql');
       setSsl(Boolean(editing.ssl));
+      setSslCaCert(editing.sslCaCert ?? '');
+      setSslRejectUnauthorized(editing.sslRejectUnauthorized ?? true);
+      setSshEnabled(Boolean(editing.sshEnabled));
+      setSshHost(editing.sshHost ?? '');
+      setSshPort(String(editing.sshPort ?? 22));
+      setSshUsername(editing.sshUsername ?? '');
+      setSshKeyPath(editing.sshKeyPath ?? '');
       setSqlitePath(editing.sqlitePath ?? '');
       setReadOnly(Boolean(editing.readOnly));
     } else {
@@ -213,6 +227,13 @@ export function ConnectionModal(): React.JSX.Element | null {
       setSavePassword(true);
       setDomain('');
       setSsl(false);
+      setSslCaCert('');
+      setSslRejectUnauthorized(true);
+      setSshEnabled(false);
+      setSshHost('');
+      setSshPort('22');
+      setSshUsername('');
+      setSshKeyPath('');
       setSqlitePath('');
       setReadOnly(false);
       applyEngineDefaults('mysql');
@@ -321,6 +342,13 @@ export function ConnectionModal(): React.JSX.Element | null {
       domain: dialect === 'mssql' && authType === 'ntlm' ? domain.trim() : undefined,
       authType: dialect === 'mssql' ? authType : undefined,
       ssl: dialect === 'sqlite' ? false : ssl,
+      sslCaCert: dialect !== 'sqlite' && ssl && sslCaCert.trim() ? sslCaCert.trim() : undefined,
+      sslRejectUnauthorized: dialect !== 'sqlite' && ssl ? sslRejectUnauthorized : undefined,
+      sshEnabled: dialect !== 'sqlite' ? sshEnabled : false,
+      sshHost: dialect !== 'sqlite' && sshEnabled ? sshHost.trim() : undefined,
+      sshPort: dialect !== 'sqlite' && sshEnabled ? Number(sshPort) || 22 : undefined,
+      sshUsername: dialect !== 'sqlite' && sshEnabled ? sshUsername.trim() : undefined,
+      sshKeyPath: dialect !== 'sqlite' && sshEnabled ? sshKeyPath.trim() : undefined,
       sqlitePath: dialect === 'sqlite' ? sqlitePath.trim() : undefined,
       readOnly: dialect === 'sqlite' ? readOnly : false,
       password: shouldPersistPw && password.length > 0 ? password : undefined,
@@ -996,6 +1024,137 @@ export function ConnectionModal(): React.JSX.Element | null {
                       >
                         {t.tlsTabDescription}
                       </p>
+
+                      {ssl && (
+                        <div
+                          className="space-y-2.5 rounded-xl border p-3"
+                          style={{
+                            backgroundColor: 'var(--bg-control)',
+                            borderColor: 'var(--border-hairline)',
+                          }}
+                        >
+                          <label className="flex cursor-pointer items-center gap-2 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={sslRejectUnauthorized}
+                              onChange={(e) => setSslRejectUnauthorized(e.target.checked)}
+                              className="accent-[var(--accent)]"
+                            />
+                            <span>
+                              {language === 'id'
+                                ? 'Verifikasi Sertifikat Server (Strict SSL)'
+                                : 'Verify Server Certificate (rejectUnauthorized)'}
+                            </span>
+                          </label>
+                          <div>
+                            <div className="mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              Custom SSL CA Certificate (PEM)
+                            </div>
+                            <textarea
+                              rows={3}
+                              value={sslCaCert}
+                              onChange={(e) => setSslCaCert(e.target.value)}
+                              placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                              className="w-full resize-none rounded-lg p-2 font-mono text-[11px] outline-none"
+                              style={{
+                                backgroundColor: 'var(--bg-panel)',
+                                border: '1px solid var(--border-hairline)',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div
+                        className="mt-3 space-y-2.5 rounded-xl border p-3"
+                        style={{
+                          backgroundColor: 'var(--bg-control)',
+                          borderColor: 'var(--border-hairline)',
+                        }}
+                      >
+                        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
+                          <input
+                            type="checkbox"
+                            checked={sshEnabled}
+                            onChange={(e) => setSshEnabled(e.target.checked)}
+                            className="accent-[var(--accent)]"
+                          />
+                          <span>
+                            {language === 'id'
+                              ? 'Gunakan SSH Tunnel (Bastion / Jump Host)'
+                              : 'Use SSH Tunnel (Bastion / Jump Host)'}
+                          </span>
+                        </label>
+
+                        {sshEnabled && (
+                          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                            <label className="block">
+                              <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                SSH Host
+                              </span>
+                              <input
+                                type="text"
+                                value={sshHost}
+                                onChange={(e) => setSshHost(e.target.value)}
+                                placeholder="bastion.example.com"
+                                className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-panel)',
+                                  border: '1px solid var(--border-hairline)',
+                                }}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                SSH Port
+                              </span>
+                              <input
+                                type="number"
+                                value={sshPort}
+                                onChange={(e) => setSshPort(e.target.value)}
+                                placeholder="22"
+                                className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-panel)',
+                                  border: '1px solid var(--border-hairline)',
+                                }}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                SSH Username
+                              </span>
+                              <input
+                                type="text"
+                                value={sshUsername}
+                                onChange={(e) => setSshUsername(e.target.value)}
+                                placeholder="ubuntu"
+                                className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-panel)',
+                                  border: '1px solid var(--border-hairline)',
+                                }}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-1 block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Private Key Path
+                              </span>
+                              <input
+                                type="text"
+                                value={sshKeyPath}
+                                onChange={(e) => setSshKeyPath(e.target.value)}
+                                placeholder="C:\Users\you\.ssh\id_ed25519"
+                                className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-panel)',
+                                  border: '1px solid var(--border-hairline)',
+                                }}
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>

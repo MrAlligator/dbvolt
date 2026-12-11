@@ -40,6 +40,9 @@ interface ConnectionRow {
   color: string | null;
   group_name?: string | null;
   environment?: string | null;
+  ssl_ca_cert?: string | null;
+  ssl_reject_unauthorized?: number | null;
+  ssh_config_json?: string | null;
   updated_at: string;
 }
 
@@ -173,6 +176,20 @@ export class ConfigStore {
     if (!existingAiCols.has('config_name')) {
       this.db.exec('ALTER TABLE ai_settings ADD COLUMN config_name TEXT;');
     }
+
+    const connCols = this.db
+      .prepare('PRAGMA table_info(connections)')
+      .all() as Array<{ name: string }>;
+    const existingConnCols = new Set(connCols.map((c) => c.name));
+    if (!existingConnCols.has('ssl_ca_cert')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN ssl_ca_cert TEXT;');
+    }
+    if (!existingConnCols.has('ssl_reject_unauthorized')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN ssl_reject_unauthorized INTEGER;');
+    }
+    if (!existingConnCols.has('ssh_config_json')) {
+      this.db.exec('ALTER TABLE connections ADD COLUMN ssh_config_json TEXT;');
+    }
     if (!existingAiCols.has('max_output_tokens')) {
       this.db.exec('ALTER TABLE ai_settings ADD COLUMN max_output_tokens INTEGER;');
     }
@@ -203,6 +220,20 @@ export class ConfigStore {
     const cleanGroup = row.group_name?.trim() || undefined;
     const rawEnv = row.environment?.trim() as ConnectionEnvironment | undefined;
     const validEnv = rawEnv && VALID_ENVIRONMENTS.has(rawEnv) ? rawEnv : undefined;
+    let sshCfg: {
+      sshEnabled?: boolean;
+      sshHost?: string;
+      sshPort?: number;
+      sshUsername?: string;
+      sshKeyPath?: string;
+    } = {};
+    if (row.ssh_config_json) {
+      try {
+        sshCfg = JSON.parse(row.ssh_config_json) as typeof sshCfg;
+      } catch {
+        sshCfg = {};
+      }
+    }
     return {
       id: row.id,
       name: row.name,
@@ -214,6 +245,16 @@ export class ConfigStore {
       domain: row.domain ?? undefined,
       authType: row.auth_type ?? undefined,
       ssl: row.ssl === 1,
+      sslCaCert: row.ssl_ca_cert ?? undefined,
+      sslRejectUnauthorized:
+        row.ssl_reject_unauthorized === null || row.ssl_reject_unauthorized === undefined
+          ? undefined
+          : row.ssl_reject_unauthorized === 1,
+      sshEnabled: Boolean(sshCfg.sshEnabled),
+      sshHost: sshCfg.sshHost,
+      sshPort: sshCfg.sshPort,
+      sshUsername: sshCfg.sshUsername,
+      sshKeyPath: sshCfg.sshKeyPath,
       sqlitePath: row.sqlite_path ?? undefined,
       readOnly: row.read_only === 1,
       hasPassword: Boolean(row.encrypted_password),
@@ -255,14 +296,27 @@ export class ConfigStore {
         ? input.environment
         : null;
 
+    const cleanSslCa = input.sslCaCert?.trim() || null;
+    const cleanSslReject =
+      input.sslRejectUnauthorized === undefined ? null : input.sslRejectUnauthorized ? 1 : 0;
+    const sshJson = input.sshEnabled
+      ? JSON.stringify({
+          sshEnabled: true,
+          sshHost: input.sshHost?.trim() || '',
+          sshPort: input.sshPort || 22,
+          sshUsername: input.sshUsername?.trim() || '',
+          sshKeyPath: input.sshKeyPath?.trim() || '',
+        })
+      : null;
+
     this.db
       .prepare(
         `
         INSERT INTO connections (
           id, name, dialect, host, port, database_name, username, domain,
           auth_type, ssl, sqlite_path, read_only, encrypted_password, color,
-          group_name, environment, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          group_name, environment, ssl_ca_cert, ssl_reject_unauthorized, ssh_config_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           dialect = excluded.dialect,
@@ -279,6 +333,9 @@ export class ConfigStore {
           color = excluded.color,
           group_name = excluded.group_name,
           environment = excluded.environment,
+          ssl_ca_cert = excluded.ssl_ca_cert,
+          ssl_reject_unauthorized = excluded.ssl_reject_unauthorized,
+          ssh_config_json = excluded.ssh_config_json,
           updated_at = excluded.updated_at
       `
       )
@@ -299,6 +356,9 @@ export class ConfigStore {
         input.color ?? null,
         cleanGroup,
         cleanEnv,
+        cleanSslCa,
+        cleanSslReject,
+        sshJson,
         now
       );
 

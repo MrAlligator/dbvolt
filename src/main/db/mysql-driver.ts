@@ -77,7 +77,13 @@ export class MysqlDriver implements DatabaseDriver {
       database: databaseOverride || this.profile.database || undefined,
       user: this.profile.username || 'root',
       password: this.password || undefined,
-      ssl: this.profile.ssl ? { rejectUnauthorized: false } : undefined,
+      ssl: this.profile.ssl
+        ? {
+            rejectUnauthorized:
+              this.profile.sslRejectUnauthorized ?? Boolean(this.profile.sslCaCert),
+            ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
+          }
+        : undefined,
       multipleStatements: true,
       supportBigNumbers: true,
       bigNumberStrings: true,

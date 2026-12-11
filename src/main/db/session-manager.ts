@@ -17,6 +17,7 @@ import { MssqlDriver } from './mssql-driver';
 import { MysqlDriver } from './mysql-driver';
 import { PostgresDriver } from './postgres-driver';
 import { SqliteDriver } from './sqlite-driver';
+import { openSshTunnel, type ActiveSshTunnel } from './ssh-tunnel';
 
 interface PinnedTabEntry {
   connectionId: string;
@@ -79,6 +80,7 @@ function extractSimpleFromTable(
 export class SessionManager {
   private readonly metadataDrivers = new Map<string, DatabaseDriver>();
   private readonly tabSessions = new Map<string, PinnedTabEntry>();
+  private readonly sshTunnels = new Map<string, ActiveSshTunnel>();
   private readonly driverFactory: (profile: ConnectionProfile, password?: string) => DatabaseDriver;
 
   constructor(
@@ -105,6 +107,13 @@ export class SessionManager {
       domain: input.domain,
       authType: input.authType,
       ssl: input.ssl,
+      sslCaCert: input.sslCaCert,
+      sslRejectUnauthorized: input.sslRejectUnauthorized,
+      sshEnabled: input.sshEnabled,
+      sshHost: input.sshHost,
+      sshPort: input.sshPort,
+      sshUsername: input.sshUsername,
+      sshKeyPath: input.sshKeyPath,
       sqlitePath: input.sqlitePath,
       readOnly: input.readOnly,
       hasPassword: Boolean(password),
@@ -112,11 +121,21 @@ export class SessionManager {
       updatedAt: new Date().toISOString(),
     };
 
-    const driver = this.driverFactory(tempProfile, password);
+    let tunnel: ActiveSshTunnel | null = null;
+    let effectiveProfile = tempProfile;
+    if (tempProfile.sshEnabled && tempProfile.dialect !== 'sqlite') {
+      tunnel = await openSshTunnel(tempProfile);
+      effectiveProfile = { ...tempProfile, host: '127.0.0.1', port: tunnel.localPort };
+    }
+
+    const driver = this.driverFactory(effectiveProfile, password);
     try {
       return await driver.testConnection();
     } finally {
       await driver.closePool();
+      if (tunnel) {
+        await tunnel.close();
+      }
     }
   }
 
@@ -126,7 +145,16 @@ export class SessionManager {
       return existing;
     }
     const { profile, password } = this.store.getConnectionWithSecret(connectionId);
-    const driver = this.driverFactory(profile, password);
+    let effectiveProfile = profile;
+    if (profile.sshEnabled && profile.dialect !== 'sqlite') {
+      let tunnel = this.sshTunnels.get(connectionId);
+      if (!tunnel) {
+        tunnel = await openSshTunnel(profile);
+        this.sshTunnels.set(connectionId, tunnel);
+      }
+      effectiveProfile = { ...profile, host: '127.0.0.1', port: tunnel.localPort };
+    }
+    const driver = this.driverFactory(effectiveProfile, password);
     this.metadataDrivers.set(connectionId, driver);
     return driver;
   }
@@ -426,6 +454,11 @@ export class SessionManager {
       this.metadataDrivers.delete(connectionId);
       await meta.closePool();
     }
+    const tunnel = this.sshTunnels.get(connectionId);
+    if (tunnel) {
+      this.sshTunnels.delete(connectionId);
+      await tunnel.close();
+    }
   }
 
   async disposeAll(): Promise<void> {
@@ -437,5 +470,9 @@ export class SessionManager {
       await driver.closePool();
     }
     this.metadataDrivers.clear();
+    for (const [, tunnel] of this.sshTunnels) {
+      await tunnel.close();
+    }
+    this.sshTunnels.clear();
   }
 }
