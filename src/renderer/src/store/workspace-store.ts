@@ -153,6 +153,8 @@ export interface WorkspaceTab {
   activeResultTabId?: string | null;
   nextResultSeq?: number;
   resultsHidden?: boolean;
+  resultsLayoutMode?: 'stacked' | 'split';
+  splitSecondaryResultTabId?: string | null;
   activeSubView: 'results' | 'messages';
   jumpToLine: { line: number; nonce: number } | null;
 }
@@ -355,6 +357,8 @@ export interface WorkspaceState {
   setTabResultsHidden(tabId: string, hidden: boolean): void;
   dismissTabResultSet(tabId: string, resultSetIndex: number): void;
   setActiveResultTab(tabId: string, resultTabId: string): void;
+  setTabResultsLayoutMode(tabId: string, mode: 'stacked' | 'split'): void;
+  toggleSplitResultTab(tabId: string, targetResultTabId?: string | null): void;
   togglePinResultTab(tabId: string, resultTabId: string): void;
   closeResultTab(tabId: string, resultTabId: string): void;
   toggleResultsMaximized(groupId?: EditorGroupId): void;
@@ -1931,12 +1935,87 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           if (t.id !== tabId || !t.resultTabs) return t;
           const chosen = t.resultTabs.find((rt) => rt.id === resultTabId);
           if (!chosen) return t;
+          const nextSecondary =
+            t.splitSecondaryResultTabId === chosen.id
+              ? t.resultTabs.find((rt) => rt.id !== chosen.id)?.id ?? null
+              : t.splitSecondaryResultTabId ?? null;
           return {
             ...t,
             activeResultTabId: chosen.id,
             result: chosen.result,
             activeSubView: chosen.activeSubView,
             resultsHidden: false,
+            splitSecondaryResultTabId: nextSecondary,
+          };
+        }),
+      }));
+    },
+
+    setTabResultsLayoutMode(tabId: string, mode: 'stacked' | 'split'): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          if (mode === 'stacked') {
+            return {
+              ...t,
+              resultsLayoutMode: 'stacked',
+              splitSecondaryResultTabId: null,
+            };
+          }
+          const rts = t.resultTabs ?? [];
+          const activeRt =
+            rts.find((rt) => rt.id === t.activeResultTabId) ?? rts[rts.length - 1] ?? null;
+          const activeSetCount = activeRt?.result?.resultSets.length ?? t.result?.resultSets.length ?? 0;
+          // If current result already has 2+ result sets, split those result sets side-by-side;
+          // otherwise pair with another ResultTab when 2+ result tabs exist
+          const autoSecondaryId =
+            activeSetCount >= 2
+              ? null
+              : t.splitSecondaryResultTabId &&
+                  t.splitSecondaryResultTabId !== activeRt?.id &&
+                  rts.some((rt) => rt.id === t.splitSecondaryResultTabId)
+                ? t.splitSecondaryResultTabId
+                : rts.find((rt) => rt.id !== activeRt?.id)?.id ?? null;
+          return {
+            ...t,
+            resultsLayoutMode: 'split',
+            splitSecondaryResultTabId: autoSecondaryId,
+          };
+        }),
+      }));
+    },
+
+    toggleSplitResultTab(tabId: string, targetResultTabId?: string | null): void {
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const rts = t.resultTabs ?? [];
+          const activeId = t.activeResultTabId ?? rts[rts.length - 1]?.id ?? null;
+          const candidateId =
+            targetResultTabId && targetResultTabId !== activeId && rts.some((rt) => rt.id === targetResultTabId)
+              ? targetResultTabId
+              : rts.find((rt) => rt.id !== activeId)?.id ?? null;
+          if (!candidateId) {
+            return {
+              ...t,
+              resultsLayoutMode: 'stacked',
+              splitSecondaryResultTabId: null,
+            };
+          }
+          if (
+            t.resultsLayoutMode === 'split' &&
+            t.splitSecondaryResultTabId === candidateId
+          ) {
+            return {
+              ...t,
+              resultsLayoutMode: 'stacked',
+              splitSecondaryResultTabId: null,
+            };
+          }
+          return {
+            ...t,
+            resultsLayoutMode: 'split',
+            splitSecondaryResultTabId: candidateId,
           };
         }),
       }));
@@ -1971,18 +2050,32 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               activeResultTabId: null,
               result: null,
               resultsHidden: true,
+              resultsLayoutMode: 'stacked',
+              splitSecondaryResultTabId: null,
             };
           }
           const nextActive =
             t.activeResultTabId === resultTabId
               ? remaining[Math.min(idx, remaining.length - 1)]
               : remaining.find((rt) => rt.id === t.activeResultTabId) ?? remaining[remaining.length - 1];
+          const nextSecondary =
+            t.splitSecondaryResultTabId === resultTabId ||
+            t.splitSecondaryResultTabId === nextActive.id
+              ? null
+              : t.splitSecondaryResultTabId ?? null;
           return {
             ...t,
             resultTabs: remaining,
             activeResultTabId: nextActive.id,
             result: nextActive.result,
             activeSubView: nextActive.activeSubView,
+            splitSecondaryResultTabId: nextSecondary,
+            resultsLayoutMode:
+              t.resultsLayoutMode === 'split' &&
+              !nextSecondary &&
+              (nextActive.result?.resultSets.length ?? 0) < 2
+                ? 'stacked'
+                : t.resultsLayoutMode,
           };
         }),
       }));

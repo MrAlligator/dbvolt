@@ -1,12 +1,14 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Columns2,
   GitCompareArrows,
   Loader2,
   Maximize2,
   Minimize2,
   Pin,
+  Rows2,
   TerminalSquare,
   X,
 } from 'lucide-react';
@@ -57,6 +59,8 @@ export function StackedResultsPane({
 
   const setTabSubView = useWorkspaceStore((s) => s.setTabSubView);
   const setTabResultsHidden = useWorkspaceStore((s) => s.setTabResultsHidden);
+  const setTabResultsLayoutMode = useWorkspaceStore((s) => s.setTabResultsLayoutMode);
+  const toggleSplitResultTab = useWorkspaceStore((s) => s.toggleSplitResultTab);
   const dismissTabResultSet = useWorkspaceStore((s) => s.dismissTabResultSet);
   const setActiveResultTab = useWorkspaceStore((s) => s.setActiveResultTab);
   const togglePinResultTab = useWorkspaceStore((s) => s.togglePinResultTab);
@@ -67,6 +71,7 @@ export function StackedResultsPane({
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
 
+  const [resultSplitRatio, setResultSplitRatio] = useState(0.5);
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
 
@@ -81,6 +86,14 @@ export function StackedResultsPane({
     resultTabs.find((rt) => rt.id === activeTab.activeResultTabId) ??
     resultTabs[resultTabs.length - 1] ??
     null;
+  const secondaryResultEntry =
+    activeTab.resultsLayoutMode === 'split' && activeTab.splitSecondaryResultTabId
+      ? resultTabs.find(
+          (rt) =>
+            rt.id === activeTab.splitSecondaryResultTabId &&
+            rt.id !== activeResultEntry?.id
+        ) ?? null
+      : null;
   const multiDbComparison = activeResultEntry?.multiDbComparison ?? null;
   const result = activeResultEntry ? activeResultEntry.result : activeTab.result;
   const effectiveSubView = activeResultEntry
@@ -90,6 +103,28 @@ export function StackedResultsPane({
     ? activeResultEntry.isRunning
     : Boolean(activeTab.isRunning);
   const errorCount = result?.messages.filter((m) => m.level === 'error').length ?? 0;
+
+  const canSplitResults =
+    (result?.resultSets.length ?? 0) >= 2 || resultTabs.length >= 2;
+  const isResultsSplitMode = activeTab.resultsLayoutMode === 'split' && canSplitResults;
+  const canRenderSideBySide = isResultsSplitMode && (headerWidth === 0 || headerWidth >= 560);
+
+  const startResultSplitResize = (e: React.MouseEvent): void => {
+    e.preventDefault();
+    const container = e.currentTarget.parentElement;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent): void => {
+      const rel = (ev.clientX - rect.left) / rect.width;
+      setResultSplitRatio(Math.max(0.25, Math.min(0.75, rel)));
+    };
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const handleCloseResultTab = (rtId: string): void => {
     if (
@@ -243,6 +278,31 @@ export function StackedResultsPane({
                       <span className="max-w-32 truncate">{chipLabel}</span>
                     </button>
 
+                    {resultTabs.length >= 2 && rt.id !== activeResultEntry?.id && (
+                      <button
+                        type="button"
+                        aria-label={t.splitResultTabHint}
+                        title={t.splitResultTabHint}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSplitResultTab(activeTab.id, rt.id);
+                        }}
+                        className={`rounded p-0.5 transition-opacity hover:bg-[var(--bg-hover)] ${
+                          secondaryResultEntry?.id === rt.id
+                            ? 'opacity-100'
+                            : 'opacity-40 group-hover:opacity-100'
+                        }`}
+                        style={{
+                          color:
+                            secondaryResultEntry?.id === rt.id
+                              ? 'var(--accent-text)'
+                              : 'var(--text-muted)',
+                        }}
+                      >
+                        <Columns2 className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       aria-label={rt.pinned ? t.unpinResultTabHint : t.pinResultTabHint}
@@ -304,6 +364,38 @@ export function StackedResultsPane({
               <span>{inspectorOpen ? t.hideInspectorBtn : t.recordInspectorBtn}</span>
             )}
           </button>
+
+          {canSplitResults && (
+            <button
+              type="button"
+              onClick={() =>
+                setTabResultsLayoutMode(
+                  activeTab.id,
+                  isResultsSplitMode ? 'stacked' : 'split'
+                )
+              }
+              title={
+                isResultsSplitMode ? t.stackResultsBtn : t.splitResultsSideBySideBtn
+              }
+              aria-label={
+                isResultsSplitMode ? t.stackResultsBtn : t.splitResultsSideBySideBtn
+              }
+              className="flex h-[26px] w-[26px] items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: isResultsSplitMode ? 'var(--accent-soft)' : 'var(--bg-control)',
+                border: `1px solid ${
+                  isResultsSplitMode ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                }`,
+                color: isResultsSplitMode ? 'var(--accent-text)' : 'var(--text-muted)',
+              }}
+            >
+              {isResultsSplitMode ? (
+                <Rows2 className="h-3.5 w-3.5" />
+              ) : (
+                <Columns2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -367,8 +459,242 @@ export function StackedResultsPane({
             <div className="p-5 text-xs" style={{ color: 'var(--text-secondary)' }}>
               {t.noTabularResults}
             </div>
+          ) : secondaryResultEntry ? (
+            <div
+              className={`dbvolt-rows-enter flex h-full ${
+                canRenderSideBySide ? 'flex-row overflow-hidden' : 'flex-col'
+              }`}
+            >
+              {/* Left / Primary Result Tab */}
+              <div
+                className="flex min-w-0 flex-col overflow-hidden"
+                style={
+                  canRenderSideBySide
+                    ? { width: `${Math.round(resultSplitRatio * 100)}%` }
+                    : undefined
+                }
+              >
+                {result.resultSets.map((rs) => (
+                  <SmartResultGrid
+                    key={`${activeResultEntry?.id ?? 'default'}-${rs.index}`}
+                    tabId={activeTab.id}
+                    resultTabId={activeResultEntry?.id ?? null}
+                    resultSet={rs}
+                    fallbackSql={activeTab.sql}
+                    connectionId={activeTab.connectionId}
+                    database={activeTab.database}
+                    dialect={activeDialect}
+                    environment={activeConn?.environment}
+                    connectionName={activeConn?.name}
+                    hasOpenTransaction={activeTab.hasOpenTransaction}
+                    totalGrids={result.resultSets.length}
+                    splitColumnMode={canRenderSideBySide}
+                    resultsMaximized={resultsMaximized}
+                    isUserResized={isUserResized}
+                    rowLimit={activeTab.rowLimit}
+                    isRunning={activeTab.isRunning}
+                    onChangeRowLimit={(nextLimit) => {
+                      updateTabRowLimit(activeTab.id, nextLimit);
+                      void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                    }}
+                    onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
+                    t={t}
+                  />
+                ))}
+              </div>
+
+              {canRenderSideBySide && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize Side-by-Side Result Panes"
+                  onMouseDown={startResultSplitResize}
+                  onDoubleClick={() => setResultSplitRatio(0.5)}
+                  className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                  style={{ backgroundColor: 'var(--border-hairline)' }}
+                />
+              )}
+
+              {/* Right / Secondary Compare Result Tab */}
+              <div
+                className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
+                  canRenderSideBySide ? '' : 'border-t'
+                }`}
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <div
+                  className="flex h-[28px] shrink-0 items-center justify-between gap-2 border-b px-2.5 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-tabstrip)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                      {t.secondaryResultLabel}:
+                    </span>
+                    <select
+                      aria-label={t.secondaryResultLabel}
+                      value={secondaryResultEntry.id}
+                      onChange={(e) => toggleSplitResultTab(activeTab.id, e.target.value)}
+                      className="max-w-44 truncate bg-transparent font-medium focus:outline-none"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      {resultTabs
+                        .filter((rt) => rt.id !== activeResultEntry?.id)
+                        .map((rt, idx) => (
+                          <option
+                            key={rt.id}
+                            value={rt.id}
+                            style={{
+                              backgroundColor: 'var(--bg-popover)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            {formatResultTabChipLabel(rt, idx)}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={t.closeSplitResultHint}
+                    title={t.closeSplitResultHint}
+                    onClick={() => setTabResultsLayoutMode(activeTab.id, 'stacked')}
+                    className="rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+
+                {secondaryResultEntry.isRunning ? (
+                  <FullGridSkeleton rowCount={6} />
+                ) : secondaryResultEntry.multiDbComparison ? (
+                  <MultiDbCompareView
+                    outcomes={secondaryResultEntry.multiDbComparison.outcomes}
+                    t={t}
+                  />
+                ) : !secondaryResultEntry.result ||
+                  secondaryResultEntry.result.resultSets.length === 0 ? (
+                  <div className="p-4 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {t.noTabularResults}
+                  </div>
+                ) : (
+                  secondaryResultEntry.result.resultSets.map((rs) => (
+                    <SmartResultGrid
+                      key={`${secondaryResultEntry.id}-${rs.index}`}
+                      tabId={activeTab.id}
+                      resultTabId={secondaryResultEntry.id}
+                      resultSet={rs}
+                      fallbackSql={activeTab.sql}
+                      connectionId={activeTab.connectionId}
+                      database={activeTab.database}
+                      dialect={activeDialect}
+                      environment={activeConn?.environment}
+                      connectionName={activeConn?.name}
+                      hasOpenTransaction={activeTab.hasOpenTransaction}
+                      totalGrids={secondaryResultEntry.result!.resultSets.length}
+                      splitColumnMode={canRenderSideBySide}
+                      resultsMaximized={resultsMaximized}
+                      isUserResized={isUserResized}
+                      rowLimit={activeTab.rowLimit}
+                      isRunning={secondaryResultEntry.isRunning}
+                      onChangeRowLimit={(nextLimit) => {
+                        updateTabRowLimit(activeTab.id, nextLimit);
+                        void reRunResultTab(activeTab.id, secondaryResultEntry.id);
+                      }}
+                      onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
+                      t={t}
+                    />
+                  ))
+                )}
+              </div>
+            </div>
+          ) : canRenderSideBySide && result.resultSets.length === 2 ? (
+            <div className="dbvolt-rows-enter flex h-full flex-row overflow-hidden">
+              <div
+                className="flex min-w-0 flex-col overflow-hidden"
+                style={{ width: `${Math.round(resultSplitRatio * 100)}%` }}
+              >
+                <SmartResultGrid
+                  key={`${activeResultEntry?.id ?? 'default'}-${result.resultSets[0].index}`}
+                  tabId={activeTab.id}
+                  resultTabId={activeResultEntry?.id ?? null}
+                  resultSet={result.resultSets[0]}
+                  fallbackSql={activeTab.sql}
+                  connectionId={activeTab.connectionId}
+                  database={activeTab.database}
+                  dialect={activeDialect}
+                  environment={activeConn?.environment}
+                  connectionName={activeConn?.name}
+                  hasOpenTransaction={activeTab.hasOpenTransaction}
+                  totalGrids={result.resultSets.length}
+                  splitColumnMode
+                  resultsMaximized={resultsMaximized}
+                  isUserResized={isUserResized}
+                  rowLimit={activeTab.rowLimit}
+                  isRunning={activeTab.isRunning}
+                  onChangeRowLimit={(nextLimit) => {
+                    updateTabRowLimit(activeTab.id, nextLimit);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                  }}
+                  onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[0].index)}
+                  t={t}
+                />
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Side-by-Side Result Sets"
+                onMouseDown={startResultSplitResize}
+                onDoubleClick={() => setResultSplitRatio(0.5)}
+                className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                style={{ backgroundColor: 'var(--border-hairline)' }}
+              />
+
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                <SmartResultGrid
+                  key={`${activeResultEntry?.id ?? 'default'}-${result.resultSets[1].index}`}
+                  tabId={activeTab.id}
+                  resultTabId={activeResultEntry?.id ?? null}
+                  resultSet={result.resultSets[1]}
+                  fallbackSql={activeTab.sql}
+                  connectionId={activeTab.connectionId}
+                  database={activeTab.database}
+                  dialect={activeDialect}
+                  environment={activeConn?.environment}
+                  connectionName={activeConn?.name}
+                  hasOpenTransaction={activeTab.hasOpenTransaction}
+                  totalGrids={result.resultSets.length}
+                  splitColumnMode
+                  resultsMaximized={resultsMaximized}
+                  isUserResized={isUserResized}
+                  rowLimit={activeTab.rowLimit}
+                  isRunning={activeTab.isRunning}
+                  onChangeRowLimit={(nextLimit) => {
+                    updateTabRowLimit(activeTab.id, nextLimit);
+                    void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null);
+                  }}
+                  onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[1].index)}
+                  t={t}
+                />
+              </div>
+            </div>
           ) : (
-            <div className="dbvolt-rows-enter flex h-full flex-col">
+            <div
+              className={
+                canRenderSideBySide && result.resultSets.length > 2
+                  ? 'dbvolt-rows-enter grid grid-cols-1 gap-px md:grid-cols-2'
+                  : 'dbvolt-rows-enter flex h-full flex-col'
+              }
+              style={
+                canRenderSideBySide && result.resultSets.length > 2
+                  ? { backgroundColor: 'var(--border-hairline)' }
+                  : undefined
+              }
+            >
               {result.resultSets.map((rs) => (
                 <SmartResultGrid
                   key={`${activeResultEntry?.id ?? 'default'}-${rs.index}`}
@@ -383,6 +709,7 @@ export function StackedResultsPane({
                   connectionName={activeConn?.name}
                   hasOpenTransaction={activeTab.hasOpenTransaction}
                   totalGrids={result.resultSets.length}
+                  splitColumnMode={canRenderSideBySide && result.resultSets.length > 2}
                   resultsMaximized={resultsMaximized}
                   isUserResized={isUserResized}
                   rowLimit={activeTab.rowLimit}

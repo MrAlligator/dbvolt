@@ -935,4 +935,26 @@ describe('workspace-store', () => {
     expect(harness.executedRequests[0].tabId).toBe(leftId);
     expect(harness.executedRequests[0].sql).toBe('SELECT 111;');
   });
+
+  it('toggles side-by-side results layout and secondary result tab selection safely across closes', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+    const tabId = store.getState().openNewTab({ sql: 'SELECT 1; SELECT 2;' });
+
+    await store.getState().runTabQuery(tabId);
+    const rt1 = store.getState().tabs[0].activeResultTabId!;
+    await store.getState().runTabQuery(tabId, { inNewResultTab: true });
+    const rt2 = store.getState().tabs[0].activeResultTabId!;
+
+    expect(rt1).not.toBe(rt2);
+    store.getState().toggleSplitResultTab(tabId, rt1);
+    let tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.resultsLayoutMode).toBe('split');
+    expect(tab.splitSecondaryResultTabId).toBe(rt1);
+
+    // Closing the secondary result tab automatically clears stale split pointer
+    store.getState().closeResultTab(tabId, rt1);
+    tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.splitSecondaryResultTabId).toBeNull();
+  });
 });

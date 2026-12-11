@@ -164,6 +164,7 @@ export interface SmartResultGridProps {
   connectionName?: string;
   hasOpenTransaction: boolean;
   totalGrids: number;
+  splitColumnMode?: boolean;
   resultsMaximized?: boolean;
   isUserResized?: boolean;
   rowLimit?: RowLimitOption;
@@ -190,6 +191,7 @@ export function SmartResultGrid({
   connectionName,
   hasOpenTransaction,
   totalGrids,
+  splitColumnMode = false,
   resultsMaximized = false,
   isUserResized = false,
   rowLimit,
@@ -1244,11 +1246,15 @@ export function SmartResultGrid({
 
   return (
     <div
-      className="flex flex-col border-b"
+      className={`flex flex-col ${splitColumnMode ? '' : 'border-b'}`}
       style={{
         borderColor: 'var(--border-hairline)',
-        flex: isFreeHeight && totalGrids === 1 && !collapsed ? '1 1 0%' : '0 0 auto',
-        minHeight: isFreeHeight && totalGrids === 1 && !collapsed ? 0 : undefined,
+        flex:
+          isFreeHeight && (totalGrids === 1 || splitColumnMode) && !collapsed
+            ? '1 1 0%'
+            : '0 0 auto',
+        minHeight:
+          isFreeHeight && (totalGrids === 1 || splitColumnMode) && !collapsed ? 0 : undefined,
       }}
     >
       {/* 1. Neat Single-Rail Result Grid Action Toolbar */}
