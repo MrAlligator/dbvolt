@@ -1,19 +1,22 @@
 import React, { useEffect } from 'react';
-import { Check, Globe, Keyboard, Palette, Type, X } from 'lucide-react';
+import { Check, Globe, Keyboard, ListFilter, Palette, Type, X } from 'lucide-react';
 import type { UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { RowLimitControl } from './RowLimitControl';
 
 export function SettingsModal(): React.JSX.Element | null {
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
   const fontScale = useWorkspaceStore((s) => s.fontScale);
+  const defaultRowLimit = useWorkspaceStore((s) => s.defaultRowLimit);
 
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const setTheme = useWorkspaceStore((s) => s.setTheme);
   const setLanguage = useWorkspaceStore((s) => s.setLanguage);
   const setFontScale = useWorkspaceStore((s) => s.setFontScale);
+  const setDefaultRowLimit = useWorkspaceStore((s) => s.setDefaultRowLimit);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -276,6 +279,28 @@ export function SettingsModal(): React.JSX.Element | null {
               );
             })}
           </div>
+        </div>
+
+        {/* Default Query Row Limit Section */}
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="mb-0.5 flex items-center gap-1.5 text-xs font-semibold">
+              <ListFilter className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+              <span>{t.defaultRowLimitSection}</span>
+            </div>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.defaultRowLimitDesc}
+            </p>
+          </div>
+          <RowLimitControl
+            value={defaultRowLimit}
+            rowsUnit={t.rowsUnit}
+            noLimitLabel={t.noLimit}
+            customPlaceholder={t.customRowLimitPlaceholder}
+            applyLabel={t.applyRowLimitBtn}
+            ariaLabel={t.defaultRowLimitSection}
+            onChange={setDefaultRowLimit}
+          />
         </div>
 
         {/* Keyboard Shortcuts Reference */}

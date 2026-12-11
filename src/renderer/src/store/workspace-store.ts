@@ -1,6 +1,10 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
+import {
+  DEFAULT_QUERY_ROW_LIMIT,
+  normalizeRowLimit,
+} from '../../../shared/row-limit';
 import type {
   MultiDbTargetOutcome,
   MultiDbTargetSpec,
@@ -194,6 +198,7 @@ export interface WorkspaceState {
   sqlFormatStyle: SqlFormatStyle;
   autoFormatSql: boolean;
   autoAliasTables: boolean;
+  defaultRowLimit: RowLimitOption;
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
   settingsOpen: boolean;
@@ -252,6 +257,7 @@ export interface WorkspaceState {
   setSqlFormatStyle(style: SqlFormatStyle): void;
   setAutoFormatSql(enabled: boolean): void;
   setAutoAliasTables(enabled: boolean): void;
+  setDefaultRowLimit(limit: RowLimitOption): void;
   formatActiveTabSql(): void;
   toggleSidebar(): void;
   setSidebarMode(mode: SidebarMode): void;
@@ -452,9 +458,13 @@ function fileNameFromPath(filePath: string): string {
 function createBlankTab(
   connections: ConnectionProfile[],
   init?: Partial<
-    Pick<WorkspaceTab, 'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId'>
+    Pick<
+      WorkspaceTab,
+      'title' | 'connectionId' | 'database' | 'sql' | 'filePath' | 'savedQueryId' | 'rowLimit'
+    >
   >,
-  indexHint = 1
+  indexHint = 1,
+  defaultRowLimit: RowLimitOption = DEFAULT_QUERY_ROW_LIMIT
 ): WorkspaceTab {
   const fallbackConn = connections[0] ?? null;
   const connId = init?.connectionId !== undefined ? init.connectionId : fallbackConn?.id ?? null;
@@ -472,7 +482,7 @@ function createBlankTab(
     filePath: init?.filePath ?? null,
     savedQueryId: init?.savedQueryId ?? null,
     isDirty: false,
-    rowLimit: 5000,
+    rowLimit: init?.rowLimit !== undefined ? init.rowLimit : defaultRowLimit,
     selection: null,
     isRunning: false,
     hasOpenTransaction: false,
@@ -493,6 +503,7 @@ interface SavedUiPreferences {
   sqlFormatStyle: SqlFormatStyle;
   autoFormatSql: boolean;
   autoAliasTables: boolean;
+  defaultRowLimit: RowLimitOption;
 }
 
 function readSavedUiPreferences(): SavedUiPreferences {
@@ -507,6 +518,7 @@ function readSavedUiPreferences(): SavedUiPreferences {
           sqlFormatStyle?: string;
           autoFormatSql?: boolean;
           autoAliasTables?: boolean;
+          defaultRowLimit?: unknown;
         };
         const theme: UiTheme =
           parsed.theme === 'ocean' || parsed.theme === 'daylight' || parsed.theme === 'midnight'
@@ -529,6 +541,10 @@ function readSavedUiPreferences(): SavedUiPreferences {
         const autoFormatSql = Boolean(parsed.autoFormatSql);
         const autoAliasTables =
           parsed.autoAliasTables === undefined ? true : Boolean(parsed.autoAliasTables);
+        const defaultRowLimit =
+          parsed.defaultRowLimit === undefined
+            ? DEFAULT_QUERY_ROW_LIMIT
+            : normalizeRowLimit(parsed.defaultRowLimit, DEFAULT_QUERY_ROW_LIMIT);
         return {
           theme,
           language,
@@ -536,6 +552,7 @@ function readSavedUiPreferences(): SavedUiPreferences {
           sqlFormatStyle,
           autoFormatSql,
           autoAliasTables,
+          defaultRowLimit,
         };
       }
     }
@@ -549,6 +566,7 @@ function readSavedUiPreferences(): SavedUiPreferences {
     sqlFormatStyle: 'standard',
     autoFormatSql: false,
     autoAliasTables: true,
+    defaultRowLimit: DEFAULT_QUERY_ROW_LIMIT,
   };
 }
 
@@ -619,6 +637,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         sqlFormatStyle: 'standard',
         autoFormatSql: false,
         autoAliasTables: true,
+        defaultRowLimit: DEFAULT_QUERY_ROW_LIMIT,
       }
     : readSavedUiPreferences();
   if (!injectedApi) {
@@ -635,6 +654,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       sqlFormatStyle: patch.sqlFormatStyle ?? s.sqlFormatStyle,
       autoFormatSql: patch.autoFormatSql ?? s.autoFormatSql,
       autoAliasTables: patch.autoAliasTables ?? s.autoAliasTables,
+      defaultRowLimit:
+        patch.defaultRowLimit !== undefined ? patch.defaultRowLimit : s.defaultRowLimit,
     });
   };
 
@@ -649,6 +670,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     sqlFormatStyle: initialPrefs.sqlFormatStyle,
     autoFormatSql: initialPrefs.autoFormatSql,
     autoAliasTables: initialPrefs.autoAliasTables,
+    defaultRowLimit: initialPrefs.defaultRowLimit,
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
     settingsOpen: false,
@@ -725,7 +747,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             filePath: d.filePath,
             savedQueryId: hasValidVaultId ? d.savedQueryId : null,
             isDirty: d.isDirty,
-            rowLimit: 5000,
+            rowLimit: initialPrefs.defaultRowLimit,
             selection: null,
             isRunning: false,
             hasOpenTransaction: false,
@@ -799,6 +821,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     setAutoAliasTables(autoAliasTables: boolean): void {
       persistCurrentUiPrefs({ autoAliasTables });
       set({ autoAliasTables });
+    },
+
+    setDefaultRowLimit(limit: RowLimitOption): void {
+      const normalized = normalizeRowLimit(limit, DEFAULT_QUERY_ROW_LIMIT);
+      persistCurrentUiPrefs({ defaultRowLimit: normalized });
+      set({ defaultRowLimit: normalized });
     },
 
     formatActiveTabSql(): void {
@@ -1221,7 +1249,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           filePath: init?.filePath,
           savedQueryId: init?.savedQueryId,
         },
-        state.tabs.length + 1
+        state.tabs.length + 1,
+        state.defaultRowLimit
       );
       const nextTabs = [...state.tabs, tab];
       set({ tabs: nextTabs, activeTabId: tab.id });
@@ -1508,8 +1537,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     updateTabRowLimit(tabId: string, rowLimit: RowLimitOption): void {
+      const normalized = normalizeRowLimit(rowLimit, get().defaultRowLimit);
       set((s) => ({
-        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, rowLimit } : t)),
+        tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, rowLimit: normalized } : t)),
       }));
     },
 

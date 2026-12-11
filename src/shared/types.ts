@@ -10,7 +10,7 @@ export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
 
 export type ConnectionEnvironment = 'local' | 'dev' | 'staging' | 'production';
 
-export type RowLimitOption = 1000 | 5000 | 50000 | null;
+export type RowLimitOption = number | null;
 
 export type ScriptKind = 'SELECT_TOP_1000' | 'CREATE' | 'INSERT' | 'SELECT';
 

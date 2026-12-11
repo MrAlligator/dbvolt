@@ -74,6 +74,7 @@ import {
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { MultiDbRunPopover } from './MultiDbRunPopover';
+import { RowLimitControl } from './RowLimitControl';
 import { SqlEditorContextMenu } from './SqlEditorContextMenu';
 
 const DIALECT_DOT: Record<DbDialect, string> = {
@@ -1246,19 +1247,6 @@ export function SqlEditor(): React.JSX.Element {
     label: db,
   }));
 
-  const rowLimitOptions: SelectOption[] = [
-    { value: '1000', label: `1,000 ${t.rowsUnit}` },
-    { value: '5000', label: `5,000 ${t.rowsUnit}` },
-    { value: '50000', label: `50,000 ${t.rowsUnit}` },
-    { value: 'none', label: t.noLimit },
-  ];
-
-  const handleRowLimitChange = (raw: string): void => {
-    const parsed: RowLimitOption =
-      raw === 'none' ? null : (Number.parseInt(raw, 10) as RowLimitOption);
-    updateTabRowLimit(activeTab.id, parsed);
-  };
-
   const formatStyleItems: Array<{ id: SqlFormatStyle; title: string; desc: string }> = [
     { id: 'standard', title: t.formatStyleStandard, desc: t.formatStyleStandardDesc },
     { id: 'compact', title: t.formatStyleCompact, desc: t.formatStyleCompactDesc },
@@ -1728,19 +1716,16 @@ export function SqlEditor(): React.JSX.Element {
             </button>
           )}
 
-          {toolbarDensity === 'wide' && (
-            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {t.rowLimitLabel}:
-            </span>
-          )}
-          <CustomSelect
-            variant="ghost"
-            align="right"
-            value={activeTab.rowLimit === null ? 'none' : String(activeTab.rowLimit)}
-            options={rowLimitOptions}
-            ariaLabel="Row limit"
-            mono
-            onChange={handleRowLimitChange}
+          <RowLimitControl
+            value={activeTab.rowLimit}
+            compact={toolbarDensity === 'compact'}
+            labelPrefix={toolbarDensity === 'wide' ? t.rowLimitLabel : undefined}
+            rowsUnit={t.rowsUnit}
+            noLimitLabel={t.noLimit}
+            customPlaceholder={t.customRowLimitPlaceholder}
+            applyLabel={t.applyRowLimitBtn}
+            ariaLabel={t.rowLimitLabel}
+            onChange={(next) => updateTabRowLimit(activeTab.id, next)}
           />
         </div>
       </div>

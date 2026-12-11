@@ -102,13 +102,13 @@ describe('workspace-store', () => {
     expect(store.getState().activeTabId).toBeNull();
   });
 
-  it('defaults new tabs to rowLimit 5000 and sends highlighted selection with exact starting line offset', async () => {
+  it('defaults new tabs to rowLimit 100 and sends highlighted selection with exact starting line offset', async () => {
     const store = createWorkspaceStore(harness.api);
     await store.getState().bootstrap();
 
     const activeId = store.getState().openNewTab();
     const activeTab = store.getState().tabs.find((t) => t.id === activeId)!;
-    expect(activeTab.rowLimit).toBe(5000);
+    expect(activeTab.rowLimit).toBe(100);
 
     const multiLineDoc = [
       ...Array.from({ length: 41 }, (_, idx) => `-- comment line ${idx + 1}`),
@@ -130,7 +130,7 @@ describe('workspace-store', () => {
       connectionId: 'conn-1',
       sql: 'SELECT TOP 10 *\nFROM dbo.Orders;',
       selectionStartLine: 42,
-      rowLimit: 5000,
+      rowLimit: 100,
     });
   });
 
@@ -857,5 +857,21 @@ describe('workspace-store', () => {
     ]);
     // Ephemeral multi-DB sessions are cleaned up automatically
     expect(harness.closedSessionTabs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('persists defaultRowLimit changes via setDefaultRowLimit and inherits them on openNewTab', async () => {
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+
+    expect(store.getState().defaultRowLimit).toBe(100);
+
+    store.getState().setDefaultRowLimit(250);
+    expect(store.getState().defaultRowLimit).toBe(250);
+    const tabId = store.getState().openNewTab();
+    expect(store.getState().tabs.find((t) => t.id === tabId)?.rowLimit).toBe(250);
+
+    store.getState().setDefaultRowLimit(null);
+    const tabId2 = store.getState().openNewTab();
+    expect(store.getState().tabs.find((t) => t.id === tabId2)?.rowLimit).toBeNull();
   });
 });

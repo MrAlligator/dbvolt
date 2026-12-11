@@ -20,6 +20,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  MAX_OBJECT_PAGE_SIZE,
+  OBJECT_PAGE_SIZE_PRESETS,
+} from '../../../shared/row-limit';
+import {
   buildDataMutationStatements,
   quoteIdent,
 } from '../../../shared/sql-mutations';
@@ -51,6 +55,7 @@ import {
   setCachedObjectData,
 } from '../utils/object-view-cache';
 import { ResultExportMenu } from './ResultExportMenu';
+import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
 import {
   DataGridSkeletonHeaderCells,
@@ -1380,24 +1385,25 @@ export function ObjectDataGrid({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {/* Page Size Selector */}
-          <select
-            aria-label="Rows per page"
+          {/* Page Size Selector (default 100, customizable) */}
+          <RowLimitControl
             value={pageSize}
-            onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-            className="rounded-md px-1.5 py-0.5 font-mono-tabular text-[11.5px] focus:outline-none"
-            style={{
-              backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-hairline)',
-              color: 'var(--text-primary)',
+            presets={OBJECT_PAGE_SIZE_PRESETS}
+            allowNoLimit={false}
+            maxLimit={MAX_OBJECT_PAGE_SIZE}
+            openUpward
+            compact={filterDensity === 'compact'}
+            rowsUnit={t.rowsUnit}
+            noLimitLabel={t.noLimit}
+            customPlaceholder={t.customRowLimitPlaceholder}
+            applyLabel={t.applyRowLimitBtn}
+            ariaLabel="Rows per page"
+            onChange={(next) => {
+              if (typeof next === 'number') {
+                handlePageSizeChange(next);
+              }
             }}
-          >
-            {[100, 200, 500, 1000].map((sz) => (
-              <option key={sz} value={sz}>
-                {sz} {t.rowsUnit}
-              </option>
-            ))}
-          </select>
+          />
 
           {/* Pagination Controls: « ‹ [ 1 ] › » */}
           <div className="flex items-center gap-0.5">

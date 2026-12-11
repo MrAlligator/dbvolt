@@ -558,6 +558,24 @@ export interface TranslationDictionary {
   resOpenTxApplyNotice: string;
   resDirtyOverwriteConfirm: string;
   resGeneratedKeyLockHint: string;
+
+  // Row Limit Custom + Split Editor & Split Results (Phase 5)
+  defaultRowLimitSection: string;
+  defaultRowLimitDesc: string;
+  customRowLimitPlaceholder: string;
+  applyRowLimitBtn: string;
+  splitEditorRightBtn: string;
+  closeSplitEditorBtn: string;
+  moveTabRightMenu: string;
+  moveTabLeftMenu: string;
+  duplicateTabRightMenu: string;
+  closeTabMenu: string;
+  closeOthersInGroupMenu: string;
+  splitResultsSideBySideBtn: string;
+  stackResultsBtn: string;
+  splitResultTabHint: string;
+  closeSplitResultHint: string;
+  secondaryResultLabel: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1131,6 +1149,23 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     resDirtyOverwriteConfirm:
       'You have unapplied edits in the result grid. Discard staged result edits and continue?',
     resGeneratedKeyLockHint: 'Applied insert (re-run F5 to refresh server-generated ID)',
+
+    defaultRowLimitSection: 'Default Query Row Limit',
+    defaultRowLimitDesc: 'Initial row limit for new query tabs (default 100, customizable anytime).',
+    customRowLimitPlaceholder: 'Custom rows...',
+    applyRowLimitBtn: 'Apply',
+    splitEditorRightBtn: 'Split Editor Right (Ctrl+Alt+\\)',
+    closeSplitEditorBtn: 'Merge Split Editor',
+    moveTabRightMenu: 'Move to Right Group',
+    moveTabLeftMenu: 'Move to Left Group',
+    duplicateTabRightMenu: 'Open Copy in Right Group',
+    closeTabMenu: 'Close Tab',
+    closeOthersInGroupMenu: 'Close Other Tabs in Group',
+    splitResultsSideBySideBtn: 'Side-by-Side Results',
+    stackResultsBtn: 'Stacked Results',
+    splitResultTabHint: 'Compare side-by-side',
+    closeSplitResultHint: 'Close side-by-side result',
+    secondaryResultLabel: 'Compare Result',
   },
 
   id: {
@@ -1705,6 +1740,23 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     resDirtyOverwriteConfirm:
       'Masih ada perubahan sel di tabel hasil yang belum diterapkan. Buang perubahan dan lanjutkan?',
     resGeneratedKeyLockHint: 'Baris baru tersimpan (jalankan ulang F5 untuk memuat ID otomatis)',
+
+    defaultRowLimitSection: 'Limit Data Kueri Bawaan',
+    defaultRowLimitDesc: 'Batas baris awal untuk tab kueri baru (bawaan 100, bisa diubah kapan saja).',
+    customRowLimitPlaceholder: 'Angka kustom...',
+    applyRowLimitBtn: 'Terapkan',
+    splitEditorRightBtn: 'Split Editor ke Kanan (Ctrl+Alt+\\)',
+    closeSplitEditorBtn: 'Gabungkan Split Editor',
+    moveTabRightMenu: 'Pindahkan ke Grup Kanan',
+    moveTabLeftMenu: 'Pindahkan ke Grup Kiri',
+    duplicateTabRightMenu: 'Buka Salinan di Grup Kanan',
+    closeTabMenu: 'Tutup Tab',
+    closeOthersInGroupMenu: 'Tutup Tab Lain di Grup Ini',
+    splitResultsSideBySideBtn: 'Jejejerkan Hasil (Kiri | Kanan)',
+    stackResultsBtn: 'Tumpuk Hasil (Atas | Bawah)',
+    splitResultTabHint: 'Bandingkan bersebelahan',
+    closeSplitResultHint: 'Tutup panel hasil sebelah',
+    secondaryResultLabel: 'Hasil Pembanding',
   },
 };
 
