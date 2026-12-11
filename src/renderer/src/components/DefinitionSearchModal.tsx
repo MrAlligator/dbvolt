@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Code2, FilePlus2, FileSearch, Loader2, Search, X } from 'lucide-react';
 import { buildDefinitionSearchQuery } from '../../../shared/db-diagnostics';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 interface DefinitionMatch {
   schema: string;
@@ -14,45 +15,27 @@ export function DefinitionSearchModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.definitionSearchModal);
   const closeModal = useWorkspaceStore((s) => s.closeDefinitionSearchModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
-  const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultConnId =
-    modal.connectionId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultConn = connections.find((c) => c.id === defaultConnId) ?? connections[0];
+  const {
+    connId,
+    setConnId,
+    setDbName,
+    conn,
+    dbs,
+    effectiveDb,
+  } = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+  });
 
-  const [connId, setConnId] = useState(defaultConnId);
-  const [dbName, setDbName] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [matches, setMatches] = useState<DefinitionMatch[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
-
-  const conn = connections.find((c) => c.id === connId) ?? null;
-  const dbs = useMemo(() => {
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[connId] ?? [];
-  }, [conn, databasesByConn, connId]);
-  const effectiveDb = conn?.dialect === 'sqlite' ? 'main' : dbName;
-
-  useEffect(() => {
-    if (!modal.open || !connId) return;
-    if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[connId]?.length)) {
-      void loadDatabases(connId).catch(() => undefined);
-    }
-  }, [modal.open, connId, conn, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!dbName && dbs.length > 0) setDbName(dbs[0]);
-  }, [dbName, dbs]);
 
   if (!modal.open) return null;
 
@@ -62,10 +45,11 @@ export function DefinitionSearchModal(): React.JSX.Element | null {
     setError(null);
     setMatches([]);
     setActiveIdx(0);
+    const searchTabId = `def-search-${conn.id}`;
     try {
       const sql = buildDefinitionSearchQuery(conn.dialect, effectiveDb, keyword);
       const res = await window.dbvolt.query.execute({
-        tabId: `def-search-${conn.id}`,
+        tabId: searchTabId,
         connectionId: conn.id,
         database: effectiveDb,
         sql,
@@ -87,6 +71,7 @@ export function DefinitionSearchModal(): React.JSX.Element | null {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+      void window.dbvolt.query.closeTabSession(searchTabId).catch(() => undefined);
     }
   };
 

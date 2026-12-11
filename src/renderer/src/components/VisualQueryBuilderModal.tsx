@@ -26,8 +26,9 @@ import {
   type VisualQueryWhere,
   type VisualWhereOp,
 } from '../../../shared/visual-query-builder';
-import type { DatabaseSchemaBundle, SchemaBundleObject } from '../../../shared/types';
+import type { SchemaBundleObject } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 const WHERE_OPS: VisualWhereOp[] = [
   '=',
@@ -46,10 +47,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.visualQueryBuilderModal);
   const closeModal = useWorkspaceStore((s) => s.closeVisualQueryBuilderModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
-  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const insertSqlIntoActiveTab = useWorkspaceStore((s) => s.insertSqlIntoActiveTab);
@@ -57,14 +55,21 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
   const language = useWorkspaceStore((s) => s.language);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultConnId =
-    modal.connectionId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultConn = connections.find((c) => c.id === defaultConnId) ?? connections[0];
 
-  const [connId, setConnId] = useState(defaultConnId);
-  const [dbName, setDbName] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
+  const {
+    connId,
+    setConnId,
+    setDbName,
+    conn,
+    dbs,
+    effectiveDb,
+    bundle,
+  } = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+  });
+
   const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -77,29 +82,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
   const [clauseTab, setClauseTab] = useState<'joins' | 'where' | 'order'>('joins');
   const [copiedSql, setCopiedSql] = useState(false);
 
-  const conn = connections.find((c) => c.id === connId) ?? null;
   const dialect = conn?.dialect ?? 'mssql';
-  const dbs = useMemo(() => {
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[connId] ?? [];
-  }, [conn, databasesByConn, connId]);
-
-  useEffect(() => {
-    if (!modal.open || !connId) return;
-    if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[connId]?.length)) {
-      void loadDatabases(connId).catch(() => undefined);
-    }
-  }, [modal.open, connId, conn, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!dbName && dbs.length > 0) {
-      setDbName(dbs[0]);
-    }
-  }, [dbName, dbs]);
-
-  const effectiveDb = conn?.dialect === 'sqlite' ? 'main' : dbName;
-  const bundle: DatabaseSchemaBundle | null =
-    connId && effectiveDb ? schemaBundles[`${connId}::${effectiveDb}`] ?? null : null;
 
   useEffect(() => {
     if (!modal.open || !connId || !effectiveDb || bundle) return;

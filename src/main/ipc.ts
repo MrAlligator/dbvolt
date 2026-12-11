@@ -79,6 +79,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         (existing.domain ?? '') !== (input.domain ?? '') ||
         (existing.authType ?? undefined) !== (input.authType ?? undefined) ||
         Boolean(existing.ssl) !== Boolean(input.ssl) ||
+        (existing.sslCaCert ?? '') !== (input.sslCaCert ?? '') ||
+        Boolean(existing.sslRejectUnauthorized) !== Boolean(input.sslRejectUnauthorized) ||
+        Boolean(existing.sshEnabled) !== Boolean(input.sshEnabled) ||
+        (existing.sshHost ?? '') !== (input.sshHost ?? '') ||
+        (existing.sshPort ?? undefined) !== (input.sshPort ?? undefined) ||
+        (existing.sshUsername ?? '') !== (input.sshUsername ?? '') ||
+        (existing.sshKeyPath ?? '') !== (input.sshKeyPath ?? '') ||
         (existing.sqlitePath ?? '') !== (input.sqlitePath ?? '') ||
         Boolean(existing.readOnly) !== Boolean(input.readOnly);
 

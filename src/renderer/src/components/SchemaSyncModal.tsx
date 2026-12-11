@@ -18,6 +18,7 @@ import {
   type SchemaDiffStatus,
 } from '../../../shared/schema-diff';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 function statusBadgeStyle(status: SchemaDiffStatus): {
   bg: string;
@@ -56,25 +57,36 @@ export function SchemaSyncModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.schemaSyncModal);
   const closeSchemaSyncModal = useWorkspaceStore((s) => s.closeSchemaSyncModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
-  const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultSrcConnId =
-    modal.sourceConnId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultSrcConn = connections.find((c) => c.id === defaultSrcConnId) ?? connections[0];
+  const srcPicker = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.sourceConnId || undefined,
+    initialDatabase: modal.sourceDb || undefined,
+  });
+  const tgtPicker = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.sourceConnId || undefined,
+    initialDatabase: '',
+    autoPickDatabase: false,
+  });
 
-  const [sourceConnId, setSourceConnId] = useState(defaultSrcConnId);
-  const [sourceDb, setSourceDb] = useState(
-    modal.sourceDb || activeTab?.database || defaultSrcConn?.database || ''
-  );
-  const [targetConnId, setTargetConnId] = useState(defaultSrcConnId);
-  const [targetDb, setTargetDb] = useState('');
+  const {
+    connId: sourceConnId,
+    setConnId: setSourceConnId,
+    dbName: sourceDb,
+    setDbName: setSourceDb,
+    dbs: sourceDbs,
+  } = srcPicker;
+  const {
+    connId: targetConnId,
+    setConnId: setTargetConnId,
+    dbName: targetDb,
+    setDbName: setTargetDb,
+    dbs: targetDbs,
+  } = tgtPicker;
 
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,46 +97,12 @@ export function SchemaSyncModal(): React.JSX.Element | null {
   const [previewAll, setPreviewAll] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
-  const sourceDbs = useMemo(() => {
-    const conn = connections.find((c) => c.id === sourceConnId);
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[sourceConnId] ?? [];
-  }, [connections, databasesByConn, sourceConnId]);
-
-  const targetDbs = useMemo(() => {
-    const conn = connections.find((c) => c.id === targetConnId);
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[targetConnId] ?? [];
-  }, [connections, databasesByConn, targetConnId]);
-
-  useEffect(() => {
-    if (!modal.open) return;
-    if (sourceConnId) {
-      const conn = connections.find((c) => c.id === sourceConnId);
-      if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[sourceConnId]?.length)) {
-        void loadDatabases(sourceConnId).catch(() => undefined);
-      }
-    }
-    if (targetConnId) {
-      const conn = connections.find((c) => c.id === targetConnId);
-      if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[targetConnId]?.length)) {
-        void loadDatabases(targetConnId).catch(() => undefined);
-      }
-    }
-  }, [modal.open, sourceConnId, targetConnId, connections, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!sourceDb && sourceDbs.length > 0) {
-      setSourceDb(sourceDbs[0]);
-    }
-  }, [sourceDb, sourceDbs]);
-
   useEffect(() => {
     if (!targetDb && targetDbs.length > 0) {
       const alt = targetDbs.find((d) => d !== sourceDb);
       setTargetDb(alt ?? targetDbs[0]);
     }
-  }, [targetDb, targetDbs, sourceDb]);
+  }, [targetDb, targetDbs, sourceDb, setTargetDb]);
 
   if (!modal.open) return null;
 

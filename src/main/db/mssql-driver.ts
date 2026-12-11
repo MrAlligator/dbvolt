@@ -121,7 +121,8 @@ export class MssqlDriver implements DatabaseDriver {
     const options: Record<string, unknown> = {
       encrypt: Boolean(this.profile.ssl),
       trustServerCertificate:
-        this.profile.sslRejectUnauthorized === false || !this.profile.sslCaCert,
+        this.profile.sslRejectUnauthorized === false ||
+        (this.profile.sslRejectUnauthorized === undefined && !this.profile.sslCaCert),
       ...(this.profile.sslCaCert ? { cryptoCredentialsDetails: { ca: this.profile.sslCaCert } } : {}),
       enableArithAbort: true,
     };

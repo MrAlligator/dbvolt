@@ -16,44 +16,57 @@ import {
   buildTransferInsertStatements,
   type ColumnMappingEntry,
 } from '../../../shared/data-transfer';
-import type { CellValue, ColumnMeta, DatabaseSchemaBundle } from '../../../shared/types';
+import type { CellValue, ColumnMeta } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
 import {
   applyObjectMutationsWithFallback,
   fetchObjectDataWithFallback,
 } from '../utils/object-data-client';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 export function DataTransferModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.dataTransferModal);
   const closeModal = useWorkspaceStore((s) => s.closeDataTransferModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
-  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
-  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
-  const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultConnId =
-    modal.connectionId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultConn = connections.find((c) => c.id === defaultConnId) ?? connections[0];
-
   const [mode, setMode] = useState<'transfer' | 'sync'>('transfer');
-  const [srcConnId, setSrcConnId] = useState(defaultConnId);
-  const [srcDb, setSrcDb] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
+  const srcPicker = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+    autoLoadSchema: true,
+  });
+  const tgtPicker = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+    autoLoadSchema: true,
+  });
+
+  const {
+    connId: srcConnId,
+    setConnId: setSrcConnId,
+    setDbName: setSrcDb,
+    conn: srcConn,
+    dbs: srcDbs,
+    effectiveDb: effectiveSrcDb,
+    bundle: srcBundle,
+  } = srcPicker;
+  const {
+    connId: tgtConnId,
+    setConnId: setTgtConnId,
+    setDbName: setTgtDb,
+    conn: tgtConn,
+    dbs: tgtDbs,
+    effectiveDb: effectiveTgtDb,
+    bundle: tgtBundle,
+  } = tgtPicker;
+
   const [srcTableKey, setSrcTableKey] = useState('');
   const [whereClause, setWhereClause] = useState('');
   const [rowLimit, setRowLimit] = useState(500);
-
-  const [tgtConnId, setTgtConnId] = useState(defaultConnId);
-  const [tgtDb, setTgtDb] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
   const [tgtTableKey, setTgtTableKey] = useState('');
 
   const [mappings, setMappings] = useState<ColumnMappingEntry[]>([]);
@@ -63,55 +76,6 @@ export function DataTransferModal(): React.JSX.Element | null {
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const srcConn = connections.find((c) => c.id === srcConnId) ?? null;
-  const tgtConn = connections.find((c) => c.id === tgtConnId) ?? null;
-
-  const srcDbs = useMemo(() => {
-    if (srcConn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[srcConnId] ?? [];
-  }, [srcConn, databasesByConn, srcConnId]);
-
-  const tgtDbs = useMemo(() => {
-    if (tgtConn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[tgtConnId] ?? [];
-  }, [tgtConn, databasesByConn, tgtConnId]);
-
-  const effectiveSrcDb = srcConn?.dialect === 'sqlite' ? 'main' : srcDb;
-  const effectiveTgtDb = tgtConn?.dialect === 'sqlite' ? 'main' : tgtDb;
-
-  useEffect(() => {
-    if (!modal.open) return;
-    if (srcConn && srcConn.dialect !== 'sqlite' && !(databasesByConn[srcConnId]?.length)) {
-      void loadDatabases(srcConnId).catch(() => undefined);
-    }
-    if (tgtConn && tgtConn.dialect !== 'sqlite' && !(databasesByConn[tgtConnId]?.length)) {
-      void loadDatabases(tgtConnId).catch(() => undefined);
-    }
-  }, [modal.open, srcConn, tgtConn, srcConnId, tgtConnId, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!srcDb && srcDbs.length > 0) setSrcDb(srcDbs[0]);
-  }, [srcDb, srcDbs]);
-
-  useEffect(() => {
-    if (!tgtDb && tgtDbs.length > 0) setTgtDb(tgtDbs[0]);
-  }, [tgtDb, tgtDbs]);
-
-  const srcBundle: DatabaseSchemaBundle | null =
-    srcConnId && effectiveSrcDb ? schemaBundles[`${srcConnId}::${effectiveSrcDb}`] ?? null : null;
-  const tgtBundle: DatabaseSchemaBundle | null =
-    tgtConnId && effectiveTgtDb ? schemaBundles[`${tgtConnId}::${effectiveTgtDb}`] ?? null : null;
-
-  useEffect(() => {
-    if (!modal.open) return;
-    if (srcConnId && effectiveSrcDb && !srcBundle) {
-      void loadSchemaBundle(srcConnId, effectiveSrcDb).catch(() => undefined);
-    }
-    if (tgtConnId && effectiveTgtDb && !tgtBundle) {
-      void loadSchemaBundle(tgtConnId, effectiveTgtDb).catch(() => undefined);
-    }
-  }, [modal.open, srcConnId, effectiveSrcDb, tgtConnId, effectiveTgtDb, srcBundle, tgtBundle, loadSchemaBundle]);
 
   const srcTables = useMemo(
     () => (srcBundle?.objects ?? []).filter((o) => o.kind === 'table' || o.kind === 'view'),
@@ -226,14 +190,16 @@ export function DataTransferModal(): React.JSX.Element | null {
           );
         }
 
+        const targetPageSize = Math.max(rowLimit, 2000);
         const tgtData = await fetchObjectDataWithFallback(window.dbvolt, tgtConn.dialect, {
           connectionId: tgtConn.id,
           database: effectiveTgtDb,
           schema: tgtObj.schema,
           table: tgtObj.name,
           page: 1,
-          pageSize: Math.max(rowLimit, 2000),
+          pageSize: targetPageSize,
         });
+        const targetTruncated = tgtData.rows.length >= targetPageSize;
         const tgtColIdx = new Map<string, number>();
         tgtData.columns.forEach((c, idx) => tgtColIdx.set(c.name.toLowerCase(), idx));
         const projectedTgtRows: CellValue[][] = tgtData.rows.map((r) =>
@@ -256,9 +222,23 @@ export function DataTransferModal(): React.JSX.Element | null {
         setPreviewSql(
           diff.statements.join('\n\n') || '-- Source & Target data already in sync.'
         );
+        const truncationNote = targetTruncated
+          ? language === 'id'
+            ? ` · PERINGATAN: Target mencapai batas ${targetPageSize} baris (data setelah halaman 1 bisa menghasilkan INSERT duplikat)`
+            : ` · WARNING: Target reached ${targetPageSize}-row limit (rows beyond page 1 may produce duplicate INSERTs)`
+          : '';
         setSummaryText(
-          `INSERT: ${diff.summary.toInsert} · UPDATE: ${diff.summary.toUpdate} · Unchanged: ${diff.summary.unchanged}`
+          `INSERT: ${diff.summary.toInsert} · UPDATE: ${diff.summary.toUpdate} · Unchanged: ${diff.summary.unchanged}${truncationNote}`
         );
+        if (targetTruncated) {
+          setStatus({
+            ok: false,
+            text:
+              language === 'id'
+                ? `Target mengembalikan ${tgtData.rows.length} baris (batas ${targetPageSize}). Baris di luar halaman 1 tidak dibandingkan dan dapat memicu INSERT duplikat PK.`
+                : `Target returned ${tgtData.rows.length} rows (limit ${targetPageSize}). Rows beyond page 1 were not compared and may emit duplicate-PK INSERTs.`,
+          });
+        }
       }
     } catch (err) {
       setStatus({

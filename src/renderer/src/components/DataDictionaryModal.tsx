@@ -6,56 +6,35 @@ import {
 } from '../../../shared/data-dictionary';
 import type { DatabaseSchemaBundle } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 export function DataDictionaryModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.dataDictionaryModal);
   const closeModal = useWorkspaceStore((s) => s.closeDataDictionaryModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
-  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
-  const tabs = useWorkspaceStore((s) => s.tabs);
-  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultConnId =
-    modal.connectionId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultConn = connections.find((c) => c.id === defaultConnId) ?? connections[0];
+  const {
+    connId,
+    setConnId,
+    dbName,
+    setDbName,
+    conn,
+    dbs,
+    effectiveDb,
+    bundle,
+  } = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+  });
 
-  const [connId, setConnId] = useState(defaultConnId);
-  const [dbName, setDbName] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
   const [format, setFormat] = useState<'html' | 'markdown'>('html');
   const [includeViews, setIncludeViews] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const conn = connections.find((c) => c.id === connId) ?? null;
-  const dbs = useMemo(() => {
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[connId] ?? [];
-  }, [conn, databasesByConn, connId]);
-
-  useEffect(() => {
-    if (!modal.open || !connId) return;
-    if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[connId]?.length)) {
-      void loadDatabases(connId).catch(() => undefined);
-    }
-  }, [modal.open, connId, conn, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!dbName && dbs.length > 0) {
-      setDbName(dbs[0]);
-    }
-  }, [dbName, dbs]);
-
-  const effectiveDb = conn?.dialect === 'sqlite' ? 'main' : dbName;
-  const bundle: DatabaseSchemaBundle | null =
-    connId && effectiveDb ? schemaBundles[`${connId}::${effectiveDb}`] ?? null : null;
 
   const generateBundle = async (forceRefresh = false): Promise<void> => {
     if (!connId || !effectiveDb) return;

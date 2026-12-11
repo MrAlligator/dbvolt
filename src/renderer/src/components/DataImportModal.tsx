@@ -19,29 +19,33 @@ import { autoMapColumns, type ColumnMappingEntry } from '../../../shared/data-tr
 import type { ColumnMeta, DatabaseSchemaBundle } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { applyObjectMutationsWithFallback } from '../utils/object-data-client';
+import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
 export function DataImportModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.dataImportModal);
   const closeModal = useWorkspaceStore((s) => s.closeDataImportModal);
   const connections = useWorkspaceStore((s) => s.connections);
-  const databasesByConn = useWorkspaceStore((s) => s.databasesByConn);
-  const loadDatabases = useWorkspaceStore((s) => s.loadDatabases);
-  const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
-  const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const language = useWorkspaceStore((s) => s.language);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-  const defaultConnId =
-    modal.connectionId || activeTab?.connectionId || connections[0]?.id || '';
-  const defaultConn = connections.find((c) => c.id === defaultConnId) ?? connections[0];
+  const {
+    connId,
+    setConnId,
+    setDbName,
+    conn,
+    dbs,
+    effectiveDb,
+    bundle,
+  } = useDatabaseTargetPicker({
+    open: modal.open,
+    initialConnectionId: modal.connectionId || undefined,
+    initialDatabase: modal.database || undefined,
+    autoLoadSchema: true,
+  });
 
-  const [connId, setConnId] = useState(defaultConnId);
-  const [dbName, setDbName] = useState(
-    modal.database || activeTab?.database || defaultConn?.database || ''
-  );
   const [tableKey, setTableKey] = useState(
     activeTab?.tabType === 'object' && activeTab.objectTarget
       ? `${activeTab.objectTarget.schema}.${activeTab.objectTarget.name}`
@@ -56,33 +60,6 @@ export function DataImportModal(): React.JSX.Element | null {
   const [executing, setExecuting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const conn = connections.find((c) => c.id === connId) ?? null;
-  const dbs = useMemo(() => {
-    if (conn?.dialect === 'sqlite') return ['main'];
-    return databasesByConn[connId] ?? [];
-  }, [conn, databasesByConn, connId]);
-  const effectiveDb = conn?.dialect === 'sqlite' ? 'main' : dbName;
-
-  useEffect(() => {
-    if (!modal.open || !connId) return;
-    if (conn && conn.dialect !== 'sqlite' && !(databasesByConn[connId]?.length)) {
-      void loadDatabases(connId).catch(() => undefined);
-    }
-  }, [modal.open, connId, conn, databasesByConn, loadDatabases]);
-
-  useEffect(() => {
-    if (!dbName && dbs.length > 0) setDbName(dbs[0]);
-  }, [dbName, dbs]);
-
-  const bundle: DatabaseSchemaBundle | null =
-    connId && effectiveDb ? schemaBundles[`${connId}::${effectiveDb}`] ?? null : null;
-
-  useEffect(() => {
-    if (modal.open && connId && effectiveDb && !bundle) {
-      void loadSchemaBundle(connId, effectiveDb).catch(() => undefined);
-    }
-  }, [modal.open, connId, effectiveDb, bundle, loadSchemaBundle]);
 
   const tables = useMemo(
     () => (bundle?.objects ?? []).filter((o) => o.kind === 'table'),

@@ -350,7 +350,7 @@ export function ConnectionModal(): React.JSX.Element | null {
       sshUsername: dialect !== 'sqlite' && sshEnabled ? sshUsername.trim() : undefined,
       sshKeyPath: dialect !== 'sqlite' && sshEnabled ? sshKeyPath.trim() : undefined,
       sqlitePath: dialect === 'sqlite' ? sqlitePath.trim() : undefined,
-      readOnly: dialect === 'sqlite' ? readOnly : false,
+      readOnly,
       password: shouldPersistPw && password.length > 0 ? password : undefined,
       keepExistingPassword: Boolean(
         shouldPersistPw && editing?.hasPassword && password.length === 0
@@ -1162,17 +1162,15 @@ export function ConnectionModal(): React.JSX.Element | null {
 
               {formTab === 'advanced' && (
                 <div className="space-y-4 py-1">
-                  {dialect === 'sqlite' && (
-                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
-                      <input
-                        type="checkbox"
-                        checked={readOnly}
-                        onChange={(e) => setReadOnly(e.target.checked)}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>{t.readOnlyMode}</span>
-                    </label>
-                  )}
+                  <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={readOnly}
+                      onChange={(e) => setReadOnly(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>{t.readOnlyMode}</span>
+                  </label>
 
                   <div
                     className="flex items-start gap-2.5 rounded-xl p-3 text-xs"

@@ -27,6 +27,7 @@ import {
   Square,
   Sun,
   Workflow,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -97,10 +98,12 @@ export function TopBar(): React.JSX.Element {
     activeResultEntry?.result?.resultSets[0] ?? activeTab?.result?.resultSets[0] ?? null;
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [showSavedFlash, setShowSavedFlash] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const toolsRef = useRef<HTMLDivElement | null>(null);
   const topBarWidth = useElementWidth(headerRef, 1280);
   const density = classifyToolbarDensity(topBarWidth, {
     mediumBelow: 980,
@@ -127,14 +130,20 @@ export function TopBar(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !toolsOpen) return;
     const onDown = (e: MouseEvent): void => {
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
         setMoreOpen(false);
       }
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setMoreOpen(false);
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+        setToolsOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -142,7 +151,7 @@ export function TopBar(): React.JSX.Element {
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [moreOpen]);
+  }, [moreOpen, toolsOpen]);
 
   const handleToggleMaximize = async (): Promise<void> => {
     const next = await window.dbvolt?.windowControls?.toggleMaximize();
@@ -462,82 +471,112 @@ export function TopBar(): React.JSX.Element {
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
-          <button
-            type="button"
-            onClick={() => openSchemaSyncModal()}
-            aria-label={language === 'id' ? 'Sinkronisasi Struktur (Schema Sync)' : 'Structure Synchronization'}
-            title={language === 'id' ? 'Sinkronisasi Struktur (Schema Sync)' : 'Structure Synchronization'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <GitCompareArrows className="h-3.5 w-3.5" />
-          </button>
+          <div ref={toolsRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              aria-expanded={toolsOpen}
+              aria-haspopup="menu"
+              aria-label={language === 'id' ? 'Alat Database' : 'Database Tools'}
+              title={language === 'id' ? 'Alat Database' : 'Database Tools'}
+              className="flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: toolsOpen ? 'var(--bg-hover)' : undefined,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Wrench className="h-3.5 w-3.5 shrink-0" />
+              {density !== 'compact' && (
+                <span>{language === 'id' ? 'Alat' : 'Tools'}</span>
+              )}
+              <ChevronDown className="h-3 w-3 shrink-0" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => openDataDictionaryModal()}
-            aria-label={language === 'id' ? 'Data Dictionary (Dokumentasi Skema)' : 'Data Dictionary'}
-            title={language === 'id' ? 'Data Dictionary (Dokumentasi Skema)' : 'Data Dictionary'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <BookText className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openVisualQueryBuilderModal()}
-            aria-label="Visual Query Builder"
-            title="Visual Query Builder"
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Workflow className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openDataTransferModal()}
-            aria-label="Data Transfer & Sync"
-            title={language === 'id' ? 'Data Transfer & Sinkronisasi' : 'Data Transfer & Sync'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Repeat className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openDataImportModal()}
-            aria-label="Data Import Wizard (CSV / JSON)"
-            title={language === 'id' ? 'Impor Data (CSV / JSON)' : 'Data Import Wizard (CSV / JSON)'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <FileUp className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openBackupRestoreModal()}
-            aria-label="Backup Dump and Restore"
-            title={language === 'id' ? 'Backup / Dump & Restore (.sql)' : 'Backup / Dump & Restore (.sql)'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <HardDriveDownload className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openDefinitionSearchModal()}
-            aria-label="Global SQL Definition Search"
-            title={language === 'id' ? 'Cari Definisi SQL (SP/View/Func)' : 'Global SQL Definition Search'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <FileSearch className="h-3.5 w-3.5" />
-          </button>
+            {toolsOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 z-50 mt-1.5 min-w-60 rounded-xl p-1.5 shadow-2xl"
+                style={{
+                  backgroundColor: 'var(--bg-popover)',
+                  border: '1px solid var(--border-popover)',
+                }}
+              >
+                {[
+                  {
+                    icon: GitCompareArrows,
+                    label:
+                      language === 'id'
+                        ? 'Sinkronisasi Struktur (Schema Sync)'
+                        : 'Structure Synchronization',
+                    onClick: openSchemaSyncModal,
+                  },
+                  {
+                    icon: BookText,
+                    label:
+                      language === 'id'
+                        ? 'Data Dictionary (Dokumentasi Skema)'
+                        : 'Data Dictionary',
+                    onClick: openDataDictionaryModal,
+                  },
+                  {
+                    icon: Workflow,
+                    label: 'Visual Query Builder',
+                    onClick: openVisualQueryBuilderModal,
+                  },
+                  {
+                    icon: Repeat,
+                    label:
+                      language === 'id'
+                        ? 'Data Transfer & Sinkronisasi'
+                        : 'Data Transfer & Sync',
+                    onClick: openDataTransferModal,
+                  },
+                  {
+                    icon: FileUp,
+                    label:
+                      language === 'id'
+                        ? 'Impor Data (CSV / JSON)'
+                        : 'Data Import Wizard (CSV / JSON)',
+                    onClick: openDataImportModal,
+                  },
+                  {
+                    icon: HardDriveDownload,
+                    label:
+                      language === 'id'
+                        ? 'Backup / Dump & Restore (.sql)'
+                        : 'Backup / Dump & Restore (.sql)',
+                    onClick: openBackupRestoreModal,
+                  },
+                  {
+                    icon: FileSearch,
+                    label:
+                      language === 'id'
+                        ? 'Cari Definisi SQL (SP/View/Func)'
+                        : 'Global SQL Definition Search',
+                    onClick: openDefinitionSearchModal,
+                  },
+                ].map((tool) => {
+                  const Icon = tool.icon;
+                  return (
+                    <button
+                      key={tool.label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        tool.onClick();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                      <span>{tool.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
