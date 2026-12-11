@@ -662,6 +662,22 @@ export interface TranslationDictionary {
   emptyCtxCopyTableName: string;
   emptyCtxCopySelectSql: string;
   emptyCtxOpenQueryTab: string;
+  aiAssistantTitle: string;
+  aiAskBtn: string;
+  aiConfigureBtn: string;
+  aiQuickExplain: string;
+  aiQuickOptimize: string;
+  aiQuickFixError: string;
+  aiEmptyTitle: string;
+  aiEmptyHint: string;
+  aiReplaceSelection: string;
+  aiThinking: string;
+  aiPromptPlaceholder: string;
+  aiSendBtn: string;
+  aiSettingsSection: string;
+  aiSettingsDesc: string;
+  aiSaveConfigBtn: string;
+  aiSavedToast: string;
 }
 
 export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
@@ -1337,6 +1353,22 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     emptyCtxCopyTableName: 'Copy Table Name',
     emptyCtxCopySelectSql: 'Copy SELECT Query',
     emptyCtxOpenQueryTab: 'Open in New Query Tab',
+    aiAssistantTitle: 'AI SQL Assistant',
+    aiAskBtn: 'Ask AI',
+    aiConfigureBtn: 'Configure AI',
+    aiQuickExplain: 'Explain Query',
+    aiQuickOptimize: 'Optimize Query',
+    aiQuickFixError: 'Fix Error',
+    aiEmptyTitle: 'Ask anything about your SQL or schema',
+    aiEmptyHint: 'Only table and column metadata is shared with your configured AI provider; row data is never sent.',
+    aiReplaceSelection: 'Replace Selection',
+    aiThinking: 'Thinking...',
+    aiPromptPlaceholder: 'Describe the SQL query you need (Enter to send)...',
+    aiSendBtn: 'Send',
+    aiSettingsSection: 'AI Assistant',
+    aiSettingsDesc: 'Connect OpenAI, Gemini, Anthropic Claude, or a local Ollama server. API keys are encrypted locally.',
+    aiSaveConfigBtn: 'Save AI Settings',
+    aiSavedToast: 'Saved',
   },
 
   id: {
@@ -2013,6 +2045,22 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     emptyCtxCopyTableName: 'Salin Nama Tabel',
     emptyCtxCopySelectSql: 'Salin Query SELECT',
     emptyCtxOpenQueryTab: 'Buka di Tab Query Baru',
+    aiAssistantTitle: 'Asisten SQL AI',
+    aiAskBtn: 'Tanya AI',
+    aiConfigureBtn: 'Atur AI',
+    aiQuickExplain: 'Jelaskan Query',
+    aiQuickOptimize: 'Optimalkan Query',
+    aiQuickFixError: 'Perbaiki Error',
+    aiEmptyTitle: 'Tanyakan apa saja soal SQL atau skema database',
+    aiEmptyHint: 'Hanya metadata tabel & kolom yang dikirim ke penyedia AI Anda; isi baris data tidak pernah dikirim.',
+    aiReplaceSelection: 'Ganti Teks Terpilih',
+    aiThinking: 'Sedang berpikir...',
+    aiPromptPlaceholder: 'Tulis kebutuhan query SQL Anda (Enter untuk kirim)...',
+    aiSendBtn: 'Kirim',
+    aiSettingsSection: 'Asisten AI',
+    aiSettingsDesc: 'Sambungkan OpenAI, Gemini, Anthropic Claude, atau Ollama lokal. API key terenkripsi lokal.',
+    aiSaveConfigBtn: 'Simpan Pengaturan AI',
+    aiSavedToast: 'Tersimpan',
   },
 };
 

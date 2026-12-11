@@ -1,5 +1,11 @@
-import React, { useEffect } from 'react';
-import { Check, Globe, Keyboard, ListFilter, Palette, Type, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Globe, Keyboard, ListFilter, Palette, Sparkles, Type, X } from 'lucide-react';
+import {
+  AI_PROVIDER_DEFAULTS,
+  DEFAULT_AI_SETTINGS,
+  type AiProviderKind,
+  type AiSettingsConfig,
+} from '../../../shared/ai-assistant';
 import type { UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
@@ -17,6 +23,17 @@ export function SettingsModal(): React.JSX.Element | null {
   const setLanguage = useWorkspaceStore((s) => s.setLanguage);
   const setFontScale = useWorkspaceStore((s) => s.setFontScale);
   const setDefaultRowLimit = useWorkspaceStore((s) => s.setDefaultRowLimit);
+
+  const [aiConfig, setAiConfig] = useState<AiSettingsConfig>(DEFAULT_AI_SETTINGS);
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiSavedFlash, setAiSavedFlash] = useState(false);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    void window.dbvolt?.ai?.getConfig?.().then((cfg) => {
+      if (cfg) setAiConfig(cfg);
+    }).catch(() => undefined);
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -379,6 +396,154 @@ export function SettingsModal(): React.JSX.Element | null {
               <kbd className="shrink-0 rounded px-1.5 py-0.5 font-mono-tabular" style={{ backgroundColor: 'var(--bg-hover)' }}>
                 Ctrl + = / - / 0
               </kbd>
+            </div>
+          </div>
+        </div>
+
+        {/* AI Assistant Configuration Section */}
+        <div className="mt-5">
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
+            <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
+            <span>{t.aiSettingsSection}</span>
+          </div>
+          <p className="mb-2.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {t.aiSettingsDesc}
+          </p>
+
+          <div
+            className="space-y-2.5 rounded-xl p-3 text-xs"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Provider
+                </span>
+                <select
+                  value={aiConfig.provider}
+                  onChange={(e) => {
+                    const nextProv = e.target.value as AiProviderKind;
+                    const meta = AI_PROVIDER_DEFAULTS[nextProv];
+                    setAiConfig((prev) => ({
+                      ...prev,
+                      provider: nextProv,
+                      model: meta.defaultModel,
+                      baseUrl: meta.defaultBaseUrl,
+                    }));
+                  }}
+                  className="w-full rounded-lg px-2 py-1.5 text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {(Object.keys(AI_PROVIDER_DEFAULTS) as AiProviderKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {AI_PROVIDER_DEFAULTS[k].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Model
+                </span>
+                <input
+                  type="text"
+                  value={aiConfig.model}
+                  onChange={(e) => setAiConfig((p) => ({ ...p, model: e.target.value }))}
+                  className="w-full rounded-lg px-2 py-1.5 font-mono text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Base URL
+                </span>
+                <input
+                  type="text"
+                  value={aiConfig.baseUrl}
+                  onChange={(e) => setAiConfig((p) => ({ ...p, baseUrl: e.target.value }))}
+                  className="w-full rounded-lg px-2 py-1.5 font-mono text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  API Key {aiConfig.hasApiKey ? '(saved)' : ''}
+                </span>
+                <input
+                  type="password"
+                  value={aiApiKey}
+                  onChange={(e) => setAiApiKey(e.target.value)}
+                  placeholder={aiConfig.hasApiKey ? '•••••••• (unchanged)' : 'sk-...'}
+                  className="w-full rounded-lg px-2 py-1.5 font-mono text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={aiConfig.includeSchemaContext}
+                  onChange={(e) =>
+                    setAiConfig((p) => ({ ...p, includeSchemaContext: e.target.checked }))
+                  }
+                />
+                <span>Include table & column schema context</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void window.dbvolt?.ai
+                    ?.saveConfig?.({
+                      provider: aiConfig.provider,
+                      model: aiConfig.model,
+                      baseUrl: aiConfig.baseUrl,
+                      apiKey: aiApiKey || undefined,
+                      keepExistingApiKey: true,
+                      includeSchemaContext: aiConfig.includeSchemaContext,
+                    })
+                    .then((saved) => {
+                      if (saved) setAiConfig(saved);
+                      setAiApiKey('');
+                      setAiSavedFlash(true);
+                      window.setTimeout(() => setAiSavedFlash(false), 1500);
+                    })
+                    .catch(() => undefined);
+                }}
+                className="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: aiSavedFlash ? 'var(--status-ok)' : 'var(--accent-text)',
+                }}
+              >
+                {aiSavedFlash ? t.aiSavedToast : t.aiSaveConfigBtn}
+              </button>
             </div>
           </div>
         </div>

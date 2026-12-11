@@ -1,0 +1,116 @@
+import type { DatabaseSchemaBundle, DbDialect } from './types';
+
+export type AiProviderKind = 'openai' | 'gemini' | 'anthropic' | 'ollama';
+
+export interface AiSettingsConfig {
+  provider: AiProviderKind;
+  model: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  includeSchemaContext: boolean;
+}
+
+export interface AiSettingsInput {
+  provider: AiProviderKind;
+  model: string;
+  baseUrl: string;
+  apiKey?: string;
+  keepExistingApiKey?: boolean;
+  includeSchemaContext: boolean;
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiAskRequest {
+  messages: AiChatMessage[];
+  dialect?: DbDialect;
+  database?: string | null;
+  schemaContext?: string;
+  currentSql?: string;
+  errorMessage?: string;
+}
+
+export interface AiAskResponse {
+  reply: string;
+  extractedSql: string | null;
+  model: string;
+}
+
+export const AI_PROVIDER_DEFAULTS: Record<
+  AiProviderKind,
+  { label: string; defaultModel: string; defaultBaseUrl: string; requiresKey: boolean }
+> = {
+  openai: {
+    label: 'OpenAI / Compatible',
+    defaultModel: 'gpt-4o-mini',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    requiresKey: true,
+  },
+  gemini: {
+    label: 'Google Gemini',
+    defaultModel: 'gemini-2.5-flash',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    requiresKey: true,
+  },
+  anthropic: {
+    label: 'Anthropic Claude',
+    defaultModel: 'claude-3-5-sonnet-latest',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    requiresKey: true,
+  },
+  ollama: {
+    label: 'Ollama (Local)',
+    defaultModel: 'qwen2.5-coder:7b',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    requiresKey: false,
+  },
+};
+
+export const DEFAULT_AI_SETTINGS: AiSettingsConfig = {
+  provider: 'openai',
+  model: AI_PROVIDER_DEFAULTS.openai.defaultModel,
+  baseUrl: AI_PROVIDER_DEFAULTS.openai.defaultBaseUrl,
+  hasApiKey: false,
+  includeSchemaContext: true,
+};
+
+export function buildCompactSchemaContext(
+  bundle: DatabaseSchemaBundle | null | undefined,
+  dialect: DbDialect,
+  maxTables = 45
+): string {
+  if (!bundle || bundle.objects.length === 0) return '';
+  const tables = bundle.objects
+    .filter((o) => o.kind === 'table' || o.kind === 'view')
+    .slice(0, maxTables);
+
+  const lines: string[] = [`Database: ${bundle.database} (${dialect})`];
+  for (const tbl of tables) {
+    const colSummary = tbl.columns
+      .slice(0, 24)
+      .map((c) => {
+        const flags: string[] = [];
+        if (c.isPrimaryKey) flags.push('PK');
+        if (c.foreignKey) {
+          flags.push(
+            `FK->${c.foreignKey.referencedSchema}.${c.foreignKey.referencedTable}.${c.foreignKey.referencedColumn}`
+          );
+        }
+        return `${c.name} ${c.dataType}${flags.length > 0 ? ` ${flags.join(' ')}` : ''}`;
+      })
+      .join(', ');
+    lines.push(`- ${tbl.schema}.${tbl.name} (${colSummary})`);
+  }
+  return lines.join('\n');
+}
+
+export function extractSqlFromAiResponse(text: string): string | null {
+  const fenced = /```(?:sql|tsql|pgsql|mysql|sqlite)?\s*\r?\n([\s\S]*?)```/i.exec(text);
+  if (fenced?.[1]?.trim()) {
+    return fenced[1].trim();
+  }
+  return null;
+}

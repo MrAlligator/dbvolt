@@ -36,6 +36,10 @@ export const IPC_CHANNELS = {
   FILES_OPEN_SQL: 'files:openSql',
   FILES_SAVE_SQL: 'files:saveSql',
 
+  AI_GET_CONFIG: 'ai:getConfig',
+  AI_SAVE_CONFIG: 'ai:saveConfig',
+  AI_ASK: 'ai:ask',
+
   WINDOW_MINIMIZE: 'window:minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',
   WINDOW_IS_MAXIMIZED: 'window:isMaximized',

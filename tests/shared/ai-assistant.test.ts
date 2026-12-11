@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildCompactSchemaContext,
+  DEFAULT_AI_SETTINGS,
+  extractSqlFromAiResponse,
+} from '../../src/shared/ai-assistant';
+import type { DatabaseSchemaBundle } from '../../src/shared/types';
+
+const sampleBundle: DatabaseSchemaBundle = {
+  database: 'emeeting_db',
+  defaultSchema: 'dbo',
+  objects: [
+    {
+      schema: 'dbo',
+      name: 'users',
+      kind: 'table',
+      columns: [
+        { name: 'id', dataType: 'int', isPrimaryKey: true },
+        {
+          name: 'role_id',
+          dataType: 'int',
+          foreignKey: {
+            constraintName: 'FK_users_role',
+            referencedSchema: 'dbo',
+            referencedTable: 'user_role',
+            referencedColumn: 'id',
+          },
+        },
+      ],
+    },
+    {
+      schema: 'dbo',
+      name: 'user_role',
+      kind: 'table',
+      columns: [
+        { name: 'id', dataType: 'int', isPrimaryKey: true },
+        { name: 'role_name', dataType: 'varchar(50)' },
+      ],
+    },
+  ],
+};
+
+describe('ai-assistant helpers', () => {
+  it('builds compact schema context with PK and FK hints without exposing row data', () => {
+    const ctx = buildCompactSchemaContext(sampleBundle, 'mssql');
+    expect(ctx).toContain('Database: emeeting_db (mssql)');
+    expect(ctx).toContain('dbo.users (id int PK, role_id int FK->dbo.user_role.id)');
+    expect(ctx).toContain('dbo.user_role (id int PK, role_name varchar(50))');
+    expect(DEFAULT_AI_SETTINGS.provider).toBe('openai');
+  });
+
+  it('extracts SQL code blocks cleanly from markdown AI responses', () => {
+    const md = [
+      'Here is your query:',
+      '```sql',
+      'SELECT u.id, ur.role_name',
+      'FROM dbo.users u',
+      'JOIN dbo.user_role ur ON u.role_id = ur.id;',
+      '```',
+    ].join('\n');
+
+    expect(extractSqlFromAiResponse(md)).toBe(
+      'SELECT u.id, ur.role_name\nFROM dbo.users u\nJOIN dbo.user_role ur ON u.role_id = ur.id;'
+    );
+  });
+});

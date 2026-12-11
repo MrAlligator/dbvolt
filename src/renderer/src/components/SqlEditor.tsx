@@ -81,6 +81,7 @@ import {
   type EditorGroupId,
 } from '../store/workspace-store';
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
+import { AiAssistantModal } from './AiAssistantModal';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { MultiDbRunPopover } from './MultiDbRunPopover';
 import { RowLimitControl } from './RowLimitControl';
@@ -378,6 +379,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const cancelTabQuery = useWorkspaceStore((s) => s.cancelTabQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [multiDbOpen, setMultiDbOpen] = useState(false);
   const [multiDbAnchor, setMultiDbAnchor] = useState<DOMRect | null>(null);
   const [multiTargetsByTab, setMultiTargetsByTab] = useState<Record<string, MultiDbTargetSpec[]>>(
@@ -1009,6 +1011,13 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               return true;
             },
           },
+          {
+            key: 'Mod-k',
+            run: () => {
+              setAiModalOpen(true);
+              return true;
+            },
+          },
           ...searchKeymap,
           ...defaultKeymap,
           ...historyKeymap,
@@ -1441,6 +1450,24 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             >
               <GitBranch className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
               {toolbarDensity === 'wide' && <span>{t.explainPlanBtn}</span>}
+            </button>
+          </ToolbarHoverTip>
+
+          <ToolbarHoverTip label={t.aiAskBtn} shortcut="Ctrl+K">
+            <button
+              type="button"
+              aria-label={t.aiAskBtn}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setAiModalOpen(true)}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: '#fbbf24',
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              {toolbarDensity === 'wide' && <span>{t.aiAskBtn}</span>}
             </button>
           </ToolbarHoverTip>
 
@@ -1932,6 +1959,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             explicitSql: ctxMenu.targetSql,
           });
         }}
+        onAskAi={() => setAiModalOpen(true)}
         onCut={() => {
           const view = viewRef.current;
           if (!view || !ctxMenu.hasSelection) return;
@@ -2026,6 +2054,64 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         onLoadDatabases={(connId) => void loadDatabases(connId, true)}
         onClose={() => setMultiDbOpen(false)}
         onExecuteTargets={executeMultiDbTargets}
+      />
+
+      <AiAssistantModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        dialect={activeConn?.dialect ?? 'mssql'}
+        database={effectiveDb || activeTab.database || null}
+        bundle={
+          activeConn && (effectiveDb || activeTab.database)
+            ? schemaBundles[
+                `${activeConn.id}::${
+                  activeConn.dialect === 'sqlite'
+                    ? 'main'
+                    : effectiveDb || activeTab.database
+                }`
+              ] ?? null
+            : null
+        }
+        currentSql={activeTab.sql}
+        selectedSql={
+          activeTab.selection && activeTab.selection.to > activeTab.selection.from
+            ? activeTab.sql.slice(activeTab.selection.from, activeTab.selection.to)
+            : ''
+        }
+        lastError={
+          activeTab.result?.messages.find((m) => m.level === 'error')?.text ?? null
+        }
+        onInsertSql={(sqlText) => {
+          const view = viewRef.current;
+          if (!view) {
+            getWorkspaceStore().getState().insertSqlIntoActiveTab(sqlText);
+            return;
+          }
+          const pos = view.state.selection.main.head;
+          view.dispatch({
+            changes: { from: pos, to: pos, insert: sqlText },
+            selection: { anchor: pos + sqlText.length },
+          });
+          view.focus();
+        }}
+        onReplaceSelection={(sqlText) => {
+          const view = viewRef.current;
+          if (!view) return;
+          const sel = view.state.selection.main;
+          view.dispatch({
+            changes: { from: sel.from, to: sel.to, insert: sqlText },
+            selection: { anchor: sel.from + sqlText.length },
+          });
+          view.focus();
+        }}
+        onOpenInNewTab={(sqlText) => {
+          openNewTab({
+            title: 'AI Query.sql',
+            connectionId: activeTab.connectionId,
+            database: activeTab.database,
+            sql: sqlText,
+          });
+        }}
       />
     </section>
   );

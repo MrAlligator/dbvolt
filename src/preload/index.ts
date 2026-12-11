@@ -48,6 +48,11 @@ const api: DbVoltApi = {
     add: (input) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_HISTORY_ADD, input),
     clear: () => ipcRenderer.invoke(IPC_CHANNELS.QUERY_HISTORY_CLEAR),
   },
+  ai: {
+    getConfig: () => ipcRenderer.invoke(IPC_CHANNELS.AI_GET_CONFIG),
+    saveConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.AI_SAVE_CONFIG, input),
+    ask: (req) => ipcRenderer.invoke(IPC_CHANNELS.AI_ASK, req),
+  },
   files: {
     openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILES_OPEN_SQL),
     saveSql: (args) => ipcRenderer.invoke(IPC_CHANNELS.FILES_SAVE_SQL, args),

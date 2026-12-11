@@ -21,6 +21,8 @@ import type {
   ScriptKind,
 } from '../shared/types';
 import type { SessionManager } from './db/session-manager';
+import { callAiAssistant } from './ai/ai-client';
+import type { AiAskRequest, AiSettingsInput } from '../shared/ai-assistant';
 import { buildTableScript } from './sql/ddl-scripter';
 import type { ConfigStore } from './store/config-store';
 
@@ -126,6 +128,19 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.QUERY_HISTORY_CLEAR, async () => {
     deps.store.clearQueryHistory();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.AI_GET_CONFIG, async () => {
+    return deps.store.getAiSettings();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.AI_SAVE_CONFIG, async (_evt, input: AiSettingsInput) => {
+    return deps.store.saveAiSettings(input);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.AI_ASK, async (_evt, req: AiAskRequest) => {
+    const { config, apiKey } = deps.store.getAiSettingsWithSecret();
+    return callAiAssistant({ config, apiKey, req });
   });
 
   ipcMain.handle(IPC_CHANNELS.EXPLORER_LIST_DATABASES, async (_evt, connectionId: string) => {

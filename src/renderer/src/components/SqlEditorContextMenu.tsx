@@ -36,6 +36,7 @@ export interface SqlEditorContextMenuProps {
   onRunRowCount: () => void;
   onShowDiagram: () => void;
   onExplainPlan: () => void;
+  onAskAi: () => void;
   onCut: () => void;
   onCopyRaw: () => void;
   onCopyAsCode: (target: SqlCodeTarget, generated: string) => void;
@@ -62,6 +63,7 @@ export function SqlEditorContextMenu({
   onRunRowCount,
   onShowDiagram,
   onExplainPlan,
+  onAskAi,
   onCut,
   onCopyRaw,
   onCopyAsCode,
@@ -248,6 +250,24 @@ export function SqlEditorContextMenu({
         <span className="flex items-center gap-2">
           <GitBranch className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
           <span className="truncate">{t.explainTab}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        onMouseEnter={() => setCodeSubOpen(false)}
+        onClick={() => runAndClose(onAskAi)}
+        className={itemClass}
+      >
+        <span className="flex items-center justify-between gap-2 w-full">
+          <span className="flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />
+            <span className="truncate">{t.aiAskBtn}</span>
+          </span>
+          <kbd className="font-mono-tabular text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+            Ctrl+K
+          </kbd>
         </span>
       </button>
 

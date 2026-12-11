@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_AI_SETTINGS,
+  type AiProviderKind,
+  type AiSettingsConfig,
+  type AiSettingsInput,
+} from '../../shared/ai-assistant';
 import type {
   ConnectionEnvironment,
   ConnectionInput,
@@ -144,6 +150,16 @@ export class ConfigStore {
       );
       CREATE INDEX IF NOT EXISTS idx_query_history_executed_at
         ON query_history (executed_at DESC);
+
+      CREATE TABLE IF NOT EXISTS ai_settings (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        encrypted_api_key TEXT,
+        include_schema_context INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     const cols = this.db
@@ -510,6 +526,102 @@ export class ConfigStore {
 
   clearQueryHistory(): void {
     this.db.prepare('DELETE FROM query_history').run();
+  }
+
+  getAiSettings(): AiSettingsConfig {
+    const row = this.db
+      .prepare('SELECT * FROM ai_settings WHERE id = ?')
+      .get('default') as
+      | {
+          provider: AiProviderKind;
+          model: string;
+          base_url: string;
+          encrypted_api_key: string | null;
+          include_schema_context: number;
+        }
+      | undefined;
+
+    if (!row) {
+      return { ...DEFAULT_AI_SETTINGS };
+    }
+    return {
+      provider: row.provider,
+      model: row.model,
+      baseUrl: row.base_url,
+      hasApiKey: Boolean(row.encrypted_api_key),
+      includeSchemaContext: row.include_schema_context !== 0,
+    };
+  }
+
+  getAiSettingsWithSecret(): { config: AiSettingsConfig; apiKey?: string } {
+    const row = this.db
+      .prepare('SELECT * FROM ai_settings WHERE id = ?')
+      .get('default') as
+      | {
+          provider: AiProviderKind;
+          model: string;
+          base_url: string;
+          encrypted_api_key: string | null;
+          include_schema_context: number;
+        }
+      | undefined;
+
+    if (!row) {
+      return { config: { ...DEFAULT_AI_SETTINGS } };
+    }
+    return {
+      config: {
+        provider: row.provider,
+        model: row.model,
+        baseUrl: row.base_url,
+        hasApiKey: Boolean(row.encrypted_api_key),
+        includeSchemaContext: row.include_schema_context !== 0,
+      },
+      apiKey: row.encrypted_api_key
+        ? this.vault.decrypt(row.encrypted_api_key)
+        : undefined,
+    };
+  }
+
+  saveAiSettings(input: AiSettingsInput): AiSettingsConfig {
+    const existing = this.db
+      .prepare('SELECT encrypted_api_key FROM ai_settings WHERE id = ?')
+      .get('default') as { encrypted_api_key: string | null } | undefined;
+
+    let encryptedKey: string | null = null;
+    if (input.apiKey && input.apiKey.trim()) {
+      encryptedKey = this.vault.encrypt(input.apiKey.trim());
+    } else if (input.keepExistingApiKey !== false && existing?.encrypted_api_key) {
+      encryptedKey = existing.encrypted_api_key;
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `
+        INSERT INTO ai_settings (
+          id, provider, model, base_url, encrypted_api_key, include_schema_context, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          provider = excluded.provider,
+          model = excluded.model,
+          base_url = excluded.base_url,
+          encrypted_api_key = excluded.encrypted_api_key,
+          include_schema_context = excluded.include_schema_context,
+          updated_at = excluded.updated_at
+      `
+      )
+      .run(
+        'default',
+        input.provider,
+        input.model.trim(),
+        input.baseUrl.trim(),
+        encryptedKey,
+        input.includeSchemaContext ? 1 : 0,
+        now
+      );
+
+    return this.getAiSettings();
   }
 
   close(): void {

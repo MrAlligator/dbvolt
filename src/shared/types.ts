@@ -263,6 +263,11 @@ export interface DbVoltApi {
     add(input: QueryHistoryInput): Promise<QueryHistoryItem>;
     clear(): Promise<void>;
   };
+  ai?: {
+    getConfig(): Promise<import('./ai-assistant').AiSettingsConfig>;
+    saveConfig(input: import('./ai-assistant').AiSettingsInput): Promise<import('./ai-assistant').AiSettingsConfig>;
+    ask(req: import('./ai-assistant').AiAskRequest): Promise<import('./ai-assistant').AiAskResponse>;
+  };
   files: {
     openSql(): Promise<{ filePath: string; content: string } | null>;
     saveSql(args: { filePath?: string | null; content: string }): Promise<string | null>;
