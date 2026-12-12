@@ -147,10 +147,10 @@ describe('SqliteDriver (worker-backed)', () => {
   });
 
   it('rewrites packaged app.asar path to app.asar.unpacked when resolving sqlite-worker.js', () => {
-    const asarDir = 'C:\\Program Files\\DBVolt\\resources\\app.asar\\out\\main';
+    const asarDir = join('/opt', 'DBVolt', 'resources', 'app.asar', 'out', 'main');
     const resolved = resolveSqliteWorkerPath(asarDir, (p) => p.includes('app.asar'));
     expect(resolved).toBe(
-      'C:\\Program Files\\DBVolt\\resources\\app.asar.unpacked\\out\\main\\sqlite-worker.js'
+      join('/opt', 'DBVolt', 'resources', 'app.asar.unpacked', 'out', 'main', 'sqlite-worker.js')
     );
   });
 });
