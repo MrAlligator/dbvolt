@@ -58,6 +58,7 @@ linux:
   icon: build/icon.png
   category: Development
   executableName: dbvolt
+  maintainer: DBVolt Contributors <noreply@users.noreply.github.com>
   target:
     - target: AppImage
       arch:

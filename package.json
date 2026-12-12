@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "description": "Lightweight native Windows SQL Studio for SQL Server, PostgreSQL, MySQL, and SQLite",
   "license": "MIT",
-  "author": "DBVolt Contributors",
+  "author": "DBVolt Contributors <noreply@users.noreply.github.com>",
+  "homepage": "https://github.com/MrAlligator/dbvolt",
+  "repository": "https://github.com/MrAlligator/dbvolt.git",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node scripts/dev-dbvolt.mjs",
