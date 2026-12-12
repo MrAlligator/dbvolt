@@ -78,6 +78,19 @@ const api: DbVoltApi = {
       };
     },
   },
+  backup: {
+    pickOutput: (args) => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_PICK_OUTPUT, args),
+    runNative: (req) => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_RUN_NATIVE, req),
+    onLog: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, line: string): void => {
+        cb(line);
+      };
+      ipcRenderer.on(IPC_CHANNELS.BACKUP_LOG, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.BACKUP_LOG, listener);
+      };
+    },
+  },
 };
 
 contextBridge.exposeInMainWorld('dbvolt', api);

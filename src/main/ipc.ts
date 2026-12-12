@@ -10,6 +10,7 @@ import type {
   CellValue,
   ColumnMeta,
   ConnectionInput,
+  NativeBackupRequest,
   ObjectDataFetchRequest,
   ObjectDataFetchResult,
   ObjectRowCountRequest,
@@ -21,6 +22,7 @@ import type {
   ScriptKind,
 } from '../shared/types';
 import type { SessionManager } from './db/session-manager';
+import { executeNativeBackup } from './native-backup';
 import { callAiAssistant, listAvailableAiModels } from './ai/ai-client';
 import type { AiAskRequest, AiListModelsRequest, AiSettingsInput } from '../shared/ai-assistant';
 import { buildTableScript } from './sql/ddl-scripter';
@@ -37,6 +39,7 @@ export interface IpcDependencies {
   pickSqliteFile: () => Promise<string | null>;
   openSqlFile: () => Promise<{ filePath: string; content: string } | null>;
   saveSqlFile: (args: { filePath?: string | null; content: string }) => Promise<string | null>;
+  pickBackupOutputFile?: (args: { defaultName: string; extension: string }) => Promise<string | null>;
   windowControls?: {
     minimize: () => void | Promise<void>;
     toggleMaximize: () => boolean | Promise<boolean>;
@@ -459,4 +462,27 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
   ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, async () => {
     await deps.windowControls?.close();
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.BACKUP_PICK_OUTPUT,
+    async (_evt, args: { defaultName: string; extension: string }) => {
+      if (!deps.pickBackupOutputFile) return null;
+      return deps.pickBackupOutputFile(args);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.BACKUP_RUN_NATIVE,
+    async (evt, req: NativeBackupRequest) => {
+      const sender = (evt as { sender?: { send?: (ch: string, data: unknown) => void } })?.sender;
+      return executeNativeBackup({
+        store: deps.store,
+        sessions: deps.sessions,
+        req,
+        onLog: (line) => {
+          sender?.send?.(IPC_CHANNELS.BACKUP_LOG, line);
+        },
+      });
+    }
+  );
 }

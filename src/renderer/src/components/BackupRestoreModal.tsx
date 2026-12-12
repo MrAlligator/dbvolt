@@ -4,18 +4,23 @@ import {
   CheckCircle2,
   Download,
   FilePlus2,
+  FolderOpen,
   HardDriveDownload,
   Loader2,
   Play,
+  Terminal,
   Upload,
   X,
 } from 'lucide-react';
 import {
   buildDatabaseDumpHeader,
+  buildNativeBackupPlan,
   buildTableDumpSql,
+  defaultNativeBackupExtension,
   splitRestoreSqlBatches,
+  type NativeBackupFormat,
 } from '../../../shared/db-backup';
-import type { CellValue, DatabaseSchemaBundle } from '../../../shared/types';
+import type { CellValue } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
 import {
   applyObjectMutationsWithFallback,
@@ -30,7 +35,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const language = useWorkspaceStore((s) => s.language);
 
-  const [mode, setMode] = useState<'backup' | 'restore'>('backup');
+  const [mode, setMode] = useState<'backup' | 'restore' | 'native'>('backup');
   const {
     connId,
     setConnId,
@@ -60,8 +65,23 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   const [restoreSql, setRestoreSql] = useState('');
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Native CLI / Engine Backup state
+  const [nativeFormat, setNativeFormat] = useState<NativeBackupFormat>('custom');
+  const [nativeCompression, setNativeCompression] = useState(true);
+  const [nativeOutputPath, setNativeOutputPath] = useState('');
+  const [nativeCliPath, setNativeCliPath] = useState('');
+  const [nativeLogs, setNativeLogs] = useState<string[]>([]);
+
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    const backupApi = window.dbvolt?.backup;
+    if (!modal.open || !backupApi) return;
+    return backupApi.onLog((line) => {
+      setNativeLogs((prev) => [...prev.slice(-200), line]);
+    });
+  }, [modal.open]);
 
   const tables = useMemo(
     () => (bundle?.objects ?? []).filter((o) => o.kind === 'table'),
@@ -173,6 +193,82 @@ export function BackupRestoreModal(): React.JSX.Element | null {
     URL.revokeObjectURL(url);
   };
 
+  const handlePickNativeOutput = async (): Promise<void> => {
+    if (!conn || !effectiveDb) return;
+    const ext = defaultNativeBackupExtension(conn.dialect, nativeFormat);
+    const defaultName = `${effectiveDb}_${new Date().toISOString().slice(0, 10)}`;
+    const picked = await window.dbvolt?.backup?.pickOutput({ defaultName, extension: ext });
+    if (picked) {
+      setNativeOutputPath(picked);
+    }
+  };
+
+  const handleRunNativeBackup = async (): Promise<void> => {
+    if (!conn || !effectiveDb) return;
+    const backupApi = window.dbvolt?.backup;
+    if (!backupApi) {
+      setStatus({
+        ok: false,
+        text: 'Native backup API is unavailable in this environment.',
+      });
+      return;
+    }
+    if (!nativeOutputPath.trim()) {
+      setStatus({
+        ok: false,
+        text:
+          language === 'id'
+            ? 'Tentukan path file output backup terlebih dahulu.'
+            : 'Please specify a target backup output path first.',
+      });
+      return;
+    }
+
+    setRunning(true);
+    setStatus(null);
+    setNativeLogs([]);
+    setProgressText(
+      language === 'id' ? 'Menjalankan native backup...' : 'Running native backup...'
+    );
+    try {
+      const res = await backupApi.runNative({
+        connectionId: conn.id,
+        database: effectiveDb,
+        outputPath: nativeOutputPath.trim(),
+        format: nativeFormat,
+        compression: nativeCompression,
+        customCliPath: nativeCliPath.trim() || undefined,
+      });
+      setStatus({ ok: res.ok, text: res.message });
+    } catch (err) {
+      setStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setProgressText(null);
+      setRunning(false);
+    }
+  };
+
+  const nativePreview = useMemo(() => {
+    if (!conn || !effectiveDb) return '';
+    const ext = defaultNativeBackupExtension(conn.dialect, nativeFormat);
+    const sampleOut =
+      nativeOutputPath.trim() ||
+      (conn.dialect === 'mssql'
+        ? `C:\\Backups\\${effectiveDb}.${ext}`
+        : `./${effectiveDb}.${ext}`);
+    return buildNativeBackupPlan({
+      profile: conn,
+      database: effectiveDb,
+      outputPath: sampleOut,
+      format: nativeFormat,
+      compression: nativeCompression,
+      customCliPath: nativeCliPath.trim() || undefined,
+    }).commandPreview;
+  }, [conn, effectiveDb, nativeOutputPath, nativeFormat, nativeCompression, nativeCliPath]);
+
   const handleRestoreExecute = async (): Promise<void> => {
     if (!conn || !effectiveDb || restoreBatches.length === 0) return;
     if (conn.readOnly) {
@@ -266,6 +362,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                 [
                   ['backup', 'Backup / Dump (.sql)'],
                   ['restore', 'Restore (.sql)'],
+                  ['native', 'Native CLI Backup'],
                 ] as const
               ).map(([mId, label]) => (
                 <button
@@ -372,7 +469,185 @@ export function BackupRestoreModal(): React.JSX.Element | null {
         )}
 
         {/* Mode Content */}
-        {mode === 'backup' ? (
+        {mode === 'native' ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5 text-xs">
+            <div
+              className="rounded-xl p-3.5 space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <Terminal className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                  <span>
+                    {conn?.dialect === 'postgres'
+                      ? 'PostgreSQL Native Backup (pg_dump)'
+                      : conn?.dialect === 'mysql'
+                        ? 'MySQL / MariaDB Native Backup (mysqldump)'
+                        : conn?.dialect === 'mssql'
+                          ? 'SQL Server Native Engine Backup (BACKUP DATABASE)'
+                          : 'SQLite Hot Backup (VACUUM INTO)'}
+                  </span>
+                </div>
+                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {language === 'id'
+                    ? 'Cocok untuk database besar (ratusan MB – GB)'
+                    : 'Recommended for large databases (100s MB – GB)'}
+                </span>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-[1fr_auto] items-end">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {conn?.dialect === 'mssql'
+                      ? language === 'id'
+                        ? 'Path File .bak di Server SQL Server'
+                        : 'Target .bak Path on SQL Server Host'
+                      : language === 'id'
+                        ? 'Lokasi File Output Backup'
+                        : 'Output Backup File Path'}
+                  </span>
+                  <input
+                    type="text"
+                    value={nativeOutputPath}
+                    onChange={(e) => setNativeOutputPath(e.target.value)}
+                    placeholder={
+                      conn?.dialect === 'mssql'
+                        ? `C:\\Backups\\${effectiveDb || 'database'}.bak`
+                        : `D:\\Backups\\${effectiveDb || 'database'}.${conn ? defaultNativeBackupExtension(conn.dialect, nativeFormat) : 'sql'}`
+                    }
+                    className="w-full rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  />
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handlePickNativeOutput()}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>{language === 'id' ? 'Pilih Lokasi' : 'Browse...'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={running || !conn || !effectiveDb}
+                    onClick={() => void handleRunNativeBackup()}
+                    className="dbvolt-btn-run inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-45"
+                  >
+                    {running ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )}
+                    <span>{language === 'id' ? 'Jalankan Backup' : 'Run Native Backup'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                {conn?.dialect === 'postgres' && (
+                  <label className="flex items-center gap-2">
+                    <span style={{ color: 'var(--text-muted)' }}>Format:</span>
+                    <select
+                      value={nativeFormat}
+                      onChange={(e) => setNativeFormat(e.target.value as NativeBackupFormat)}
+                      className="rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-panel)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <option value="custom">Custom Archive (.dump)</option>
+                      <option value="plain">Plain SQL (.sql)</option>
+                    </select>
+                  </label>
+                )}
+
+                {(conn?.dialect === 'postgres' || conn?.dialect === 'mssql') && (
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={nativeCompression}
+                      onChange={(e) => setNativeCompression(e.target.checked)}
+                    />
+                    <span>{language === 'id' ? 'Aktifkan Kompresi' : 'Enable Compression'}</span>
+                  </label>
+                )}
+
+                {(conn?.dialect === 'postgres' || conn?.dialect === 'mysql') && (
+                  <label className="flex min-w-[260px] flex-1 items-center gap-2">
+                    <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                      {conn.dialect === 'postgres' ? 'pg_dump path (opsional):' : 'mysqldump path (opsional):'}
+                    </span>
+                    <input
+                      type="text"
+                      value={nativeCliPath}
+                      onChange={(e) => setNativeCliPath(e.target.value)}
+                      placeholder={
+                        conn.dialect === 'postgres'
+                          ? 'pg_dump (default PATH)'
+                          : 'mysqldump (default PATH)'
+                      }
+                      className="min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-panel)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                {language === 'id' ? 'Pratinjau Perintah' : 'Command Preview'}
+              </div>
+              <pre
+                className="overflow-x-auto rounded-lg p-2.5 font-mono text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {nativePreview}
+              </pre>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col space-y-1">
+              <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                {language === 'id' ? 'Log Eksekusi' : 'Execution Log'}
+              </div>
+              <pre
+                className="min-h-0 flex-1 overflow-auto rounded-lg p-3 font-mono text-[11px] leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {nativeLogs.length > 0
+                  ? nativeLogs.join('\n')
+                  : language === 'id'
+                    ? '-- Log output pg_dump / mysqldump / BACKUP DATABASE akan muncul di sini.'
+                    : '-- Output from pg_dump / mysqldump / BACKUP DATABASE will stream here.'}
+              </pre>
+            </div>
+          </div>
+        ) : mode === 'backup' ? (
           <div className="grid min-h-0 flex-1 grid-cols-[310px_1fr]">
             {/* Left: Table Checklist + Dump Options */}
             <div

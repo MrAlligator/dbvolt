@@ -1,7 +1,7 @@
 import { buildTransferInsertStatements } from './data-transfer';
 import { qualifyObject, quoteIdent } from './sql-mutations';
 import { extractSqlStatementsWithRanges } from './sql-statements';
-import type { CellValue, DbDialect, SchemaBundleObject } from './types';
+import type { CellValue, ConnectionProfile, DbDialect, SchemaBundleObject } from './types';
 
 export function buildDatabaseDumpHeader(opts: {
   database: string;
@@ -89,4 +89,122 @@ export function splitRestoreSqlBatches(sql: string, dialect: DbDialect): string[
   return extractSqlStatementsWithRanges(sql, dialect)
     .map((s) => s.sql.trim())
     .filter((s) => s.length > 0);
+}
+
+export type NativeBackupFormat = 'plain' | 'custom';
+
+export interface NativeBackupPlan {
+  kind: 'cli' | 'sql';
+  executable?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  sql?: string;
+  commandPreview: string;
+}
+
+export function defaultNativeBackupExtension(
+  dialect: DbDialect,
+  format: NativeBackupFormat = 'custom'
+): string {
+  switch (dialect) {
+    case 'mssql':
+      return 'bak';
+    case 'sqlite':
+      return 'sqlite';
+    case 'postgres':
+      return format === 'custom' ? 'dump' : 'sql';
+    case 'mysql':
+      return 'sql';
+  }
+}
+
+function escapeSqlLiteral(val: string): string {
+  return val.replace(/'/g, "''");
+}
+
+/**
+ * Builds a dialect-specific native backup execution plan (`pg_dump`, `mysqldump`,
+ * T-SQL `BACKUP DATABASE`, or SQLite `VACUUM INTO`) without embedding secrets in CLI args.
+ */
+export function buildNativeBackupPlan(opts: {
+  profile: ConnectionProfile;
+  password?: string;
+  database: string;
+  outputPath: string;
+  format?: NativeBackupFormat;
+  compression?: boolean;
+  customCliPath?: string;
+}): NativeBackupPlan {
+  const {
+    profile,
+    password = '',
+    database,
+    outputPath,
+    format = 'custom',
+    compression = true,
+    customCliPath,
+  } = opts;
+
+  const trimmedOut = outputPath.trim();
+  const trimmedDb = database.trim() || profile.database;
+
+  if (profile.dialect === 'mssql') {
+    const dbIdent = `[${trimmedDb.replace(/]/g, ']]')}]`;
+    const diskLiteral = `N'${escapeSqlLiteral(trimmedOut)}'`;
+    const nameLiteral = `N'DBVolt Full Backup - ${escapeSqlLiteral(trimmedDb)}'`;
+    const withOpts = ['FORMAT', 'INIT', `NAME = ${nameLiteral}`];
+    if (compression) {
+      withOpts.push('COMPRESSION');
+    }
+    const sql = `BACKUP DATABASE ${dbIdent}\nTO DISK = ${diskLiteral}\nWITH ${withOpts.join(', ')};`;
+    return {
+      kind: 'sql',
+      sql,
+      commandPreview: sql,
+    };
+  }
+
+  if (profile.dialect === 'sqlite') {
+    const sql = `VACUUM INTO '${escapeSqlLiteral(trimmedOut)}';`;
+    return {
+      kind: 'sql',
+      sql,
+      commandPreview: sql,
+    };
+  }
+
+  const host = (profile.host || '127.0.0.1').trim();
+  const port = String(profile.port ?? (profile.dialect === 'postgres' ? 5432 : 3306));
+  const user = (profile.username || '').trim();
+
+  if (profile.dialect === 'postgres') {
+    const executable = customCliPath?.trim() || 'pg_dump';
+    const args: string[] = ['-h', host, '-p', port];
+    if (user) args.push('-U', user);
+    args.push('-F', format === 'custom' ? 'c' : 'p');
+    if (compression && format === 'custom') {
+      args.push('-Z', '6');
+    }
+    args.push('-f', trimmedOut, trimmedDb);
+    return {
+      kind: 'cli',
+      executable,
+      args,
+      env: password ? { PGPASSWORD: password } : undefined,
+      commandPreview: `${executable} ${args.join(' ')}`,
+    };
+  }
+
+  // MySQL / MariaDB
+  const executable = customCliPath?.trim() || 'mysqldump';
+  const args: string[] = ['-h', host, '-P', port];
+  if (user) args.push('-u', user);
+  args.push('--single-transaction', '--routines', '--triggers', `--result-file=${trimmedOut}`, trimmedDb);
+  return {
+    kind: 'cli',
+    executable,
+    args,
+    env: password ? { MYSQL_PWD: password } : undefined,
+    commandPreview: `${executable} ${args.join(' ')}`,
+  };
 }

@@ -180,6 +180,28 @@ void app.whenReady().then(() => {
       await writeFile(targetPath, args.content, 'utf8');
       return targetPath;
     },
+    async pickBackupOutputFile(args: {
+      defaultName: string;
+      extension: string;
+    }): Promise<string | null> {
+      const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
+      const ext = args.extension.replace(/^\./, '') || 'sql';
+      const opts: Electron.SaveDialogOptions = {
+        title: 'Select Backup Output File',
+        defaultPath: `${args.defaultName}.${ext}`,
+        filters: [
+          { name: `Backup (*.${ext})`, extensions: [ext] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      };
+      const res = parent
+        ? await dialog.showSaveDialog(parent, opts)
+        : await dialog.showSaveDialog(opts);
+      if (res.canceled || !res.filePath) {
+        return null;
+      }
+      return res.filePath;
+    },
     windowControls: {
       minimize() {
         mainWindow?.minimize();

@@ -50,4 +50,8 @@ export const IPC_CHANNELS = {
   UPDATER_INSTALL: 'updater:install',
   UPDATER_GET_STATE: 'updater:getState',
   UPDATER_STATUS: 'updater:status',
+
+  BACKUP_PICK_OUTPUT: 'backup:pickOutput',
+  BACKUP_RUN_NATIVE: 'backup:runNative',
+  BACKUP_LOG: 'backup:log',
 } as const;

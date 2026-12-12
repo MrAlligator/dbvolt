@@ -292,6 +292,31 @@ export interface DbVoltApi {
     install(): Promise<void>;
     onStatus(cb: (status: AppUpdateStatus) => void): () => void;
   };
+  backup?: {
+    pickOutput(args: {
+      defaultName: string;
+      extension: string;
+    }): Promise<string | null>;
+    runNative(req: NativeBackupRequest): Promise<NativeBackupResult>;
+    onLog(cb: (line: string) => void): () => void;
+  };
+}
+
+export interface NativeBackupRequest {
+  connectionId: string;
+  database: string;
+  outputPath: string;
+  format?: 'plain' | 'custom';
+  compression?: boolean;
+  customCliPath?: string;
+}
+
+export interface NativeBackupResult {
+  ok: boolean;
+  outputPath: string;
+  elapsedMs: number;
+  commandPreview: string;
+  message: string;
 }
 
 export type AppUpdateState =
