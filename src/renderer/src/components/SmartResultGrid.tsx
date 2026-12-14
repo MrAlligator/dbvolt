@@ -1396,7 +1396,7 @@ export function SmartResultGrid({
       {/* 1. Neat Single-Rail Result Grid Action Toolbar */}
       <div
         ref={toolbarRef}
-        className="flex min-h-[34px] flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b px-2.5 py-1"
+        className="flex min-h-[34px] flex-nowrap items-center justify-between gap-2 border-b px-2.5 py-1"
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',

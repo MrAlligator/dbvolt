@@ -1412,7 +1412,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
     <section className="flex h-full flex-col overflow-hidden" aria-label="SQL Query Editor">
       <div
         ref={toolbarRef}
-        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b px-2.5"
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2.5"
         style={{
           backgroundColor: 'var(--bg-app)',
           borderColor: 'var(--border-hairline)',
