@@ -1261,13 +1261,43 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       ],
     });
 
-    viewRef.current = new EditorView({
+    const host = containerRef.current;
+    const view = new EditorView({
       state: startState,
-      parent: containerRef.current,
+      parent: host,
     });
+    viewRef.current = view;
+
+    let prevHeight = host.clientHeight;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const nextHeight = entry?.contentRect.height ?? host.clientHeight;
+        if (prevHeight > 0 && nextHeight > 0 && nextHeight < prevHeight) {
+          const head = view.state.selection.main.head;
+          const coords = view.coordsAtPos(head);
+          const scrollerRect = view.scrollDOM.getBoundingClientRect();
+          if (!coords || coords.bottom > scrollerRect.bottom - 8) {
+            requestAnimationFrame(() => {
+              if (viewRef.current === view) {
+                view.dispatch({
+                  effects: EditorView.scrollIntoView(head, { y: 'nearest', yMargin: 12 }),
+                });
+              }
+            });
+          }
+        }
+        if (nextHeight > 0) {
+          prevHeight = nextHeight;
+        }
+      });
+      resizeObserver.observe(host);
+    }
 
     return () => {
-      viewRef.current?.destroy();
+      resizeObserver?.disconnect();
+      view.destroy();
       viewRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
