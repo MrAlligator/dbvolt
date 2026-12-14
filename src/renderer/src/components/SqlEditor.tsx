@@ -501,8 +501,8 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const toolbarWidth = useElementWidth(toolbarRef, 960);
   const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
-    mediumBelow: 820,
-    compactBelow: 610,
+    mediumBelow: 1080,
+    compactBelow: 840,
   });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -1412,13 +1412,13 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
     <section className="flex h-full flex-col overflow-hidden" aria-label="SQL Query Editor">
       <div
         ref={toolbarRef}
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b px-2.5"
         style={{
           backgroundColor: 'var(--bg-app)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <ToolbarHoverTip label={primaryRunLabel} shortcut="F5 / Ctrl+Enter">
             <button
               type="button"
@@ -1588,13 +1588,13 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
 
           <CustomSelect
             variant="ghost"
-            className="shrink"
+            className="shrink-0"
             maxWidth={
               toolbarDensity === 'wide'
-                ? '220px'
+                ? '200px'
                 : toolbarDensity === 'medium'
-                  ? '150px'
-                  : '112px'
+                  ? '140px'
+                  : '92px'
             }
             value={activeTab.connectionId ?? ''}
             options={connectionOptions}
@@ -1611,13 +1611,13 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               </span>
               <CustomSelect
                 variant="ghost"
-                className="shrink"
+                className="shrink-0"
                 maxWidth={
                   toolbarDensity === 'wide'
-                    ? '200px'
+                    ? '190px'
                     : toolbarDensity === 'medium'
-                      ? '140px'
-                      : '104px'
+                      ? '132px'
+                      : '88px'
                 }
                 value={effectiveDb || activeTab.database || ''}
                 options={databaseOptions}
