@@ -51,6 +51,9 @@ export interface UiPreferencesPayload {
   queryTimeoutMs: QueryTimeoutOption;
   restoreWorkspaceOnStartup: boolean;
   gridDateFormat: GridDateFormat;
+  editorBgColor: string;
+  editorBgImage: string;
+  editorBgImageOpacity: number;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferencesPayload = {
@@ -74,6 +77,9 @@ export const DEFAULT_UI_PREFERENCES: UiPreferencesPayload = {
   queryTimeoutMs: 0,
   restoreWorkspaceOnStartup: true,
   gridDateFormat: 'raw',
+  editorBgColor: '',
+  editorBgImage: '',
+  editorBgImageOpacity: 0.18,
 };
 
 /**
@@ -88,6 +94,35 @@ export function isLightTheme(theme: UiTheme): boolean {
  */
 export function isDarkTheme(theme: UiTheme): boolean {
   return !isLightTheme(theme);
+}
+
+/**
+ * Normalizes an editor custom background hex color (#RRGGBB) or returns '' (follow theme).
+ */
+export function normalizeEditorBgColor(raw: unknown): string {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim())
+    ? raw.trim().toLowerCase()
+    : '';
+}
+
+/**
+ * Normalizes an editor background image data URL or returns '' when invalid.
+ */
+export function normalizeEditorBgImage(raw: unknown): string {
+  return typeof raw === 'string' &&
+    /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(raw.trim())
+    ? raw.trim()
+    : '';
+}
+
+/**
+ * Clamps editor background image opacity to [0.05, 0.65].
+ */
+export function normalizeEditorBgImageOpacity(raw: unknown): number {
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 0.05 && num <= 0.65
+    ? Math.round(num * 100) / 100
+    : DEFAULT_UI_PREFERENCES.editorBgImageOpacity;
 }
 
 /**
@@ -157,6 +192,10 @@ export function normalizeUiPreferences(raw: unknown): UiPreferencesPayload {
   const gridDateFormat: GridDateFormat =
     obj.gridDateFormat === 'iso' || obj.gridDateFormat === 'local' ? obj.gridDateFormat : 'raw';
 
+  const editorBgColor = normalizeEditorBgColor(obj.editorBgColor);
+  const editorBgImage = normalizeEditorBgImage(obj.editorBgImage);
+  const editorBgImageOpacity = normalizeEditorBgImageOpacity(obj.editorBgImageOpacity);
+
   return {
     theme,
     language,
@@ -205,6 +244,9 @@ export function normalizeUiPreferences(raw: unknown): UiPreferencesPayload {
         ? DEFAULT_UI_PREFERENCES.restoreWorkspaceOnStartup
         : Boolean(obj.restoreWorkspaceOnStartup),
     gridDateFormat,
+    editorBgColor,
+    editorBgImage,
+    editorBgImageOpacity,
   };
 }
 

@@ -6,6 +6,7 @@ import {
   EyeOff,
   FileCode2,
   Globe,
+  ImagePlus,
   Keyboard,
   ListFilter,
   Loader2,
@@ -73,6 +74,9 @@ export function SettingsModal(): React.JSX.Element | null {
   const queryTimeoutMs = useWorkspaceStore((s) => s.queryTimeoutMs);
   const restoreWorkspaceOnStartup = useWorkspaceStore((s) => s.restoreWorkspaceOnStartup);
   const gridDateFormat = useWorkspaceStore((s) => s.gridDateFormat);
+  const editorBgColor = useWorkspaceStore((s) => s.editorBgColor);
+  const editorBgImage = useWorkspaceStore((s) => s.editorBgImage);
+  const editorBgImageOpacity = useWorkspaceStore((s) => s.editorBgImageOpacity);
 
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
@@ -96,6 +100,12 @@ export function SettingsModal(): React.JSX.Element | null {
   const setQueryTimeoutMs = useWorkspaceStore((s) => s.setQueryTimeoutMs);
   const setRestoreWorkspaceOnStartup = useWorkspaceStore((s) => s.setRestoreWorkspaceOnStartup);
   const setGridDateFormat = useWorkspaceStore((s) => s.setGridDateFormat);
+  const setEditorBgColor = useWorkspaceStore((s) => s.setEditorBgColor);
+  const setEditorBgImage = useWorkspaceStore((s) => s.setEditorBgImage);
+  const setEditorBgImageOpacity = useWorkspaceStore((s) => s.setEditorBgImageOpacity);
+
+  const [editorBgImageError, setEditorBgImageError] = useState<string | null>(null);
+  const editorBgFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const exportUiPreferencesJson = useWorkspaceStore((s) => s.exportUiPreferencesJson);
   const importUiPreferencesJson = useWorkspaceStore((s) => s.importUiPreferencesJson);
   const resetUiPreferences = useWorkspaceStore((s) => s.resetUiPreferences);
@@ -955,6 +965,203 @@ export function SettingsModal(): React.JSX.Element | null {
                       onChange={(e) => setEditorAutoCloseBrackets(e.target.checked)}
                     />
                   </label>
+                </div>
+
+                {/* Editor Background Color */}
+                <div
+                  className="rounded-xl p-3.5"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold">{t.editorBgSection}</div>
+                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t.editorBgDesc}
+                      </div>
+                    </div>
+                    {editorBgColor && (
+                      <button
+                        type="button"
+                        onClick={() => setEditorBgColor('')}
+                        className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-hairline)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        { color: '', label: t.editorBgFollowTheme },
+                        { color: '#090a0f', label: 'Pitch Black' },
+                        { color: '#0d1117', label: 'GitHub Dark' },
+                        { color: '#161224', label: 'Deep Plum' },
+                        { color: '#0f1916', label: 'Forest Dark' },
+                        { color: '#faf6ee', label: 'Warm Cream' },
+                      ] as Array<{ color: string; label: string }>
+                    ).map((preset) => {
+                      const selected = editorBgColor === preset.color;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setEditorBgColor(preset.color)}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-all"
+                          style={{
+                            backgroundColor: selected
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg-elevated)',
+                            border: selected
+                              ? '1px solid var(--accent)'
+                              : '1px solid var(--border-hairline)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <span
+                            className="h-3 w-3 rounded-full border border-white/20"
+                            style={{
+                              backgroundColor: preset.color || 'var(--bg-app)',
+                            }}
+                          />
+                          <span>{preset.label}</span>
+                        </button>
+                      );
+                    })}
+
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={editorBgColor || '#13141a'}
+                        onChange={(e) => setEditorBgColor(e.target.value)}
+                        className="h-3.5 w-3.5 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                      <span>{t.editorBgCustomLabel}</span>
+                      {editorBgColor && (
+                        <span className="font-mono-tabular text-[10px] opacity-80">
+                          {editorBgColor}
+                        </span>
+                      )}
+                    </label>
+                  </div>
+
+                  {/* Background Image Picker & Opacity */}
+                  <div
+                    className="mt-3 flex flex-wrap items-center gap-2.5 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => editorBgFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                      <span>{t.editorBgImagePickBtn}</span>
+                    </button>
+                    <input
+                      ref={editorBgFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        if (file.size > 1.5 * 1024 * 1024) {
+                          setEditorBgImageError(t.editorBgImageTooLargeMsg);
+                          return;
+                        }
+                        setEditorBgImageError(null);
+                        const reader = new FileReader();
+                        reader.onerror = () => {
+                          setEditorBgImageError(t.editorBgImageReadErrorMsg);
+                        };
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            const ok = setEditorBgImage(reader.result);
+                            if (!ok) {
+                              setEditorBgImageError(t.editorBgImageReadErrorMsg);
+                            }
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+
+                    {editorBgImage && (
+                      <>
+                        <div
+                          className="h-7 w-11 shrink-0 rounded-md border bg-cover bg-center"
+                          style={{
+                            backgroundImage: `url("${editorBgImage}")`,
+                            borderColor: 'var(--border-hairline)',
+                          }}
+                        />
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {t.editorBgImageOpacityLabel}
+                          </span>
+                          <input
+                            type="range"
+                            min={0.05}
+                            max={0.65}
+                            step={0.05}
+                            value={editorBgImageOpacity}
+                            onChange={(e) =>
+                              setEditorBgImageOpacity(Number(e.target.value))
+                            }
+                            className="w-24 accent-[var(--accent)]"
+                          />
+                          <span className="w-8 font-mono-tabular text-[10.5px]">
+                            {Math.round(editorBgImageOpacity * 100)}%
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditorBgImage('');
+                            setEditorBgImageError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                          style={{
+                            backgroundColor: 'var(--bg-elevated)',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--status-err)',
+                          }}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>{t.editorBgImageRemoveBtn}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {editorBgImageError && (
+                    <div
+                      className="mt-1.5 text-[11px]"
+                      style={{ color: 'var(--status-err)' }}
+                    >
+                      {editorBgImageError}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

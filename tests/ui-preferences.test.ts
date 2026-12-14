@@ -49,6 +49,9 @@ describe('ui-preferences', () => {
       queryTimeoutMs: 30000,
       restoreWorkspaceOnStartup: false,
       gridDateFormat: 'iso',
+      editorBgColor: '#0D1117',
+      editorBgImage: 'data:image/png;base64,AAAA',
+      editorBgImageOpacity: 0.35,
     });
 
     expect(normalized).toEqual({
@@ -72,16 +75,25 @@ describe('ui-preferences', () => {
       queryTimeoutMs: 30000,
       restoreWorkspaceOnStartup: false,
       gridDateFormat: 'iso',
+      editorBgColor: '#0d1117',
+      editorBgImage: 'data:image/png;base64,AAAA',
+      editorBgImageOpacity: 0.35,
     });
 
     const fallback = normalizeUiPreferences({
       theme: 'non-existent',
       editorTabSize: 99,
       gridNullDisplay: 'unknown',
+      editorBgColor: 'not-a-hex',
+      editorBgImage: 'javascript:alert(1)',
+      editorBgImageOpacity: 99,
     });
     expect(fallback.theme).toBe('midnight');
     expect(fallback.editorTabSize).toBe(2);
     expect(fallback.gridNullDisplay).toBe('null');
+    expect(fallback.editorBgColor).toBe('');
+    expect(fallback.editorBgImage).toBe('');
+    expect(fallback.editorBgImageOpacity).toBe(0.18);
   });
 
   it('formats NULL display labels and computes row heights and font stacks', () => {

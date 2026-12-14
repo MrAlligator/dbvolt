@@ -36,6 +36,9 @@ import {
   UI_FONT_SCALES,
   UI_THEMES,
   getEditorFontStack,
+  normalizeEditorBgColor,
+  normalizeEditorBgImage,
+  normalizeEditorBgImageOpacity,
   normalizeUiPreferences,
   type UiPreferencesPayload,
 } from '../../../shared/ui-preferences';
@@ -270,6 +273,9 @@ export interface WorkspaceState {
   queryTimeoutMs: QueryTimeoutOption;
   restoreWorkspaceOnStartup: boolean;
   gridDateFormat: GridDateFormat;
+  editorBgColor: string;
+  editorBgImage: string;
+  editorBgImageOpacity: number;
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
   aiSidebarOpen: boolean;
@@ -417,6 +423,9 @@ export interface WorkspaceState {
   setQueryTimeoutMs(timeoutMs: QueryTimeoutOption): void;
   setRestoreWorkspaceOnStartup(enabled: boolean): void;
   setGridDateFormat(format: GridDateFormat): void;
+  setEditorBgColor(color: string): void;
+  setEditorBgImage(dataUrl: string): boolean;
+  setEditorBgImageOpacity(opacity: number): void;
   exportUiPreferencesJson(): string;
   importUiPreferencesJson(rawJson: string): { ok: boolean; error?: string };
   resetUiPreferences(): void;
@@ -764,13 +773,14 @@ function readSavedUiPreferences(): SavedUiPreferences {
   return { ...DEFAULT_UI_PREFERENCES };
 }
 
-function saveUiPreferences(prefs: SavedUiPreferences): void {
+function saveUiPreferences(prefs: SavedUiPreferences): boolean {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
     }
+    return true;
   } catch {
-    // Ignore storage errors
+    return false;
   }
 }
 
@@ -789,6 +799,28 @@ function applyDocumentFontScale(scale: UiFontScale): void {
 function applyDocumentEditorFontFamily(family: EditorFontFamily): void {
   if (typeof document !== 'undefined') {
     document.documentElement.style.setProperty('--font-editor-family', getEditorFontStack(family));
+  }
+}
+
+function applyDocumentEditorBgColor(color: string): void {
+  if (typeof document !== 'undefined') {
+    if (color) {
+      document.documentElement.style.setProperty('--bg-editor-custom', color);
+    } else {
+      document.documentElement.style.removeProperty('--bg-editor-custom');
+    }
+  }
+}
+
+function applyDocumentEditorBgImage(dataUrl: string, opacity: number): void {
+  if (typeof document !== 'undefined') {
+    if (dataUrl) {
+      document.documentElement.style.setProperty('--bg-editor-image', `url("${dataUrl}")`);
+      document.documentElement.style.setProperty('--bg-editor-image-opacity', String(opacity));
+    } else {
+      document.documentElement.style.removeProperty('--bg-editor-image');
+      document.documentElement.style.removeProperty('--bg-editor-image-opacity');
+    }
   }
 }
 
@@ -951,11 +983,13 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     applyDocumentTheme(initialPrefs.theme);
     applyDocumentFontScale(initialPrefs.fontScale);
     applyDocumentEditorFontFamily(initialPrefs.editorFontFamily);
+    applyDocumentEditorBgColor(initialPrefs.editorBgColor);
+    applyDocumentEditorBgImage(initialPrefs.editorBgImage, initialPrefs.editorBgImageOpacity);
   }
 
-  const persistCurrentUiPrefs = (patch: Partial<SavedUiPreferences>): void => {
+  const persistCurrentUiPrefs = (patch: Partial<SavedUiPreferences>): boolean => {
     const s = getSnapshot();
-    saveUiPreferences({
+    return saveUiPreferences({
       theme: patch.theme ?? s.theme,
       language: patch.language ?? s.language,
       fontScale: patch.fontScale ?? s.fontScale,
@@ -978,6 +1012,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       restoreWorkspaceOnStartup:
         patch.restoreWorkspaceOnStartup ?? s.restoreWorkspaceOnStartup,
       gridDateFormat: patch.gridDateFormat ?? s.gridDateFormat,
+      editorBgColor: patch.editorBgColor !== undefined ? patch.editorBgColor : s.editorBgColor,
+      editorBgImage: patch.editorBgImage !== undefined ? patch.editorBgImage : s.editorBgImage,
+      editorBgImageOpacity:
+        patch.editorBgImageOpacity !== undefined
+          ? patch.editorBgImageOpacity
+          : s.editorBgImageOpacity,
     });
   };
 
@@ -1006,6 +1046,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     queryTimeoutMs: initialPrefs.queryTimeoutMs,
     restoreWorkspaceOnStartup: initialPrefs.restoreWorkspaceOnStartup,
     gridDateFormat: initialPrefs.gridDateFormat,
+    editorBgColor: initialPrefs.editorBgColor,
+    editorBgImage: initialPrefs.editorBgImage,
+    editorBgImageOpacity: initialPrefs.editorBgImageOpacity,
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
     aiSidebarOpen: false,
@@ -1270,6 +1313,31 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       set({ gridDateFormat });
     },
 
+    setEditorBgColor(color: string): void {
+      const normalized = normalizeEditorBgColor(color);
+      applyDocumentEditorBgColor(normalized);
+      persistCurrentUiPrefs({ editorBgColor: normalized });
+      set({ editorBgColor: normalized });
+    },
+
+    setEditorBgImage(dataUrl: string): boolean {
+      const normalized = normalizeEditorBgImage(dataUrl);
+      const saved = persistCurrentUiPrefs({ editorBgImage: normalized });
+      if (!saved && normalized) {
+        return false;
+      }
+      applyDocumentEditorBgImage(normalized, get().editorBgImageOpacity);
+      set({ editorBgImage: normalized });
+      return true;
+    },
+
+    setEditorBgImageOpacity(opacity: number): void {
+      const clamped = normalizeEditorBgImageOpacity(opacity);
+      applyDocumentEditorBgImage(get().editorBgImage, clamped);
+      persistCurrentUiPrefs({ editorBgImageOpacity: clamped });
+      set({ editorBgImageOpacity: clamped });
+    },
+
     exportUiPreferencesJson(): string {
       const s = get();
       const payload: UiPreferencesPayload = {
@@ -1293,6 +1361,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         queryTimeoutMs: s.queryTimeoutMs,
         restoreWorkspaceOnStartup: s.restoreWorkspaceOnStartup,
         gridDateFormat: s.gridDateFormat,
+        editorBgColor: s.editorBgColor,
+        editorBgImage: s.editorBgImage,
+        editorBgImageOpacity: s.editorBgImageOpacity,
       };
       return JSON.stringify(payload, null, 2);
     },
@@ -1304,6 +1375,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         applyDocumentTheme(normalized.theme);
         applyDocumentFontScale(normalized.fontScale);
         applyDocumentEditorFontFamily(normalized.editorFontFamily);
+        applyDocumentEditorBgColor(normalized.editorBgColor);
+        applyDocumentEditorBgImage(normalized.editorBgImage, normalized.editorBgImageOpacity);
         saveUiPreferences(normalized);
         set({ ...normalized });
         return { ok: true };
@@ -1320,6 +1393,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       applyDocumentTheme(defaults.theme);
       applyDocumentFontScale(defaults.fontScale);
       applyDocumentEditorFontFamily(defaults.editorFontFamily);
+      applyDocumentEditorBgColor(defaults.editorBgColor);
+      applyDocumentEditorBgImage(defaults.editorBgImage, defaults.editorBgImageOpacity);
       saveUiPreferences(defaults);
       set({ ...defaults });
     },

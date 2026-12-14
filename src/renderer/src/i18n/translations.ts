@@ -86,6 +86,15 @@ export interface TranslationDictionary {
   queryTimeoutSection: string;
   queryTimeoutDesc: string;
   queryTimeoutNone: string;
+  editorBgSection: string;
+  editorBgDesc: string;
+  editorBgFollowTheme: string;
+  editorBgCustomLabel: string;
+  editorBgImagePickBtn: string;
+  editorBgImageRemoveBtn: string;
+  editorBgImageOpacityLabel: string;
+  editorBgImageTooLargeMsg: string;
+  editorBgImageReadErrorMsg: string;
   languageSection: string;
   languageDesc: string;
   fontSizeSection: string;
@@ -823,6 +832,15 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     queryTimeoutSection: 'Default Query Timeout',
     queryTimeoutDesc: 'Cancel queries that run longer than the selected duration.',
     queryTimeoutNone: 'No limit',
+    editorBgSection: 'Editor Background',
+    editorBgDesc: 'Override the SQL editor canvas background or follow your active studio theme.',
+    editorBgFollowTheme: 'Follow Theme',
+    editorBgCustomLabel: 'Custom',
+    editorBgImagePickBtn: 'Choose Image...',
+    editorBgImageRemoveBtn: 'Remove Image',
+    editorBgImageOpacityLabel: 'Image Opacity',
+    editorBgImageTooLargeMsg: 'Image is too large (max 1.5 MB).',
+    editorBgImageReadErrorMsg: 'Failed to read or save the selected image.',
     languageSection: 'Interface Language',
     languageDesc: 'Applies immediately across menus, toolbars, and dialogs.',
     fontSizeSection: 'Font Size',
@@ -1571,6 +1589,15 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     queryTimeoutSection: 'Timeout Kueri Bawaan',
     queryTimeoutDesc: 'Batalkan eksekusi kueri secara otomatis jika melebihi batas waktu ini.',
     queryTimeoutNone: 'Tanpa batas',
+    editorBgSection: 'Background SQL Editor',
+    editorBgDesc: 'Ubah warna latar belakang editor SQL atau ikuti tema studio yang aktif.',
+    editorBgFollowTheme: 'Ikuti Tema',
+    editorBgCustomLabel: 'Kustom',
+    editorBgImagePickBtn: 'Pilih Gambar...',
+    editorBgImageRemoveBtn: 'Hapus Gambar',
+    editorBgImageOpacityLabel: 'Transparansi Gambar',
+    editorBgImageTooLargeMsg: 'Ukuran gambar terlalu besar (maks 1.5 MB).',
+    editorBgImageReadErrorMsg: 'Gagal membaca atau menyimpan gambar yang dipilih.',
     languageSection: 'Bahasa Antarmuka',
     languageDesc: 'Langsung diterapkan ke seluruh menu, toolbar, dan dialog.',
     fontSizeSection: 'Ukuran Font',

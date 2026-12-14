@@ -415,10 +415,27 @@ export function App(): React.JSX.Element {
   if (!initialized) {
     return (
       <div
-        className="flex h-full items-center justify-center text-xs"
-        style={{ color: 'var(--text-muted)' }}
+        className="flex h-full w-full flex-col items-center justify-center gap-3.5 select-none"
+        style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
       >
-        Loading DBVolt...
+        <img
+          src="./icon.svg"
+          alt="DBVolt"
+          className="h-14 w-14 animate-pulse drop-shadow-lg"
+        />
+        <div className="text-[15px] font-semibold tracking-wide">DBVolt</div>
+        <div
+          className="h-1 w-36 overflow-hidden rounded-full"
+          style={{ backgroundColor: 'var(--border-hairline)' }}
+        >
+          <div
+            className="dbvolt-progress-fill h-full w-1/2 rounded-full"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+        </div>
+        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          {language === 'id' ? 'Memuat DBVolt Studio...' : 'Loading DBVolt Studio...'}
+        </div>
       </div>
     );
   }

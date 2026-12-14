@@ -394,10 +394,24 @@ select:focus-visible {
 }
 
 .cm-editor {
+  position: relative;
   height: 100%;
-  background-color: var(--bg-app) !important;
+  background-color: var(--bg-editor-custom, var(--bg-app)) !important;
   font-family: var(--font-editor-family, "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace) !important;
   font-size: var(--font-editor, 14px);
+}
+
+.cm-editor::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--bg-editor-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--bg-editor-image-opacity, 0.18);
 }
 
 .cm-editor .cm-scroller,
@@ -406,8 +420,13 @@ select:focus-visible {
   font-family: var(--font-editor-family, "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace) !important;
 }
 
+.cm-editor > .cm-scroller {
+  position: relative;
+  z-index: 1;
+}
+
 .cm-gutters {
-  background-color: var(--bg-app) !important;
+  background-color: var(--bg-editor-custom, var(--bg-app)) !important;
   border-right: none !important;
   padding-right: 6px;
   color: var(--text-muted) !important;
