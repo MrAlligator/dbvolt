@@ -1141,11 +1141,14 @@ function collectCrossDatabasesToLoad(
     availableMap.set(db.toLowerCase(), db);
   }
   const bundleLookup = buildBundleLookup(cfg.activeBundle, cfg.bundlesByDb);
+  const linkedServerSet = new Set(
+    (cfg.linkedServers ?? []).map((s) => s.name.toLowerCase())
+  );
   const toLoad = new Set<string>();
 
   const considerCandidate = (rawName: string, allowUnknownIfMultiPart: boolean): void => {
     const lower = rawName.toLowerCase();
-    if (bundleLookup.has(lower)) return;
+    if (bundleLookup.has(lower) || linkedServerSet.has(lower)) return;
     const known = availableMap.get(lower);
     if (known) {
       toLoad.add(known);
@@ -1154,9 +1157,9 @@ function collectCrossDatabasesToLoad(
     }
   };
 
-  if (token.dbQualifier) {
+  if (!token.serverQualifier && token.dbQualifier) {
     considerCandidate(token.dbQualifier, true);
-  } else if (token.qualifier) {
+  } else if (!token.serverQualifier && token.qualifier) {
     considerCandidate(token.qualifier, false);
   }
 
