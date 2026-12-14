@@ -343,4 +343,50 @@ describe('cross-database SQL autocomplete (e.g. SELECT * FROM asset_db.)', () =>
     ).state;
     expect(midState.doc.toString()).toBe('SELECT * FROM users');
   });
+
+  it('suggests Linked Servers, catalogs, schemas, and 4-part linked tables in SQL completion', () => {
+    const linkedEnv = {
+      dialect: 'mssql' as const,
+      linkedServers: [
+        {
+          name: 'MMMTRIAL',
+          product: 'SQL Server',
+          provider: 'MSOLEDBSQL',
+          dataSource: '10.0.0.2',
+          defaultCatalog: 'orion',
+        },
+      ],
+      linkedCatalogsByServer: {
+        MMMTRIAL: ['orion', 'master'],
+      },
+      linkedObjectsByCatalog: {
+        'MMMTRIAL::orion': [
+          { catalog: 'orion', schema: 'dbo', name: 'tbvRefInjectionMachine', kind: 'view' as const },
+          { catalog: 'orion', schema: 'dbo', name: 'users', kind: 'table' as const },
+        ],
+      },
+    };
+
+    // 1. Unqualified server name after FROM
+    const s1 = 'SELECT * FROM MMM';
+    const r1 = computeSqlCompletions(s1, s1.length, emeetingBundle, linkedEnv);
+    expect(r1.some((i) => i.label === 'MMMTRIAL' && i.detail === 'Linked Server')).toBe(true);
+
+    // 2. 1-dot: [MMMTRIAL]. -> catalogs
+    const s2 = 'SELECT * FROM [MMMTRIAL].';
+    const r2 = computeSqlCompletions(s2, s2.length, emeetingBundle, linkedEnv);
+    expect(r2.map((i) => i.label)).toEqual(['orion', 'master']);
+
+    // 3. 2-dot: [MMMTRIAL].[orion]. -> schemas & 1-step schema.table
+    const s3 = 'SELECT * FROM [MMMTRIAL].[orion].';
+    const r3 = computeSqlCompletions(s3, s3.length, emeetingBundle, linkedEnv);
+    expect(r3.some((i) => i.label === 'dbo' && i.type === 'schema')).toBe(true);
+    expect(r3.some((i) => i.label === 'dbo.tbvRefInjectionMachine')).toBe(true);
+
+    // 4. 3-dot (4-part): [MMMTRIAL].[orion].[dbo].tbv -> table with auto-alias
+    const s4 = 'SELECT * FROM [MMMTRIAL].[orion].[dbo].tbv';
+    const r4 = computeSqlCompletions(s4, s4.length, emeetingBundle, linkedEnv);
+    expect(r4[0]?.label).toBe('tbvRefInjectionMachine');
+    expect(r4[0]?.apply).toBe('tbvRefInjectionMachine rim');
+  });
 });

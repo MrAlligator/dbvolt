@@ -14,6 +14,11 @@ import {
 } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
+  LINKED_DEFAULT_CATALOG_SENTINEL,
+  type LinkedObjectSummary,
+  type LinkedServerInfo,
+} from '../../../shared/linked-servers';
+import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
 } from '../../../shared/sql-statements';
@@ -36,16 +41,23 @@ export interface SqlCompletionEnvironment {
   availableDatabases?: string[];
   bundlesByDb?: Record<string, DatabaseSchemaBundle>;
   autoAlias?: boolean;
+  linkedServers?: LinkedServerInfo[];
+  linkedCatalogsByServer?: Record<string, string[]>;
+  linkedObjectsByCatalog?: Record<string, LinkedObjectSummary[]>;
 }
 
 export interface SmartSqlCompletionConfig extends SqlCompletionEnvironment {
   activeBundle: DatabaseSchemaBundle | null;
   ensureDatabases?: () => Promise<string[]>;
   ensureDatabaseBundle?: (database: string) => Promise<DatabaseSchemaBundle | null>;
+  ensureLinkedServers?: () => Promise<LinkedServerInfo[]>;
+  ensureLinkedCatalogs?: (serverName: string) => Promise<string[]>;
+  ensureLinkedObjects?: (serverName: string, catalog: string) => Promise<LinkedObjectSummary[]>;
 }
 
 export interface ExtractedCompletionToken {
   from: number;
+  serverQualifier?: string | null;
   dbQualifier: string | null;
   schemaQualifier: string | null;
   qualifier: string | null;
@@ -521,6 +533,12 @@ function scoreMatch(candidateLower: string, queryLower: string, baseBoost: numbe
   return null;
 }
 
+const THREE_DOT_EXPLICIT_RE = new RegExp(
+  `(${IDENT_SEGMENT})\\.(${IDENT_SEGMENT})\\.(${IDENT_SEGMENT})\\.([A-Za-z0-9_$]*)$`
+);
+const THREE_DOT_EMPTY_SCHEMA_RE = new RegExp(
+  `(${IDENT_SEGMENT})\\.(${IDENT_SEGMENT})\\.\\.([A-Za-z0-9_$]*)$`
+);
 const TWO_DOT_EXPLICIT_RE = new RegExp(
   `(${IDENT_SEGMENT})\\.(${IDENT_SEGMENT})\\.([A-Za-z0-9_$]*)$`
 );
@@ -535,11 +553,40 @@ export function extractCompletionToken(
 ): ExtractedCompletionToken | null {
   const before = sql.slice(0, cursorPos);
 
+  const threeDotMatch = THREE_DOT_EXPLICIT_RE.exec(before);
+  if (threeDotMatch) {
+    const word = threeDotMatch[4];
+    return {
+      from: cursorPos - word.length,
+      serverQualifier: stripIdentQuotes(threeDotMatch[1]),
+      dbQualifier: stripIdentQuotes(threeDotMatch[2]),
+      schemaQualifier: stripIdentQuotes(threeDotMatch[3]),
+      qualifier: null,
+      word,
+      beforeTokenIdx: cursorPos - threeDotMatch[0].length,
+    };
+  }
+
+  const threeDotEmptySchemaMatch = THREE_DOT_EMPTY_SCHEMA_RE.exec(before);
+  if (threeDotEmptySchemaMatch) {
+    const word = threeDotEmptySchemaMatch[3];
+    return {
+      from: cursorPos - word.length,
+      serverQualifier: stripIdentQuotes(threeDotEmptySchemaMatch[1]),
+      dbQualifier: stripIdentQuotes(threeDotEmptySchemaMatch[2]),
+      schemaQualifier: '',
+      qualifier: null,
+      word,
+      beforeTokenIdx: cursorPos - threeDotEmptySchemaMatch[0].length,
+    };
+  }
+
   const twoDotMatch = TWO_DOT_EXPLICIT_RE.exec(before);
   if (twoDotMatch) {
     const word = twoDotMatch[3];
     return {
       from: cursorPos - word.length,
+      serverQualifier: null,
       dbQualifier: stripIdentQuotes(twoDotMatch[1]),
       schemaQualifier: stripIdentQuotes(twoDotMatch[2]),
       qualifier: null,
@@ -632,8 +679,117 @@ export function computeSqlCompletions(
     };
   };
 
-  // 1. Cross-database 2-dot reference: db.schema.<word> or SQL Server db..<word>
+  const linkedServerLookup = new Map<string, LinkedServerInfo>();
+  for (const srv of env?.linkedServers ?? []) {
+    linkedServerLookup.set(srv.name.toLowerCase(), srv);
+  }
+  const findLinkedObjects = (serverName: string, catalogName: string): LinkedObjectSummary[] => {
+    const map = env?.linkedObjectsByCatalog;
+    if (!map) return [];
+    const exact = `${serverName}::${catalogName}`.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === exact) return v;
+    }
+    return [];
+  };
+  const findLinkedCatalogs = (serverName: string): string[] => {
+    const map = env?.linkedCatalogsByServer;
+    if (!map) return [];
+    const target = serverName.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === target) return v;
+    }
+    return [];
+  };
+
+  // 0. 4-part Linked Server reference: server.db.schema.<word> or server.db..<word>
+  if (
+    token.serverQualifier &&
+    token.dbQualifier !== null &&
+    token.schemaQualifier !== null
+  ) {
+    const linkedSrv = linkedServerLookup.get(token.serverQualifier.toLowerCase());
+    if (!linkedSrv) return [];
+    const objs = findLinkedObjects(
+      linkedSrv.name,
+      token.dbQualifier || LINKED_DEFAULT_CATALOG_SENTINEL
+    );
+    const targetSchemaLower =
+      token.schemaQualifier === '' ? 'dbo' : token.schemaQualifier.toLowerCase();
+
+    for (let idx = 0; idx < objs.length; idx++) {
+      const obj = objs[idx];
+      if (obj.schema && obj.schema.toLowerCase() !== targetSchemaLower) continue;
+      const score = scoreMatch(obj.name.toLowerCase(), queryLower, 90);
+      if (score !== null) {
+        const fakeBundleObj: SchemaBundleObject = {
+          schema: obj.schema || 'dbo',
+          name: obj.name,
+          kind: obj.kind,
+          columns: [],
+        };
+        items.push(
+          buildObjectItem(
+            obj.name,
+            fakeBundleObj,
+            `${linkedSrv.name}.${token.dbQualifier}.${obj.schema || 'dbo'} · ${obj.kind}`,
+            queryLower ? score : 96 - idx * 0.001
+          )
+        );
+      }
+    }
+    return items.sort((a, b) => b.boost - a.boost);
+  }
+
+  // 1. Cross-database 2-dot reference: db.schema.<word>, SQL Server db..<word>, OR LinkedServer.db.<word>
   if (token.dbQualifier !== null && token.schemaQualifier !== null) {
+    const linkedSrv = linkedServerLookup.get(token.dbQualifier.toLowerCase());
+    if (linkedSrv) {
+      const catalogName = token.schemaQualifier || LINKED_DEFAULT_CATALOG_SENTINEL;
+      const objs = findLinkedObjects(linkedSrv.name, catalogName);
+      const seenSchemas = new Set<string>();
+      for (let idx = 0; idx < objs.length; idx++) {
+        const obj = objs[idx];
+        const schemaName = obj.schema || 'dbo';
+        seenSchemas.add(schemaName);
+
+        const qualifiedLabel = `${schemaName}.${obj.name}`;
+        const score =
+          scoreMatch(obj.name.toLowerCase(), queryLower, 88) ??
+          scoreMatch(qualifiedLabel.toLowerCase(), queryLower, 85);
+        if (score !== null) {
+          const fakeBundleObj: SchemaBundleObject = {
+            schema: schemaName,
+            name: obj.name,
+            kind: obj.kind,
+            columns: [],
+          };
+          items.push(
+            buildObjectItem(
+              qualifiedLabel,
+              fakeBundleObj,
+              `${linkedSrv.name}.${catalogName === LINKED_DEFAULT_CATALOG_SENTINEL ? 'default' : catalogName}.${schemaName} · ${obj.kind}`,
+              queryLower ? score : 94 - idx * 0.001
+            )
+          );
+        }
+      }
+      let schIdx = 0;
+      for (const schemaName of seenSchemas) {
+        const score = scoreMatch(schemaName.toLowerCase(), queryLower, 82);
+        if (score !== null) {
+          items.push({
+            label: schemaName,
+            type: 'schema',
+            detail: `${linkedSrv.name}.${catalogName} · schema`,
+            boost: queryLower ? score : 84 - schIdx * 0.001,
+          });
+        }
+        schIdx++;
+      }
+      return items.sort((a, b) => b.boost - a.boost);
+    }
+
     const targetBundle = bundleLookup.get(token.dbQualifier.toLowerCase());
     if (!targetBundle) return [];
 
@@ -778,6 +934,48 @@ export function computeSqlCompletions(
       return items.sort((a, b) => b.boost - a.boost);
     }
 
+    // 2d. Check Linked Server prefix (e.g. SELECT * FROM [MMMTRIAL]. or MMMTRIAL.)
+    const linkedSrv = linkedServerLookup.get(qualLower);
+    if (linkedSrv) {
+      const catalogs = findLinkedCatalogs(linkedSrv.name);
+      const nonDefaultCatalogs = catalogs.filter((c) => c !== LINKED_DEFAULT_CATALOG_SENTINEL);
+      if (nonDefaultCatalogs.length > 0) {
+        nonDefaultCatalogs.forEach((cat, idx) => {
+          const score = scoreMatch(cat.toLowerCase(), queryLower, 86);
+          if (score !== null) {
+            items.push({
+              label: cat,
+              type: 'database',
+              detail: `${linkedSrv.name} · catalog`,
+              boost: queryLower ? score : 92 - idx * 0.001,
+            });
+          }
+        });
+      } else {
+        const objs = findLinkedObjects(linkedSrv.name, LINKED_DEFAULT_CATALOG_SENTINEL);
+        objs.forEach((obj, idx) => {
+          const score = scoreMatch(obj.name.toLowerCase(), queryLower, 88);
+          if (score !== null) {
+            const fakeBundleObj: SchemaBundleObject = {
+              schema: obj.schema || 'dbo',
+              name: obj.name,
+              kind: obj.kind,
+              columns: [],
+            };
+            items.push(
+              buildObjectItem(
+                obj.schema ? `${obj.schema}.${obj.name}` : obj.name,
+                fakeBundleObj,
+                `${linkedSrv.name} · ${obj.kind}`,
+                queryLower ? score : 94 - idx * 0.001
+              )
+            );
+          }
+        });
+      }
+      return items.sort((a, b) => b.boost - a.boost);
+    }
+
     return [];
   }
 
@@ -879,6 +1077,21 @@ export function computeSqlCompletions(
     }
   }
 
+  // Linked Servers on the active connection (e.g. typing "SELECT * FROM MMM" -> "MMMTRIAL")
+  if (env?.linkedServers && env.linkedServers.length > 0) {
+    for (const srv of env.linkedServers) {
+      const srvScore = scoreMatch(srv.name.toLowerCase(), queryLower, isTableSlot ? 83 : 58);
+      if (srvScore !== null) {
+        items.push({
+          label: srv.name,
+          type: 'database',
+          detail: 'Linked Server',
+          boost: srvScore,
+        });
+      }
+    }
+  }
+
   // Core SQL Keywords (prefix match only so random built-ins like SUSER_SID don't pollute table searches)
   for (const kw of CORE_SQL_KEYWORDS) {
     if (kw.toLowerCase().startsWith(queryLower)) {
@@ -973,13 +1186,95 @@ export function createSmartSqlCompletionSource(
     }
 
     const hasDotQualifier =
-      token.dbQualifier !== null || token.qualifier !== null;
+      Boolean(token.serverQualifier) ||
+      token.dbQualifier !== null ||
+      token.qualifier !== null;
 
     if (!hasDotQualifier && token.word.length === 0 && !context.explicit) {
       return null;
     }
 
     let cfg = normalizeCompletionConfig(getConfig());
+
+    if (
+      (!cfg.linkedServers || cfg.linkedServers.length === 0) &&
+      cfg.ensureLinkedServers &&
+      (hasDotQualifier || token.word.length >= 2)
+    ) {
+      const servers = await cfg.ensureLinkedServers().catch(() => [] as LinkedServerInfo[]);
+      if (context.aborted) {
+        return null;
+      }
+      cfg = {
+        ...normalizeCompletionConfig(getConfig()),
+        linkedServers: servers,
+      };
+    }
+
+    const linkedList = cfg.linkedServers ?? [];
+    const findLinkedServer = (name: string | null | undefined): LinkedServerInfo | undefined =>
+      name ? linkedList.find((s) => s.name.toLowerCase() === name.toLowerCase()) : undefined;
+
+    if (token.serverQualifier) {
+      const srv = findLinkedServer(token.serverQualifier);
+      if (srv && cfg.ensureLinkedObjects) {
+        const catalog = token.dbQualifier || LINKED_DEFAULT_CATALOG_SENTINEL;
+        const loadedObjs = await cfg.ensureLinkedObjects(srv.name, catalog).catch(() => []);
+        if (context.aborted) return null;
+        const refreshed = normalizeCompletionConfig(getConfig());
+        cfg = {
+          ...refreshed,
+          linkedObjectsByCatalog: {
+            ...(refreshed.linkedObjectsByCatalog ?? {}),
+            [`${srv.name}::${catalog}`]: loadedObjs,
+          },
+        };
+      }
+    } else if (token.dbQualifier !== null && token.schemaQualifier !== null) {
+      const srv = findLinkedServer(token.dbQualifier);
+      if (srv && cfg.ensureLinkedObjects) {
+        const catalog = token.schemaQualifier || LINKED_DEFAULT_CATALOG_SENTINEL;
+        const loadedObjs = await cfg.ensureLinkedObjects(srv.name, catalog).catch(() => []);
+        if (context.aborted) return null;
+        const refreshed = normalizeCompletionConfig(getConfig());
+        cfg = {
+          ...refreshed,
+          linkedObjectsByCatalog: {
+            ...(refreshed.linkedObjectsByCatalog ?? {}),
+            [`${srv.name}::${catalog}`]: loadedObjs,
+          },
+        };
+      }
+    } else if (token.qualifier !== null) {
+      const srv = findLinkedServer(token.qualifier);
+      if (srv) {
+        if (cfg.dialect === 'mssql' && cfg.ensureLinkedCatalogs) {
+          const cats = await cfg.ensureLinkedCatalogs(srv.name).catch(() => []);
+          if (context.aborted) return null;
+          const refreshed = normalizeCompletionConfig(getConfig());
+          cfg = {
+            ...refreshed,
+            linkedCatalogsByServer: {
+              ...(refreshed.linkedCatalogsByServer ?? {}),
+              [srv.name]: cats,
+            },
+          };
+        } else if (cfg.ensureLinkedObjects) {
+          const objs = await cfg
+            .ensureLinkedObjects(srv.name, LINKED_DEFAULT_CATALOG_SENTINEL)
+            .catch(() => []);
+          if (context.aborted) return null;
+          const refreshed = normalizeCompletionConfig(getConfig());
+          cfg = {
+            ...refreshed,
+            linkedObjectsByCatalog: {
+              ...(refreshed.linkedObjectsByCatalog ?? {}),
+              [`${srv.name}::${LINKED_DEFAULT_CATALOG_SENTINEL}`]: objs,
+            },
+          };
+        }
+      }
+    }
 
     if (
       hasDotQualifier &&

@@ -24,10 +24,8 @@ import {
   type ExplorerSearchOptions,
 } from '../utils/explorer-search';
 import type { KeyboardTreeNodeDescriptor } from '../utils/explorer-tree-model';
+import { useWorkspaceStore } from '../store/workspace-store';
 import {
-  fetchLinkedCatalogs,
-  fetchLinkedObjects,
-  fetchLinkedServers,
   testLinkedServerReachability,
 } from '../utils/linked-servers-client';
 import {
@@ -94,17 +92,39 @@ export function LinkedServersTreeSection({
   const isGroupOpen = Boolean(expanded[groupKey]);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [servers, setServers] = useState<LinkedServerInfo[] | null>(null);
+  const servers = useWorkspaceStore((s) => s.linkedServersByConn[conn.id] ?? null);
+  const linkedCatalogsByKey = useWorkspaceStore((s) => s.linkedCatalogsByKey);
+  const linkedObjectsByKey = useWorkspaceStore((s) => s.linkedObjectsByKey);
+  const storeLoadLinkedServers = useWorkspaceStore((s) => s.loadLinkedServers);
+  const storeLoadLinkedCatalogs = useWorkspaceStore((s) => s.loadLinkedCatalogs);
+  const storeLoadLinkedObjects = useWorkspaceStore((s) => s.loadLinkedObjects);
+
   const [loadingServers, setLoadingServers] = useState(false);
-
-  const [catalogsByServer, setCatalogsByServer] = useState<Record<string, string[]>>({});
   const [loadingCatalogs, setLoadingCatalogs] = useState<Record<string, boolean>>({});
-
-  const [objectsByCatalog, setObjectsByCatalog] = useState<Record<string, LinkedObjectSummary[]>>(
-    {}
-  );
   const [loadingObjects, setLoadingObjects] = useState<Record<string, boolean>>({});
   const [errorByKey, setErrorByKey] = useState<Record<string, string>>({});
+
+  const catalogsByServer = React.useMemo(() => {
+    const out: Record<string, string[]> = {};
+    const prefix = `${conn.id}::`;
+    for (const [k, v] of Object.entries(linkedCatalogsByKey)) {
+      if (k.startsWith(prefix)) {
+        out[k.slice(prefix.length)] = v;
+      }
+    }
+    return out;
+  }, [conn.id, linkedCatalogsByKey]);
+
+  const objectsByCatalog = React.useMemo(() => {
+    const out: Record<string, LinkedObjectSummary[]> = {};
+    const prefix = `${conn.id}::`;
+    for (const [k, v] of Object.entries(linkedObjectsByKey)) {
+      if (k.startsWith(prefix)) {
+        out[k.slice(prefix.length)] = v;
+      }
+    }
+    return out;
+  }, [conn.id, linkedObjectsByKey]);
 
   const loadServers = useCallback(
     async (force = false) => {
@@ -113,27 +133,19 @@ export function LinkedServersTreeSection({
       setLoadingServers(true);
       setErrorByKey((prev) => ({ ...prev, [groupKey]: '' }));
       try {
-        const list = await fetchLinkedServers(
-          window.dbvolt,
-          conn.id,
-          conn.dialect,
-          defaultDatabase
-        );
-        setServers(list);
+        await storeLoadLinkedServers(conn.id, defaultDatabase, force);
       } catch (err) {
         if (force) {
           setErrorByKey((prev) => ({
             ...prev,
             [groupKey]: err instanceof Error ? err.message : String(err),
           }));
-        } else {
-          setServers([]);
         }
       } finally {
         setLoadingServers(false);
       }
     },
-    [conn.dialect, conn.id, defaultDatabase, groupKey, isDisconnected, servers]
+    [conn.id, defaultDatabase, groupKey, isDisconnected, servers, storeLoadLinkedServers]
   );
 
   // Lazy-load linked servers only when the Linked Servers folder is expanded (avoids transient DB session spikes on cold boot)
@@ -142,15 +154,6 @@ export function LinkedServersTreeSection({
       void loadServers(false);
     }
   }, [isConnectedLoaded, isDisconnected, isGroupOpen, loadServers, loadingServers, servers]);
-
-  // Clear cached linked servers if user explicitly disconnects
-  useEffect(() => {
-    if (isDisconnected) {
-      setServers(null);
-      setCatalogsByServer({});
-      setObjectsByCatalog({});
-    }
-  }, [isDisconnected]);
 
   const loadServerChildren = async (serverName: string, force = false): Promise<void> => {
     if (isDisconnected || !window.dbvolt) return;
@@ -162,15 +165,13 @@ export function LinkedServersTreeSection({
       setLoadingObjects((prev) => ({ ...prev, [directKey]: true }));
       setErrorByKey((prev) => ({ ...prev, [directKey]: '' }));
       try {
-        const objs = await fetchLinkedObjects(
-          window.dbvolt,
+        await storeLoadLinkedObjects(
           conn.id,
-          conn.dialect,
           defaultDatabase,
           serverName,
-          LINKED_DEFAULT_CATALOG_SENTINEL
+          LINKED_DEFAULT_CATALOG_SENTINEL,
+          force
         );
-        setObjectsByCatalog((prev) => ({ ...prev, [directKey]: objs }));
       } catch (err) {
         setErrorByKey((prev) => ({
           ...prev,
@@ -186,14 +187,7 @@ export function LinkedServersTreeSection({
     setLoadingCatalogs((prev) => ({ ...prev, [serverName]: true }));
     setErrorByKey((prev) => ({ ...prev, [serverName]: '' }));
     try {
-      const cats = await fetchLinkedCatalogs(
-        window.dbvolt,
-        conn.id,
-        conn.dialect,
-        defaultDatabase,
-        serverName
-      );
-      setCatalogsByServer((prev) => ({ ...prev, [serverName]: cats }));
+      await storeLoadLinkedCatalogs(conn.id, defaultDatabase, serverName, force);
     } catch (err) {
       setErrorByKey((prev) => ({
         ...prev,
@@ -215,15 +209,7 @@ export function LinkedServersTreeSection({
     setLoadingObjects((prev) => ({ ...prev, [catKey]: true }));
     setErrorByKey((prev) => ({ ...prev, [catKey]: '' }));
     try {
-      const objs = await fetchLinkedObjects(
-        window.dbvolt,
-        conn.id,
-        conn.dialect,
-        defaultDatabase,
-        serverName,
-        catalog
-      );
-      setObjectsByCatalog((prev) => ({ ...prev, [catKey]: objs }));
+      await storeLoadLinkedObjects(conn.id, defaultDatabase, serverName, catalog, force);
     } catch (err) {
       setErrorByKey((prev) => ({
         ...prev,
@@ -494,11 +480,6 @@ export function LinkedServersTreeSection({
                           : undefined,
                       onRefresh: () => void loadServerChildren(srv.name, true),
                       onAfterDrop: () => {
-                        setCatalogsByServer((prev) => {
-                          const next = { ...prev };
-                          delete next[srv.name];
-                          return next;
-                        });
                         void loadServers(true);
                       },
                     });

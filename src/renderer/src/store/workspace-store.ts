@@ -1,5 +1,14 @@
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import type {
+  LinkedObjectSummary,
+  LinkedServerInfo,
+} from '../../../shared/linked-servers';
+import {
+  fetchLinkedCatalogs,
+  fetchLinkedObjects,
+  fetchLinkedServers,
+} from '../utils/linked-servers-client';
 import type { DiagnosticKind } from '../../../shared/db-diagnostics';
 import {
   normalizeExplainResult,
@@ -303,6 +312,9 @@ export interface WorkspaceState {
   columnsByTable: Record<string, ColumnMeta[]>;
   schemaBundles: Record<string, DatabaseSchemaBundle>;
   schemaBundleLoading: Record<string, boolean>;
+  linkedServersByConn: Record<string, LinkedServerInfo[]>;
+  linkedCatalogsByKey: Record<string, string[]>;
+  linkedObjectsByKey: Record<string, LinkedObjectSummary[]>;
   explorerLoading: Record<string, boolean>;
   explorerErrors: Record<string, string>;
   disconnectedConnectionIds: Record<string, boolean>;
@@ -428,6 +440,24 @@ export interface WorkspaceState {
     force?: boolean,
     opts?: { throwOnError?: boolean }
   ): Promise<DatabaseSchemaBundle | null>;
+  loadLinkedServers(
+    connectionId: string,
+    database: string,
+    force?: boolean
+  ): Promise<LinkedServerInfo[]>;
+  loadLinkedCatalogs(
+    connectionId: string,
+    database: string,
+    serverName: string,
+    force?: boolean
+  ): Promise<string[]>;
+  loadLinkedObjects(
+    connectionId: string,
+    database: string,
+    serverName: string,
+    catalog: string,
+    force?: boolean
+  ): Promise<LinkedObjectSummary[]>;
 
   openNewTab(
     init?: Partial<
@@ -866,6 +896,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   const inFlightSchemaBundles = new Map<string, Promise<DatabaseSchemaBundle | null>>();
   const inFlightDatabases = new Map<string, Promise<string[]>>();
+  const inFlightLinkedServers = new Map<string, Promise<LinkedServerInfo[]>>();
+  const inFlightLinkedCatalogs = new Map<string, Promise<string[]>>();
+  const inFlightLinkedObjects = new Map<string, Promise<LinkedObjectSummary[]>>();
 
   const closedModalsState = () => ({
     settingsOpen: false,
@@ -990,6 +1023,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     columnsByTable: {},
     schemaBundles: {},
     schemaBundleLoading: {},
+    linkedServersByConn: {},
+    linkedCatalogsByKey: {},
+    linkedObjectsByKey: {},
     explorerLoading: {},
     explorerErrors: {},
     disconnectedConnectionIds: {},
@@ -1358,6 +1394,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           objectsBySchema: isEditingExisting ? filterMap(state.objectsBySchema) : state.objectsBySchema,
           columnsByTable: isEditingExisting ? filterMap(state.columnsByTable) : state.columnsByTable,
           schemaBundles: isEditingExisting ? filterMap(state.schemaBundles) : state.schemaBundles,
+          linkedCatalogsByKey: isEditingExisting
+            ? filterMap(state.linkedCatalogsByKey)
+            : state.linkedCatalogsByKey,
+          linkedObjectsByKey: isEditingExisting
+            ? filterMap(state.linkedObjectsByKey)
+            : state.linkedObjectsByKey,
           tabs: state.tabs.map((t) => {
             if (t.connectionId === null) {
               return { ...t, connectionId: saved.id, database: saved.database };
@@ -1456,6 +1498,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         const nextDbs = { ...state.databasesByConn };
         delete nextDbs[id];
 
+        const nextLinkedServers = { ...state.linkedServersByConn };
+        delete nextLinkedServers[id];
+
         const nextErrors = { ...state.explorerErrors };
         delete nextErrors[`db:${id}`];
         invalidateObjectViewCache(id);
@@ -1467,6 +1512,9 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           objectsBySchema: filterPrefix(state.objectsBySchema),
           columnsByTable: filterPrefix(state.columnsByTable),
           schemaBundles: filterPrefix(state.schemaBundles),
+          linkedServersByConn: nextLinkedServers,
+          linkedCatalogsByKey: filterPrefix(state.linkedCatalogsByKey),
+          linkedObjectsByKey: filterPrefix(state.linkedObjectsByKey),
           explorerErrors: nextErrors,
           tabs: state.tabs.map((t) =>
             t.connectionId === id ? { ...t, hasOpenTransaction: false } : t
@@ -1695,6 +1743,114 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       })();
 
       inFlightSchemaBundles.set(cacheKey, promise);
+      return promise;
+    },
+
+    async loadLinkedServers(
+      connectionId: string,
+      database: string,
+      force = false
+    ): Promise<LinkedServerInfo[]> {
+      const cached = get().linkedServersByConn[connectionId];
+      if (cached && !force) return cached;
+      if (!force) {
+        const inFlight = inFlightLinkedServers.get(connectionId);
+        if (inFlight) return inFlight;
+      }
+      const conn = get().connections.find((c) => c.id === connectionId);
+      if (!conn || get().disconnectedConnectionIds[connectionId]) return [];
+
+      const promise = (async (): Promise<LinkedServerInfo[]> => {
+        try {
+          const list = await fetchLinkedServers(getApi(), connectionId, conn.dialect, database);
+          set((s) => ({
+            linkedServersByConn: { ...s.linkedServersByConn, [connectionId]: list },
+          }));
+          return list;
+        } catch (err) {
+          if (force) throw err;
+          return [];
+        } finally {
+          inFlightLinkedServers.delete(connectionId);
+        }
+      })();
+      inFlightLinkedServers.set(connectionId, promise);
+      return promise;
+    },
+
+    async loadLinkedCatalogs(
+      connectionId: string,
+      database: string,
+      serverName: string,
+      force = false
+    ): Promise<string[]> {
+      const cacheKey = `${connectionId}::${serverName}`;
+      const cached = get().linkedCatalogsByKey[cacheKey];
+      if (cached && !force) return cached;
+      if (!force) {
+        const inFlight = inFlightLinkedCatalogs.get(cacheKey);
+        if (inFlight) return inFlight;
+      }
+      const conn = get().connections.find((c) => c.id === connectionId);
+      if (!conn || get().disconnectedConnectionIds[connectionId]) return [];
+
+      const promise = (async (): Promise<string[]> => {
+        try {
+          const list = await fetchLinkedCatalogs(
+            getApi(),
+            connectionId,
+            conn.dialect,
+            database,
+            serverName
+          );
+          set((s) => ({
+            linkedCatalogsByKey: { ...s.linkedCatalogsByKey, [cacheKey]: list },
+          }));
+          return list;
+        } finally {
+          inFlightLinkedCatalogs.delete(cacheKey);
+        }
+      })();
+      inFlightLinkedCatalogs.set(cacheKey, promise);
+      return promise;
+    },
+
+    async loadLinkedObjects(
+      connectionId: string,
+      database: string,
+      serverName: string,
+      catalog: string,
+      force = false
+    ): Promise<LinkedObjectSummary[]> {
+      const cacheKey = `${connectionId}::${serverName}::${catalog}`;
+      const cached = get().linkedObjectsByKey[cacheKey];
+      if (cached && !force) return cached;
+      if (!force) {
+        const inFlight = inFlightLinkedObjects.get(cacheKey);
+        if (inFlight) return inFlight;
+      }
+      const conn = get().connections.find((c) => c.id === connectionId);
+      if (!conn || get().disconnectedConnectionIds[connectionId]) return [];
+
+      const promise = (async (): Promise<LinkedObjectSummary[]> => {
+        try {
+          const list = await fetchLinkedObjects(
+            getApi(),
+            connectionId,
+            conn.dialect,
+            database,
+            serverName,
+            catalog
+          );
+          set((s) => ({
+            linkedObjectsByKey: { ...s.linkedObjectsByKey, [cacheKey]: list },
+          }));
+          return list;
+        } finally {
+          inFlightLinkedObjects.delete(cacheKey);
+        }
+      })();
+      inFlightLinkedObjects.set(cacheKey, promise);
       return promise;
     },
 

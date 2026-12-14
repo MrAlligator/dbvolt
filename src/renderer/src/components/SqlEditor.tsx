@@ -906,20 +906,54 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
                 }
               }
 
+              const linkedCatalogsByServer: Record<string, string[]> = {};
+              for (const [key, cats] of Object.entries(state.linkedCatalogsByKey)) {
+                if (key.startsWith(connPrefix)) {
+                  linkedCatalogsByServer[key.slice(connPrefix.length)] = cats;
+                }
+              }
+
+              const linkedObjectsByCatalog: Record<string, typeof state.linkedObjectsByKey[string]> = {};
+              for (const [key, objs] of Object.entries(state.linkedObjectsByKey)) {
+                if (key.startsWith(connPrefix)) {
+                  linkedObjectsByCatalog[key.slice(connPrefix.length)] = objs;
+                }
+              }
+
+              const isDisconnected = Boolean(state.disconnectedConnectionIds[conn.id]);
+
               return {
                 activeBundle: currentKey ? state.schemaBundles[currentKey] ?? null : null,
                 dialect: conn.dialect,
                 availableDatabases: state.databasesByConn[conn.id] ?? [],
                 bundlesByDb,
                 autoAlias: state.autoAliasTables,
+                linkedServers: state.linkedServersByConn[conn.id] ?? [],
+                linkedCatalogsByServer,
+                linkedObjectsByCatalog,
                 ensureDatabases:
-                  conn.dialect === 'sqlite' || state.disconnectedConnectionIds[conn.id]
+                  conn.dialect === 'sqlite' || isDisconnected
                     ? undefined
                     : () => getWorkspaceStore().getState().loadDatabases(conn.id),
-                ensureDatabaseBundle: state.disconnectedConnectionIds[conn.id]
+                ensureDatabaseBundle: isDisconnected
                   ? undefined
                   : (targetDb: string) =>
                       getWorkspaceStore().getState().loadSchemaBundle(conn.id, targetDb),
+                ensureLinkedServers: isDisconnected
+                  ? undefined
+                  : () => getWorkspaceStore().getState().loadLinkedServers(conn.id, currentDb),
+                ensureLinkedCatalogs: isDisconnected
+                  ? undefined
+                  : (serverName: string) =>
+                      getWorkspaceStore()
+                        .getState()
+                        .loadLinkedCatalogs(conn.id, currentDb, serverName),
+                ensureLinkedObjects: isDisconnected
+                  ? undefined
+                  : (serverName: string, catalog: string) =>
+                      getWorkspaceStore()
+                        .getState()
+                        .loadLinkedObjects(conn.id, currentDb, serverName, catalog),
               };
             }),
           ],
