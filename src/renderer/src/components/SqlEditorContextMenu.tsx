@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookmarkPlus,
@@ -75,8 +75,12 @@ export function SqlEditorContextMenu({
   onSaveToVault,
 }: SqlEditorContextMenuProps): React.JSX.Element | null {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const subTriggerRef = useRef<HTMLDivElement | null>(null);
+  const subMenuRef = useRef<HTMLDivElement | null>(null);
   const [codeSubOpen, setCodeSubOpen] = useState(false);
   const [hoveredTarget, setHoveredTarget] = useState<SqlCodeTarget>('laravel');
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: x, top: y });
+  const [subPos, setSubPos] = useState<{ left: number; top: number }>({ left: x, top: y });
 
   useEffect(() => {
     if (!open) {
@@ -85,7 +89,10 @@ export function SqlEditorContextMenu({
     }
     setHoveredTarget('laravel');
     const onDown = (e: MouseEvent): void => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inMain = Boolean(menuRef.current?.contains(target));
+      const inSub = Boolean(subMenuRef.current?.contains(target));
+      if (!inMain && !inSub) {
         onClose();
       }
     };
@@ -105,6 +112,34 @@ export function SqlEditorContextMenu({
     };
   }, [open, onClose]);
 
+  const menuWidth = 264;
+  const subWidth = 278;
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    setMenuPos({
+      left: Math.max(8, Math.min(x, maxLeft)),
+      top: Math.max(8, Math.min(y, maxTop)),
+    });
+  }, [open, x, y]);
+
+  useLayoutEffect(() => {
+    if (!open || !codeSubOpen || !subTriggerRef.current || !subMenuRef.current) return;
+    const triggerRect = subTriggerRef.current.getBoundingClientRect();
+    const subRect = subMenuRef.current.getBoundingClientRect();
+    const opensLeft = triggerRect.right + 4 + subRect.width > window.innerWidth - 8;
+    const rawLeft = opensLeft ? triggerRect.left - subRect.width - 4 : triggerRect.right + 4;
+    const maxLeft = Math.max(8, window.innerWidth - subRect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - subRect.height - 8);
+    setSubPos({
+      left: Math.max(8, Math.min(rawLeft, maxLeft)),
+      top: Math.max(8, Math.min(triggerRect.top, maxTop)),
+    });
+  }, [open, codeSubOpen, menuPos, hoveredTarget]);
+
   const hasTargetSql = targetSql.trim().length > 0;
   const canCountRows = useMemo(
     () => /^\s*(?:--[^\r\n]*\r?\n|\s|\/\*[\s\S]*?\*\/)*(?:SELECT|WITH)\b/i.test(targetSql),
@@ -119,14 +154,6 @@ export function SqlEditorContextMenu({
   if (!open || typeof document === 'undefined') {
     return null;
   }
-
-  const menuWidth = 264;
-  const estMenuHeight = 398;
-  const subWidth = 278;
-
-  const clampedX = Math.max(8, Math.min(x, window.innerWidth - menuWidth - 10));
-  const clampedY = Math.max(8, Math.min(y, window.innerHeight - estMenuHeight - 10));
-  const subOpensLeft = clampedX + menuWidth + subWidth > window.innerWidth - 10;
 
   const codeOptions: Array<{ id: SqlCodeTarget; label: string; badge: string }> = [
     { id: 'laravel', label: t.editorCtxCodeLaravel, badge: 'PHP' },
@@ -152,10 +179,10 @@ export function SqlEditorContextMenu({
       role="menu"
       aria-label="SQL Editor Context Menu"
       onContextMenu={(e) => e.preventDefault()}
-      className="dbvolt-pane-enter fixed z-[110] rounded-xl p-1.5 shadow-2xl select-none"
+      className="dbvolt-pane-enter fixed z-[110] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl p-1.5 shadow-2xl select-none"
       style={{
-        left: `${clampedX}px`,
-        top: `${clampedY}px`,
+        left: `${menuPos.left}px`,
+        top: `${menuPos.top}px`,
         width: `${menuWidth}px`,
         backgroundColor: 'var(--bg-popover)',
         border: '1px solid var(--border-popover)',
@@ -310,6 +337,7 @@ export function SqlEditorContextMenu({
 
       {/* Copy as Query Builder / Code Submenu Trigger */}
       <div
+        ref={subTriggerRef}
         className="relative"
         onMouseEnter={() => {
           if (hasTargetSql) setCodeSubOpen(true);
@@ -338,12 +366,13 @@ export function SqlEditorContextMenu({
 
         {codeSubOpen && hasTargetSql && (
           <div
+            ref={subMenuRef}
             role="menu"
-            className="dbvolt-pane-enter absolute top-0 z-[115] rounded-xl p-1.5 shadow-2xl"
+            className="dbvolt-pane-enter fixed z-[115] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl p-1.5 shadow-2xl"
             style={{
               width: `${subWidth}px`,
-              left: subOpensLeft ? undefined : 'calc(100% + 4px)',
-              right: subOpensLeft ? 'calc(100% + 4px)' : undefined,
+              left: `${subPos.left}px`,
+              top: `${subPos.top}px`,
               backgroundColor: 'var(--bg-popover)',
               border: '1px solid var(--border-popover)',
               color: 'var(--text-primary)',
