@@ -221,6 +221,16 @@ void app.whenReady().then(() => {
       close() {
         mainWindow?.close();
       },
+      async restart() {
+        allowForceClose = true;
+        try {
+          await sessions?.disposeAll();
+        } finally {
+          store?.close();
+        }
+        app.relaunch();
+        app.exit(0);
+      },
     },
   });
 

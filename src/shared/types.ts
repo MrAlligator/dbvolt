@@ -285,6 +285,7 @@ export interface DbVoltApi {
     toggleMaximize(): Promise<boolean>;
     isMaximized(): Promise<boolean>;
     close(): Promise<void>;
+    restart?(): Promise<void>;
   };
   updater?: {
     getState(): Promise<AppUpdateStatus>;

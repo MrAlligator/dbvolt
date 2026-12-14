@@ -45,6 +45,7 @@ export const IPC_CHANNELS = {
   WINDOW_TOGGLE_MAXIMIZE: 'window:toggleMaximize',
   WINDOW_IS_MAXIMIZED: 'window:isMaximized',
   WINDOW_CLOSE: 'window:close',
+  WINDOW_RESTART: 'window:restart',
 
   UPDATER_CHECK: 'updater:check',
   UPDATER_INSTALL: 'updater:install',

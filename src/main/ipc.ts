@@ -45,6 +45,7 @@ export interface IpcDependencies {
     toggleMaximize: () => boolean | Promise<boolean>;
     isMaximized: () => boolean | Promise<boolean>;
     close: () => void | Promise<void>;
+    restart?: () => void | Promise<void>;
   };
 }
 
@@ -461,6 +462,10 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, async () => {
     await deps.windowControls?.close();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_RESTART, async () => {
+    await deps.windowControls?.restart?.();
   });
 
   ipcMain.handle(

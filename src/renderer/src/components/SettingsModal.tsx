@@ -11,6 +11,7 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
   Table2,
@@ -1171,13 +1172,35 @@ export function SettingsModal(): React.JSX.Element | null {
               </>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(false)}
-            className="dbvolt-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold"
-          >
-            {t.done}
-          </button>
+          <div className="flex items-center gap-2">
+            {window.dbvolt?.windowControls?.restart && (
+              <button
+                type="button"
+                onClick={() => void window.dbvolt?.windowControls?.restart?.()}
+                title={
+                  language === 'id'
+                    ? 'Tutup dan buka ulang aplikasi DBVolt'
+                    : 'Close and relaunch DBVolt'
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{language === 'id' ? 'Restart Aplikasi' : 'Restart App'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="dbvolt-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold"
+            >
+              {t.done}
+            </button>
+          </div>
         </div>
       </div>
     </div>
