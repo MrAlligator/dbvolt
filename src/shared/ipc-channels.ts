@@ -5,6 +5,8 @@ export const IPC_CHANNELS = {
   CONNECTIONS_DISCONNECT: 'connections:disconnect',
   CONNECTIONS_TEST: 'connections:test',
   CONNECTIONS_PICK_SQLITE: 'connections:pickSqlite',
+  CONNECTIONS_SCAN_LOCAL: 'connections:scanLocal',
+  CONNECTIONS_PICK_IMPORT_FILE: 'connections:pickImportFile',
 
   EXPLORER_LIST_DATABASES: 'explorer:listDatabases',
   EXPLORER_LIST_SCHEMAS: 'explorer:listSchemas',

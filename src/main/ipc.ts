@@ -22,6 +22,7 @@ import type {
   ScriptKind,
 } from '../shared/types';
 import type { SessionManager } from './db/session-manager';
+import { scanLocalDbaConnectionSources } from './import-connections';
 import { executeNativeBackup } from './native-backup';
 import { callAiAssistant, listAvailableAiModels } from './ai/ai-client';
 import type { AiAskRequest, AiListModelsRequest, AiSettingsInput } from '../shared/ai-assistant';
@@ -37,6 +38,7 @@ export interface IpcDependencies {
   store: ConfigStore;
   sessions: SessionManager;
   pickSqliteFile: () => Promise<string | null>;
+  pickImportConnectionsFile?: () => Promise<{ filePath: string; content: string } | null>;
   openSqlFile: () => Promise<{ filePath: string; content: string } | null>;
   saveSqlFile: (args: { filePath?: string | null; content: string }) => Promise<string | null>;
   pickBackupOutputFile?: (args: { defaultName: string; extension: string }) => Promise<string | null>;
@@ -115,6 +117,15 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
 
   ipcMain.handle(IPC_CHANNELS.CONNECTIONS_PICK_SQLITE, async () => {
     return deps.pickSqliteFile();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_SCAN_LOCAL, async () => {
+    return scanLocalDbaConnectionSources();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_PICK_IMPORT_FILE, async () => {
+    if (!deps.pickImportConnectionsFile) return null;
+    return deps.pickImportConnectionsFile();
   });
 
   ipcMain.handle(IPC_CHANNELS.SAVED_QUERIES_LIST, async () => {

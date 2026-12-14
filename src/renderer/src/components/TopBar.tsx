@@ -85,6 +85,7 @@ export function TopBar(): React.JSX.Element {
   const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
+  const setImportConnectionsModalOpen = useWorkspaceStore((s) => s.setImportConnectionsModalOpen);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
 
@@ -600,6 +601,14 @@ export function TopBar(): React.JSX.Element {
                         ? 'Cari Definisi SQL (SP/View/Func)'
                         : 'Global SQL Definition Search',
                     onClick: openDefinitionSearchModal,
+                  },
+                  {
+                    icon: DatabaseZap,
+                    label:
+                      language === 'id'
+                        ? 'Impor Koneksi (DBeaver / DBX / URL)'
+                        : 'Import Connections (DBeaver / DBX / URL)',
+                    onClick: () => setImportConnectionsModalOpen(true),
                   },
                 ].map((tool) => {
                   const Icon = tool.icon;

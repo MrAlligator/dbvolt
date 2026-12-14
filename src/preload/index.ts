@@ -10,6 +10,8 @@ const api: DbVoltApi = {
     disconnect: (id) => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_DISCONNECT, id),
     test: (input) => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_TEST, input),
     pickSqliteFile: () => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_PICK_SQLITE),
+    scanLocal: () => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_SCAN_LOCAL),
+    pickImportFile: () => ipcRenderer.invoke(IPC_CHANNELS.CONNECTIONS_PICK_IMPORT_FILE),
   },
   explorer: {
     listDatabases: (connectionId) =>

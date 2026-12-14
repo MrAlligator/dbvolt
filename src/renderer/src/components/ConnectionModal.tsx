@@ -114,6 +114,7 @@ export function ConnectionModal(): React.JSX.Element | null {
   const saveConnection = useWorkspaceStore((s) => s.saveConnection);
   const duplicateConnection = useWorkspaceStore((s) => s.duplicateConnection);
   const deleteConnection = useWorkspaceStore((s) => s.deleteConnection);
+  const setImportConnectionsModalOpen = useWorkspaceStore((s) => s.setImportConnectionsModalOpen);
 
   const editing = modal.editing;
   const t = getTranslations(language);
@@ -1226,6 +1227,17 @@ export function ConnectionModal(): React.JSX.Element | null {
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>{t.backBtn}</span>
                 </button>
+
+                {!editing && (
+                  <button
+                    type="button"
+                    onClick={() => setImportConnectionsModalOpen(true)}
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={fieldStyle}
+                  >
+                    {language === 'id' ? 'Impor DBeaver / DBX...' : 'Import DBeaver / DBX...'}
+                  </button>
+                )}
 
                 {editing && (
                   <>

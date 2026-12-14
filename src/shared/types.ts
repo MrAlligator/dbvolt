@@ -223,6 +223,8 @@ export interface DbVoltApi {
     disconnect?(id: string): Promise<void>;
     test(input: ConnectionInput): Promise<{ ok: true; serverVersion: string }>;
     pickSqliteFile(): Promise<string | null>;
+    scanLocal?(): Promise<LocalDbaImportSource[]>;
+    pickImportFile?(): Promise<{ filePath: string; content: string } | null>;
   };
   explorer: {
     listDatabases(connectionId: string): Promise<string[]>;
@@ -301,6 +303,12 @@ export interface DbVoltApi {
     runNative(req: NativeBackupRequest): Promise<NativeBackupResult>;
     onLog(cb: (line: string) => void): () => void;
   };
+}
+
+export interface LocalDbaImportSource {
+  sourceLabel: string;
+  filePath: string;
+  connections: import('./connection-import').ImportedConnectionDraft[];
 }
 
 export interface NativeBackupRequest {

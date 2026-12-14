@@ -137,6 +137,29 @@ void app.whenReady().then(() => {
       }
       return res.filePaths[0];
     },
+    async pickImportConnectionsFile(): Promise<{ filePath: string; content: string } | null> {
+      const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
+      const opts: Electron.OpenDialogOptions = {
+        title: 'Import Connections (DBeaver / DBX / Navicat / URL)',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'Connection Configs',
+            extensions: ['json', 'ncx', 'txt', 'env'],
+          },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      };
+      const res = parent
+        ? await dialog.showOpenDialog(parent, opts)
+        : await dialog.showOpenDialog(opts);
+      if (res.canceled || res.filePaths.length === 0) {
+        return null;
+      }
+      const filePath = res.filePaths[0];
+      const content = await readFile(filePath, 'utf8');
+      return { filePath, content };
+    },
     async openSqlFile(): Promise<{ filePath: string; content: string } | null> {
       const parent = mainWindow ?? BrowserWindow.getFocusedWindow();
       const opts: Electron.OpenDialogOptions = {
