@@ -56,6 +56,11 @@ import type {
   UiLanguage,
   UiTheme,
 } from '../../../shared/types';
+import {
+  formatGridDateValue,
+  formatNullDisplayText,
+  isDarkTheme as isDarkStudioTheme,
+} from '../../../shared/ui-preferences';
 import { getTranslations } from '../i18n/translations';
 import {
   getWorkspaceStore,
@@ -164,7 +169,18 @@ export function ObjectDataGrid({
   onDirtyChange,
 }: ObjectDataGridProps): React.JSX.Element {
   const t = getTranslations(language);
-  const isDark = theme !== 'daylight';
+  const isDark = isDarkStudioTheme(theme);
+  const gridNullDisplay = useWorkspaceStore((s) => s.gridNullDisplay);
+  const gridRowDensity = useWorkspaceStore((s) => s.gridRowDensity);
+  const gridDateFormat = useWorkspaceStore((s) => s.gridDateFormat);
+  const nullText = formatNullDisplayText(gridNullDisplay);
+  const rowPadClass =
+    gridRowDensity === 'compact'
+      ? 'py-0.5'
+      : gridRowDensity === 'comfortable'
+        ? 'py-2'
+        : 'py-1';
+  const locale = language === 'id' ? 'id-ID' : 'en-US';
   const inspectGridRow = useWorkspaceStore((s) => s.inspectGridRow);
   const inspectorOpen = useWorkspaceStore((s) => s.inspectorOpen);
   const openForeignKeyPeek = useWorkspaceStore((s) => s.openForeignKeyPeek);
@@ -1407,10 +1423,14 @@ export function ObjectDataGrid({
                           </span>
                         ) : val === null ? (
                           <span className="italic" style={{ color: 'var(--text-muted)' }}>
-                            NULL
+                            {nullText}
                           </span>
                         ) : (
-                          <span className="block truncate">{String(val)}</span>
+                          <span className="block truncate">
+                            {classifyColumnValue(val, col.dataType) === 'date'
+                              ? formatGridDateValue(val, gridDateFormat, locale)
+                              : String(val)}
+                          </span>
                         )}
                       </td>
                     );
@@ -1523,7 +1543,7 @@ export function ObjectDataGrid({
                             text: cellVal === null ? '' : String(cellVal),
                           });
                         }}
-                        className={`group/cell relative max-w-80 border-r px-2.5 py-1 ${
+                        className={`group/cell relative max-w-80 border-r px-2.5 ${rowPadClass} ${
                           isDeleted ? 'line-through opacity-55' : ''
                         }`}
                         style={{
@@ -1589,14 +1609,16 @@ export function ObjectDataGrid({
                                 className="italic"
                                 style={{ color: 'var(--text-muted)' }}
                               >
-                                NULL
+                                {nullText}
                               </span>
                             ) : (
                               <span
                                 className="truncate"
                                 style={{ color: getValueTextColor(valCategory, isDark) }}
                               >
-                                {String(cellVal)}
+                                {valCategory === 'date'
+                                  ? formatGridDateValue(cellVal, gridDateFormat, locale)
+                                  : String(cellVal)}
                               </span>
                             )}
 

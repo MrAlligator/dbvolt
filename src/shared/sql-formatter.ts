@@ -6,6 +6,7 @@ export type SqlFormatStyle = 'standard' | 'compact' | 'river';
 export interface SqlFormatOptions {
   style?: SqlFormatStyle;
   dialect?: DbDialect;
+  tabSize?: 2 | 4;
 }
 
 type TokenKind =
@@ -385,7 +386,11 @@ function shouldOmitSpaceBefore(prev: SqlToken | null, curr: SqlToken): boolean {
   return false;
 }
 
-function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle): string {
+function formatSingleStatementTokens(
+  tokens: SqlToken[],
+  style: SqlFormatStyle,
+  indent = '  '
+): string {
   if (tokens.length === 0) return '';
 
   const lines: string[] = [];
@@ -441,7 +446,7 @@ function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle):
 
         if (style === 'standard') {
           if (clause.kind === 'ON') {
-            currentLine = '  ON';
+            currentLine = `${indent}ON`;
             waitingFirstSelectItem = false;
           } else if (clause.kind === 'SELECT' || clause.kind === 'SET') {
             currentLine = clause.phrase;
@@ -479,7 +484,7 @@ function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle):
           currentLine =
             style === 'river'
               ? riverPrefix(tok.upper, tok.upper)
-              : `  ${tok.upper}`;
+              : `${indent}${tok.upper}`;
           prevToken = { kind: 'word', raw: tok.upper, upper: tok.upper };
           i++;
           continue;
@@ -508,7 +513,7 @@ function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle):
         continue;
       }
       pushLine();
-      currentLine = '  ';
+      currentLine = indent;
       prevToken = null;
       waitingFirstSelectItem = false;
     }
@@ -532,7 +537,7 @@ function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle):
       style !== 'compact'
     ) {
       pushLine();
-      currentLine = style === 'river' ? '       ' : '  ';
+      currentLine = style === 'river' ? '       ' : indent;
       prevToken = null;
       i++;
       continue;
@@ -549,12 +554,13 @@ function formatSingleStatementTokens(tokens: SqlToken[], style: SqlFormatStyle):
 export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
   const style: SqlFormatStyle = options.style ?? 'standard';
   const dialect: DbDialect = options.dialect ?? 'mssql';
+  const indent = ' '.repeat(options.tabSize === 4 ? 4 : 2);
   if (!sql.trim()) return sql;
 
   // Preserve leading file comments before first statement if any
   const stmts = extractSqlStatementsWithRanges(sql, dialect);
   if (stmts.length <= 1) {
-    return formatSingleStatementTokens(tokenizeSql(sql), style);
+    return formatSingleStatementTokens(tokenizeSql(sql), style, indent);
   }
 
   const formattedChunks: string[] = [];
@@ -564,7 +570,7 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
     const gap = sql.slice(prevEnd, stmt.from);
     const gapTokens = tokenizeSql(gap);
     const chunkTokens = [...gapTokens, ...tokenizeSql(stmt.sql)];
-    const formatted = formatSingleStatementTokens(chunkTokens, style);
+    const formatted = formatSingleStatementTokens(chunkTokens, style, indent);
     if (formatted) {
       formattedChunks.push(formatted);
     }
@@ -574,7 +580,7 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
   const trailing = sql.slice(prevEnd);
   const trailingTokens = tokenizeSql(trailing);
   if (trailingTokens.length > 0) {
-    formattedChunks.push(formatSingleStatementTokens(trailingTokens, style));
+    formattedChunks.push(formatSingleStatementTokens(trailingTokens, style, indent));
   }
 
   return formattedChunks.join('\n\n');

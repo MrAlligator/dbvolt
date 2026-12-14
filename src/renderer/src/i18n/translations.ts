@@ -29,6 +29,63 @@ export interface TranslationDictionary {
   themeOceanDesc: string;
   themeDaylight: string;
   themeDaylightDesc: string;
+  themeNord: string;
+  themeNordDesc: string;
+  themeMonokai: string;
+  themeMonokaiDesc: string;
+  themeWarmPaper: string;
+  themeWarmPaperDesc: string;
+  editorFontSection: string;
+  editorFontDesc: string;
+  editorTabSizeSection: string;
+  editorTabSizeHint: string;
+  editorWordWrapToggle: string;
+  editorWordWrapHint: string;
+  editorAutoCloseToggle: string;
+  editorAutoCloseHint: string;
+  gridNullDisplaySection: string;
+  gridNullDisplayDesc: string;
+  gridDensitySection: string;
+  gridDensityCompact: string;
+  gridDensityStandard: string;
+  gridDensityComfortable: string;
+  gridWordWrapDefaultToggle: string;
+  gridWordWrapDefaultHint: string;
+  safetyGuardToggle: string;
+  safetyGuardHint: string;
+  prefsPortabilitySection: string;
+  prefsPortabilityDesc: string;
+  exportPrefsBtn: string;
+  importPrefsBtn: string;
+  resetPrefsBtn: string;
+  prefsExportedMsg: string;
+  prefsImportedMsg: string;
+  prefsImportErrorMsg: string;
+  prefsResetMsg: string;
+  updatesTab: string;
+  updateStatusSection: string;
+  updateStatusDesc: string;
+  updateCheckNowBtn: string;
+  updateInstallNowBtn: string;
+  updateAutoDownloadLabel: string;
+  updateChannelSection: string;
+  updateChannelDesc: string;
+  updateChannelStable: string;
+  updateChannelBeta: string;
+  updateSafetyNote: string;
+  aboutSectionTitle: string;
+  aboutCopyInfoBtn: string;
+  aboutCopiedInfoMsg: string;
+  restoreStartupToggle: string;
+  restoreStartupHint: string;
+  gridDateFormatSection: string;
+  gridDateFormatDesc: string;
+  gridDateRaw: string;
+  gridDateIso: string;
+  gridDateLocal: string;
+  queryTimeoutSection: string;
+  queryTimeoutDesc: string;
+  queryTimeoutNone: string;
   languageSection: string;
   languageDesc: string;
   fontSizeSection: string;
@@ -709,6 +766,63 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     themeOceanDesc: 'Deep navy slate with crisp cyan accents',
     themeDaylight: 'Daylight Soft',
     themeDaylightDesc: 'Clean warm light surfaces with high readability',
+    themeNord: 'Nord Frost',
+    themeNordDesc: 'Arctic slate palette with crisp frost cyan accents',
+    themeMonokai: 'Monokai Amber',
+    themeMonokaiDesc: 'Warm charcoal editor tones with golden highlights',
+    themeWarmPaper: 'Warm Paper',
+    themeWarmPaperDesc: 'Soft cream daylight paper with gentle amber contrast',
+    editorFontSection: 'Editor Font Family',
+    editorFontDesc: 'Monospace typeface applied across SQL scripts and definition views.',
+    editorTabSizeSection: 'Tab / Indent Size',
+    editorTabSizeHint: 'Number of spaces inserted when pressing Tab.',
+    editorWordWrapToggle: 'Word wrap in SQL Editor',
+    editorWordWrapHint: 'Wrap long SQL lines instead of scrolling horizontally.',
+    editorAutoCloseToggle: 'Auto-close quotes & brackets',
+    editorAutoCloseHint: 'Automatically insert matching pairs for quotes, (), [], and {}.',
+    gridNullDisplaySection: 'NULL Value Display',
+    gridNullDisplayDesc: 'Choose how SQL NULL cells appear in result grids.',
+    gridDensitySection: 'Row Density',
+    gridDensityCompact: 'Compact',
+    gridDensityStandard: 'Standard',
+    gridDensityComfortable: 'Comfortable',
+    gridWordWrapDefaultToggle: 'Wrap cell text by default',
+    gridWordWrapDefaultHint: 'Automatically enable text wrapping when opening new result grids.',
+    safetyGuardToggle: 'Safety Guard for destructive SQL',
+    safetyGuardHint: 'Ask for confirmation before running DROP, TRUNCATE, or DELETE/UPDATE without WHERE.',
+    prefsPortabilitySection: 'Preferences Backup & Reset',
+    prefsPortabilityDesc: 'Export or import your studio preferences as JSON, or restore defaults.',
+    exportPrefsBtn: 'Export JSON',
+    importPrefsBtn: 'Import JSON',
+    resetPrefsBtn: 'Reset Defaults',
+    prefsExportedMsg: 'Preferences downloaded as JSON.',
+    prefsImportedMsg: 'Preferences imported and applied.',
+    prefsImportErrorMsg: 'Failed to import preferences JSON.',
+    prefsResetMsg: 'Preferences restored to defaults.',
+    updatesTab: 'Updates',
+    updateStatusSection: 'Update status',
+    updateStatusDesc: 'Review DBVolt version status, bundled components, and download preferences.',
+    updateCheckNowBtn: 'Check now',
+    updateInstallNowBtn: 'Update / View',
+    updateAutoDownloadLabel: 'Auto-download',
+    updateChannelSection: 'Update channel',
+    updateChannelDesc: 'Stable is recommended. Beta receives pre-release builds earlier and may be less stable.',
+    updateChannelStable: 'Stable (recommended)',
+    updateChannelBeta: 'Beta (pre-release)',
+    updateSafetyNote: 'Updates are fetched from official GitHub Releases. Running queries or uncommitted transactions will not be interrupted until you choose to restart.',
+    aboutSectionTitle: 'About DBVolt',
+    aboutCopyInfoBtn: 'Copy System Info',
+    aboutCopiedInfoMsg: 'Copied!',
+    restoreStartupToggle: 'Restore previous tabs on startup',
+    restoreStartupHint: 'Automatically reopen unsaved or saved query drafts from your last session.',
+    gridDateFormatSection: 'Date / Timestamp Display',
+    gridDateFormatDesc: 'Choose how date and timestamp values are formatted in result grids.',
+    gridDateRaw: 'Raw (DB)',
+    gridDateIso: 'ISO (YYYY-MM-DD HH:mm:ss)',
+    gridDateLocal: 'Local',
+    queryTimeoutSection: 'Default Query Timeout',
+    queryTimeoutDesc: 'Cancel queries that run longer than the selected duration.',
+    queryTimeoutNone: 'No limit',
     languageSection: 'Interface Language',
     languageDesc: 'Applies immediately across menus, toolbars, and dialogs.',
     fontSizeSection: 'Font Size',
@@ -1400,6 +1514,63 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     themeOceanDesc: 'Nuansa biru-abu gelap dengan aksen sian tajam',
     themeDaylight: 'Daylight Soft',
     themeDaylightDesc: 'Tampilan terang bersih dengan kontras baca nyaman',
+    themeNord: 'Nord Frost',
+    themeNordDesc: 'Palet slate dingin dengan aksen sian kutub yang lembut',
+    themeMonokai: 'Monokai Amber',
+    themeMonokaiDesc: 'Nuansa charcoal hangat dengan sorotan emas tajam',
+    themeWarmPaper: 'Warm Paper',
+    themeWarmPaperDesc: 'Kertas terang bernuansa krem hangat yang ramah di mata',
+    editorFontSection: 'Jenis Font Editor',
+    editorFontDesc: 'Font monospace yang diterapkan pada editor SQL.',
+    editorTabSizeSection: 'Ukuran Tab / Indentasi',
+    editorTabSizeHint: 'Jumlah spasi saat menekan tombol Tab.',
+    editorWordWrapToggle: 'Word wrap di SQL Editor',
+    editorWordWrapHint: 'Bungkus baris SQL yang panjang agar tidak perlu scroll ke samping.',
+    editorAutoCloseToggle: 'Tutup otomatis kutip & kurung',
+    editorAutoCloseHint: 'Otomatis menambahkan pasangan untuk tanda kutip, (), [], dan {}.',
+    gridNullDisplaySection: 'Tampilan Nilai NULL',
+    gridNullDisplayDesc: 'Pilih cara menampilkan sel bernilai NULL di tabel hasil.',
+    gridDensitySection: 'Kepadatan Baris Tabel',
+    gridDensityCompact: 'Rapat',
+    gridDensityStandard: 'Standar',
+    gridDensityComfortable: 'Lega',
+    gridWordWrapDefaultToggle: 'Bungkus teks sel secara bawaan',
+    gridWordWrapDefaultHint: 'Aktifkan word wrap otomatis setiap membuka hasil kueri baru.',
+    safetyGuardToggle: 'Safety Guard kueri berisiko',
+    safetyGuardHint: 'Minta konfirmasi sebelum menjalankan DROP, TRUNCATE, atau DELETE/UPDATE tanpa WHERE.',
+    prefsPortabilitySection: 'Backup & Reset Preferensi',
+    prefsPortabilityDesc: 'Ekspor atau impor pengaturan studio sebagai JSON, atau kembalikan ke bawaan.',
+    exportPrefsBtn: 'Ekspor JSON',
+    importPrefsBtn: 'Impor JSON',
+    resetPrefsBtn: 'Reset Bawaan',
+    prefsExportedMsg: 'Preferensi berhasil diunduh sebagai JSON.',
+    prefsImportedMsg: 'Preferensi berhasil diimpor dan diterapkan.',
+    prefsImportErrorMsg: 'Gagal mengimpor file JSON preferensi.',
+    prefsResetMsg: 'Preferensi dikembalikan ke pengaturan bawaan.',
+    updatesTab: 'Pembaruan',
+    updateStatusSection: 'Status pembaruan',
+    updateStatusDesc: 'Tinjau status pembaruan DBVolt dan komponen bawaan serta pilih cara mengunduhnya.',
+    updateCheckNowBtn: 'Periksa sekarang',
+    updateInstallNowBtn: 'Perbarui / Lihat',
+    updateAutoDownloadLabel: 'Pembaruan otomatis',
+    updateChannelSection: 'Saluran pembaruan',
+    updateChannelDesc: 'Stabil direkomendasikan. Beta menerima build pra-rilis lebih awal dan mungkin kurang stabil.',
+    updateChannelStable: 'Stabil (disarankan)',
+    updateChannelBeta: 'Beta (pra-rilis)',
+    updateSafetyNote: 'Pembaruan diambil dari GitHub Releases resmi. Query yang sedang berjalan atau transaksi aktif tidak akan terganggu sampai Anda memilih restart.',
+    aboutSectionTitle: 'Tentang DBVolt',
+    aboutCopyInfoBtn: 'Salin Info Sistem',
+    aboutCopiedInfoMsg: 'Tersalin!',
+    restoreStartupToggle: 'Pulihkan tab terakhir saat startup',
+    restoreStartupHint: 'Otomatis membuka kembali draf atau tab kueri dari sesi sebelumnya saat aplikasi dibuka.',
+    gridDateFormatSection: 'Format Tanggal / Timestamp',
+    gridDateFormatDesc: 'Pilih cara menampilkan kolom bertipe tanggal atau waktu di tabel hasil.',
+    gridDateRaw: 'Asli (DB)',
+    gridDateIso: 'ISO (YYYY-MM-DD HH:mm:ss)',
+    gridDateLocal: 'Lokal',
+    queryTimeoutSection: 'Timeout Kueri Bawaan',
+    queryTimeoutDesc: 'Batalkan eksekusi kueri secara otomatis jika melebihi batas waktu ini.',
+    queryTimeoutNone: 'Tanpa batas',
     languageSection: 'Bahasa Antarmuka',
     languageDesc: 'Langsung diterapkan ke seluruh menu, toolbar, dan dialog.',
     fontSizeSection: 'Ukuran Font',

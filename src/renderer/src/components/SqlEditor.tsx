@@ -70,6 +70,7 @@ import {
   uppercaseSqlKeywords,
   wrapSqlAsCountQuery,
 } from '../../../shared/sql-to-code';
+import { isDarkTheme as isDarkStudioTheme } from '../../../shared/ui-preferences';
 import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { getTranslations } from '../i18n/translations';
@@ -368,6 +369,9 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const sqlFormatStyle = useWorkspaceStore((s) => s.sqlFormatStyle);
   const autoFormatSql = useWorkspaceStore((s) => s.autoFormatSql);
   const autoAliasTables = useWorkspaceStore((s) => s.autoAliasTables);
+  const editorTabSize = useWorkspaceStore((s) => s.editorTabSize);
+  const editorWordWrap = useWorkspaceStore((s) => s.editorWordWrap);
+  const editorAutoCloseBrackets = useWorkspaceStore((s) => s.editorAutoCloseBrackets);
 
   const updateTabTarget = useWorkspaceStore((s) => s.updateTabTarget);
   const updateTabRowLimit = useWorkspaceStore((s) => s.updateTabRowLimit);
@@ -414,7 +418,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const t = getTranslations(language);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const activeConn = connections.find((c) => c.id === activeTab?.connectionId) ?? null;
-  const isDarkTheme = theme !== 'daylight';
+  const isDarkTheme = isDarkStudioTheme(theme);
   const availableDbs = activeConn ? databasesByConn[activeConn.id] ?? [] : [];
 
   const effectiveDb =
@@ -510,6 +514,9 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const themeCompartment = useRef(new Compartment());
   const gutterCompartment = useRef(new Compartment());
   const diagCompartment = useRef(new Compartment());
+  const indentCompartment = useRef(new Compartment());
+  const wordWrapCompartment = useRef(new Compartment());
+  const closeBracketsCompartment = useRef(new Compartment());
   const activeTabIdRef = useRef<string | null>(activeTab?.id ?? null);
   const activeDialectRef = useRef<DbDialect>(activeConn?.dialect ?? 'mssql');
   const tooltipRef = useRef<string>(t.runThisStatementTooltip);
@@ -527,11 +534,12 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
     const docText = view.state.doc.toString();
     if (!docText.trim()) return;
 
+    const tabSize = store.editorTabSize;
     const sel = view.state.selection.main;
     if (sel.to > sel.from) {
       const selectedSlice = docText.slice(sel.from, sel.to);
       if (selectedSlice.trim()) {
-        const formattedSlice = formatSql(selectedSlice, { style, dialect });
+        const formattedSlice = formatSql(selectedSlice, { style, dialect, tabSize });
         if (formattedSlice !== selectedSlice) {
           view.dispatch({
             changes: { from: sel.from, to: sel.to, insert: formattedSlice },
@@ -543,7 +551,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       }
     }
 
-    const formatted = formatSql(docText, { style, dialect });
+    const formatted = formatSql(docText, { style, dialect, tabSize });
     if (formatted !== docText) {
       const nextCursor = Math.min(sel.head, formatted.length);
       view.dispatch({
@@ -862,7 +870,11 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
     const startState = EditorState.create({
       doc: activeTab.sql,
       extensions: [
-        indentUnit.of('  '),
+        indentCompartment.current.of([
+          indentUnit.of(' '.repeat(editorTabSize)),
+          EditorState.tabSize.of(editorTabSize),
+        ]),
+        wordWrapCompartment.current.of(editorWordWrap ? EditorView.lineWrapping : []),
         lineNumbers(),
         tooltips({
           position: 'fixed',
@@ -874,10 +886,16 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         highlightActiveLine(),
         history(),
         bracketMatching(),
-        closeBrackets(),
-        EditorState.languageData.of(() => [
-          { closeBrackets: { brackets: ['(', '[', '{', "'", '"', '`'] } },
-        ]),
+        closeBracketsCompartment.current.of(
+          editorAutoCloseBrackets
+            ? [
+                closeBrackets(),
+                EditorState.languageData.of(() => [
+                  { closeBrackets: { brackets: ['(', '[', '{', "'", '"', '`'] } },
+                ]),
+              ]
+            : []
+        ),
         autocompletion({
           override: [
             createSmartSqlCompletionSource((): SmartSqlCompletionConfig => {
@@ -1335,6 +1353,29 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       effects: themeCompartment.current.reconfigure(isDarkTheme ? oneDark : []),
     });
   }, [isDarkTheme]);
+
+  useEffect(() => {
+    if (!viewRef.current) return;
+    viewRef.current.dispatch({
+      effects: [
+        indentCompartment.current.reconfigure([
+          indentUnit.of(' '.repeat(editorTabSize)),
+          EditorState.tabSize.of(editorTabSize),
+        ]),
+        wordWrapCompartment.current.reconfigure(editorWordWrap ? EditorView.lineWrapping : []),
+        closeBracketsCompartment.current.reconfigure(
+          editorAutoCloseBrackets
+            ? [
+                closeBrackets(),
+                EditorState.languageData.of(() => [
+                  { closeBrackets: { brackets: ['(', '[', '{', "'", '"', '`'] } },
+                ]),
+              ]
+            : []
+        ),
+      ],
+    });
+  }, [editorTabSize, editorWordWrap, editorAutoCloseBrackets]);
 
   useEffect(() => {
     const view = viewRef.current;

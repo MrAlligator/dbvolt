@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -22,6 +22,7 @@ import {
   computeDiagramLayout,
   estimateDiagramNodeHeight,
   exportDiagramMermaid,
+  getVisibleDiagramColumns,
   type DiagramGraph,
   type DiagramNode,
 } from '../../../shared/diagram-builder';
@@ -55,7 +56,12 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
 
+  const fontScale = useWorkspaceStore((s) => s.fontScale);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const nodeCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [colCenterOffsets, setColCenterOffsets] = useState<
+    Record<string, Record<string, number>>
+  >({});
   const dragStateRef = useRef<
     | { kind: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number }
     | { kind: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
@@ -140,6 +146,41 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
     for (const n of nodesWithPos) map.set(n.id, n);
     return map;
   }, [nodesWithPos]);
+
+  useLayoutEffect(() => {
+    const nextOffsets: Record<string, Record<string, number>> = {};
+    for (const node of filteredGraph.nodes) {
+      const cardEl = nodeCardRefs.current[node.id];
+      if (!cardEl) continue;
+      const cardRect = cardEl.getBoundingClientRect();
+      if (cardRect.height <= 0) continue;
+      const scale = zoom > 0 ? zoom : 1;
+      const colMap: Record<string, number> = {};
+      const rowEls = cardEl.querySelectorAll<HTMLElement>('[data-col-name]');
+      rowEls.forEach((rowEl) => {
+        const colName = rowEl.dataset.colName;
+        if (!colName) return;
+        const rowRect = rowEl.getBoundingClientRect();
+        colMap[colName.toLowerCase()] =
+          (rowRect.top - cardRect.top + rowRect.height / 2) / scale;
+      });
+      nextOffsets[node.id] = colMap;
+    }
+    setColCenterOffsets(nextOffsets);
+  }, [filteredGraph, fontScale, zoom]);
+
+  const getColumnAnchorY = (node: DiagramNode, columnName: string): number => {
+    const measured = colCenterOffsets[node.id]?.[columnName.toLowerCase()];
+    if (typeof measured === 'number' && Number.isFinite(measured)) {
+      return node.y + measured;
+    }
+    const visibleCols = getVisibleDiagramColumns(node);
+    const idx = Math.max(
+      0,
+      visibleCols.findIndex((c) => c.name.toLowerCase() === columnName.toLowerCase())
+    );
+    return node.y + 42 + idx * 24 + 12;
+  };
 
   const relatedNodeIds = useMemo(() => {
     if (!hoveredNodeId && !hoveredEdgeId) return null;
@@ -257,9 +298,9 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
         const tgt = nodeById.get(edge.targetNodeId);
         if (!src || !tgt) return '';
         const x1 = src.x + (src.x <= tgt.x ? NODE_WIDTH : 0);
-        const y1 = src.y + 36;
+        const y1 = getColumnAnchorY(src, edge.sourceColumn);
         const x2 = tgt.x + (src.x <= tgt.x ? 0 : NODE_WIDTH);
-        const y2 = tgt.y + 36;
+        const y2 = getColumnAnchorY(tgt, edge.targetColumn);
         const cx = (x1 + x2) / 2;
         return `<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="#38bdf8" stroke-width="1.8" />`;
       })
@@ -268,8 +309,7 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
     const nodeBoxes = nodesWithPos
       .map((n) => {
         const h = estimateDiagramNodeHeight(n);
-        const colsSvg = n.columns
-          .slice(0, 12)
+        const colsSvg = getVisibleDiagramColumns(n)
           .map(
             (c, idx) =>
               `<text x="${n.x + 12}" y="${n.y + 52 + idx * 24}" fill="#cbd5e1" font-size="11" font-family="monospace">${escapeXml(c.name)} (${escapeXml(c.dataType)})</text>`
@@ -589,17 +629,8 @@ ${nodeBoxes}
                 const x1 = goRight ? src.x + NODE_WIDTH : src.x;
                 const x2 = goRight ? tgt.x : tgt.x + NODE_WIDTH;
 
-                const srcColIdx = Math.max(
-                  0,
-                  src.columns.slice(0, 12).findIndex((c) => c.name.toLowerCase() === edge.sourceColumn.toLowerCase())
-                );
-                const tgtColIdx = Math.max(
-                  0,
-                  tgt.columns.slice(0, 12).findIndex((c) => c.name.toLowerCase() === edge.targetColumn.toLowerCase())
-                );
-
-                const y1 = src.y + 44 + srcColIdx * 24 + 12;
-                const y2 = tgt.y + 44 + tgtColIdx * 24 + 12;
+                const y1 = getColumnAnchorY(src, edge.sourceColumn);
+                const y2 = getColumnAnchorY(tgt, edge.targetColumn);
                 const offset = Math.max(48, Math.abs(x2 - x1) * 0.45);
                 const c1x = goRight ? x1 + offset : x1 - offset;
                 const c2x = goRight ? x2 - offset : x2 + offset;
@@ -673,12 +704,15 @@ ${nodeBoxes}
             {nodesWithPos.map((node) => {
               const isDimmed =
                 relatedNodeIds !== null && !relatedNodeIds.has(node.id);
-              const visibleCols = node.columns.slice(0, 12);
-              const extraCols = Math.max(0, node.columns.length - 12);
+              const visibleCols = getVisibleDiagramColumns(node);
+              const extraCols = Math.max(0, node.columns.length - visibleCols.length);
 
               return (
                 <div
                   key={node.id}
+                  ref={(el) => {
+                    nodeCardRefs.current[node.id] = el;
+                  }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     if (e.button !== 0) return;
@@ -777,6 +811,7 @@ ${nodeBoxes}
                       return (
                         <div
                           key={col.name}
+                          data-col-name={col.name}
                           className="flex h-6 items-center justify-between gap-2 px-3"
                           style={{
                             backgroundColor: isJoinCol ? 'var(--accent-soft)' : undefined,

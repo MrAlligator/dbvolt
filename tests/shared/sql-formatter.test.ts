@@ -62,4 +62,22 @@ describe('formatSql multi-style SQL formatter', () => {
     expect(out).toContain('(SELECT id FROM users WHERE active = 1) sub;');
     expect(out).toContain('\n\nSELECT 1;');
   });
+
+  it('respects tabSize: 4 in "standard" format style', () => {
+    const out = formatSql(messyQuery, { style: 'standard', tabSize: 4 });
+    expect(out).toBe(
+      [
+        'SELECT',
+        '    u.id,',
+        '    u.username,',
+        '    r.role_name',
+        'FROM [dbo].[users] u',
+        'LEFT JOIN dbo.user_role r',
+        '    ON r.user_id = u.id',
+        'WHERE u.is_active = 1',
+        "    AND u.dept = 'IT;Ops'",
+        'ORDER BY u.id DESC;',
+      ].join('\n')
+    );
+  });
 });

@@ -573,9 +573,24 @@ export function buildQueryDiagramGraph(
   };
 }
 
+export function getVisibleDiagramColumns(
+  node: DiagramNode,
+  maxCols = 12
+): DiagramColumn[] {
+  if (node.columns.length <= maxCols) return node.columns;
+  const highlightedSet = new Set(node.highlightedColumns.map((c) => c.toLowerCase()));
+  const head = node.columns.slice(0, maxCols);
+  const headNames = new Set(head.map((c) => c.name.toLowerCase()));
+  const extraHighlighted = node.columns.filter(
+    (c) => highlightedSet.has(c.name.toLowerCase()) && !headNames.has(c.name.toLowerCase())
+  );
+  return [...head, ...extraHighlighted];
+}
+
 export function estimateDiagramNodeHeight(node: DiagramNode): number {
-  const visibleCols = Math.min(12, Math.max(1, node.columns.length));
-  return 44 + visibleCols * 24 + (node.columns.length > 12 ? 22 : 8);
+  const visibleCols = Math.max(1, getVisibleDiagramColumns(node).length);
+  const hasExtra = node.columns.length > visibleCols;
+  return 42 + visibleCols * 24 + (hasExtra ? 22 : 8);
 }
 
 export function computeDiagramLayout(

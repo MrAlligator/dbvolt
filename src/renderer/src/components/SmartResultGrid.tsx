@@ -57,6 +57,12 @@ import {
   type ResultSortState,
   type ResultValueCategory,
 } from '../../../shared/result-grid-utils';
+import {
+  formatGridDateValue,
+  formatNullDisplayText,
+  getGridBaseRowHeight,
+  isDarkTheme as isDarkStudioTheme,
+} from '../../../shared/ui-preferences';
 import type {
   BatchResultSet,
   CellValue,
@@ -212,6 +218,10 @@ export function SmartResultGrid({
   const theme = useWorkspaceStore((s) => s.theme);
   const language = useWorkspaceStore((s) => s.language);
   const fontScale = useWorkspaceStore((s) => s.fontScale);
+  const gridNullDisplay = useWorkspaceStore((s) => s.gridNullDisplay);
+  const gridRowDensity = useWorkspaceStore((s) => s.gridRowDensity);
+  const gridWordWrapDefault = useWorkspaceStore((s) => s.gridWordWrapDefault);
+  const gridDateFormat = useWorkspaceStore((s) => s.gridDateFormat);
   const columnsByTable = useWorkspaceStore((s) => s.columnsByTable);
   const schemaBundles = useWorkspaceStore((s) => s.schemaBundles);
 
@@ -223,7 +233,8 @@ export function SmartResultGrid({
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const patchTabResultSet = useWorkspaceStore((s) => s.patchTabResultSet);
 
-  const isDark = theme !== 'daylight';
+  const isDark = isDarkStudioTheme(theme);
+  const nullText = formatNullDisplayText(gridNullDisplay);
   const cacheKey = buildResultGridCacheKey(tabId, resultTabId, resultSet.index);
   const initialCached = useRef(getResultGridState(cacheKey)).current;
 
@@ -662,11 +673,14 @@ export function SmartResultGrid({
     return updCount + delCount + insCount;
   }, [activeTargetDeletes, activeTargetUpdates, isSingleTableQuery, stagedInserts.length]);
 
-  const [wordWrap, setWordWrap] = useState(false);
+  const [wordWrap, setWordWrap] = useState(gridWordWrapDefault);
   const [viewMode, setViewMode] = useState<'grid' | 'chart' | 'summary'>('grid');
 
-  const baseRowHeight =
-    fontScale === 'xlarge' ? 38 : fontScale === 'large' ? 35 : fontScale === 'compact' ? 29 : 32;
+  useEffect(() => {
+    setWordWrap(gridWordWrapDefault);
+  }, [gridWordWrapDefault]);
+
+  const baseRowHeight = getGridBaseRowHeight(fontScale, gridRowDensity);
   const rowHeight = wordWrap ? baseRowHeight * 2 + 12 : baseRowHeight;
 
   const rowVirtualizer = useVirtualizer({
@@ -2480,7 +2494,15 @@ export function SmartResultGrid({
                               ? 'var(--bg-panel)'
                               : undefined;
 
-                        const textStr = val === null || val === undefined ? '' : String(val);
+                        const rawTextStr = val === null || val === undefined ? '' : String(val);
+                        const textStr =
+                          val !== null && val !== undefined && cat === 'date'
+                            ? formatGridDateValue(
+                                val,
+                                gridDateFormat,
+                                language === 'id' ? 'id-ID' : 'en-US'
+                              )
+                            : rawTextStr;
                         const isLongOrMultiline =
                           isJson || textStr.length > 80 || textStr.includes('\n');
 
@@ -2648,14 +2670,14 @@ export function SmartResultGrid({
                                       className="truncate text-[11px] line-through opacity-70"
                                       style={{ color: 'var(--status-warn)' }}
                                     >
-                                      {origVal === null ? 'null' : String(origVal)}
+                                      {origVal === null ? nullText : String(origVal)}
                                     </span>
                                     <span style={{ color: 'var(--text-muted)' }}>→</span>
                                     <span
                                       className="truncate font-semibold"
                                       style={{ color: 'var(--text-primary)' }}
                                     >
-                                      {val === null ? 'null' : String(val)}
+                                      {val === null ? nullText : String(val)}
                                     </span>
                                   </div>
                                 ) : val === null ? (
@@ -2663,7 +2685,7 @@ export function SmartResultGrid({
                                     className="rounded px-1 text-[10.5px] italic opacity-60"
                                     style={{ color: 'var(--text-muted)' }}
                                   >
-                                    null
+                                    {nullText}
                                   </span>
                                 ) : (
                                   <span

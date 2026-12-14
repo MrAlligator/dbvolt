@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron';
 import {
   APP_DISPLAY_NAME,
   applyAppIdentity,
@@ -50,7 +50,17 @@ function createMainWindow(): BrowserWindow {
     win.setIcon(parsedIcon);
   }
 
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(url);
+      }
+    } catch {
+      // Ignore malformed external URL
+    }
+    return { action: 'deny' };
+  });
 
   const allowedFileHref = pathToFileURL(join(__dirname, '../renderer/index.html')).href.toLowerCase();
   win.webContents.on('will-navigate', (event, url) => {

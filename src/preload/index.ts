@@ -72,6 +72,7 @@ const api: DbVoltApi = {
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK),
     download: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_DOWNLOAD),
     install: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_INSTALL),
+    setConfig: (cfg) => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_SET_CONFIG, cfg),
     onStatus: (cb) => {
       const listener = (_event: Electron.IpcRendererEvent, next: AppUpdateStatus): void => {
         cb(next);
@@ -81,6 +82,13 @@ const api: DbVoltApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.UPDATER_STATUS, listener);
       };
     },
+  },
+  runtimeInfo: {
+    electron: process.versions.electron ?? '-',
+    node: process.versions.node ?? '-',
+    chrome: process.versions.chrome ?? '-',
+    platform: process.platform,
+    arch: process.arch,
   },
   backup: {
     pickOutput: (args) => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_PICK_OUTPUT, args),

@@ -58,6 +58,7 @@ export async function callAiAssistant(args: {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...extraHeaders },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: req.messages.map((m) => ({
@@ -88,6 +89,7 @@ export async function callAiAssistant(args: {
         'anthropic-version': '2023-06-01',
         ...extraHeaders,
       },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model,
         max_tokens: maxTokens ?? 2048,
@@ -121,6 +123,7 @@ export async function callAiAssistant(args: {
   const res = await fetch(chatUrl, {
     method: 'POST',
     headers,
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       model,
       messages: [
@@ -165,6 +168,7 @@ export async function listAvailableAiModels(args: {
     const res = await fetch(url, {
       method: 'GET',
       headers: { ...extraHeaders },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => res.statusText);
@@ -198,6 +202,7 @@ export async function listAvailableAiModels(args: {
         'anthropic-version': '2023-06-01',
         ...extraHeaders,
       },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => res.statusText);
@@ -220,7 +225,11 @@ export async function listAvailableAiModels(args: {
     headers['Authorization'] = `Bearer ${apiKey.trim()}`;
   }
   const modelsUrl = `${baseUrl.replace(/\/chat\/completions$/i, '')}/models`;
-  const res = await fetch(modelsUrl, { method: 'GET', headers });
+  const res = await fetch(modelsUrl, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!res.ok) {
     const errText = await res.text().catch(() => res.statusText);
     throw new Error(`AI models error (${res.status}): ${errText.slice(0, 260)}`);

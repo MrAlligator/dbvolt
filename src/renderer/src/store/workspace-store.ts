@@ -31,6 +31,14 @@ import {
   detectDangerousSqlStatements,
   type DangerousSqlFinding,
 } from '../../../shared/sql-safety';
+import {
+  DEFAULT_UI_PREFERENCES,
+  UI_FONT_SCALES,
+  UI_THEMES,
+  getEditorFontStack,
+  normalizeUiPreferences,
+  type UiPreferencesPayload,
+} from '../../../shared/ui-preferences';
 import type {
   BatchResultSet,
   CellValue,
@@ -40,11 +48,17 @@ import type {
   ConnectionProfile,
   DatabaseSchemaBundle,
   DbVoltApi,
+  EditorFontFamily,
+  EditorTabSize,
   ForeignKeyRef,
+  GridDateFormat,
+  GridNullDisplay,
+  GridRowDensity,
   OpenTabDraft,
   QueryExecutionResult,
   QueryHistoryInput,
   QueryHistoryItem,
+  QueryTimeoutOption,
   RowLimitOption,
   SavedQueryItem,
   SchemaObjectSummary,
@@ -52,6 +66,7 @@ import type {
   UiFontScale,
   UiLanguage,
   UiTheme,
+  UpdateChannel,
 } from '../../../shared/types';
 import {
   deleteVaultQueryWithFallback,
@@ -241,7 +256,20 @@ export interface WorkspaceState {
   sqlFormatStyle: SqlFormatStyle;
   autoFormatSql: boolean;
   autoAliasTables: boolean;
+  editorFontFamily: EditorFontFamily;
+  editorTabSize: EditorTabSize;
+  editorWordWrap: boolean;
+  editorAutoCloseBrackets: boolean;
   defaultRowLimit: RowLimitOption;
+  gridNullDisplay: GridNullDisplay;
+  gridRowDensity: GridRowDensity;
+  gridWordWrapDefault: boolean;
+  confirmDangerousSql: boolean;
+  updateChannel: UpdateChannel;
+  autoDownloadUpdates: boolean;
+  queryTimeoutMs: QueryTimeoutOption;
+  restoreWorkspaceOnStartup: boolean;
+  gridDateFormat: GridDateFormat;
   sidebarCollapsed: boolean;
   sidebarMode: SidebarMode;
   aiSidebarOpen: boolean;
@@ -375,7 +403,23 @@ export interface WorkspaceState {
   setSqlFormatStyle(style: SqlFormatStyle): void;
   setAutoFormatSql(enabled: boolean): void;
   setAutoAliasTables(enabled: boolean): void;
+  setEditorFontFamily(family: EditorFontFamily): void;
+  setEditorTabSize(size: EditorTabSize): void;
+  setEditorWordWrap(enabled: boolean): void;
+  setEditorAutoCloseBrackets(enabled: boolean): void;
   setDefaultRowLimit(limit: RowLimitOption): void;
+  setGridNullDisplay(mode: GridNullDisplay): void;
+  setGridRowDensity(density: GridRowDensity): void;
+  setGridWordWrapDefault(enabled: boolean): void;
+  setConfirmDangerousSql(enabled: boolean): void;
+  setUpdateChannel(channel: UpdateChannel): void;
+  setAutoDownloadUpdates(enabled: boolean): void;
+  setQueryTimeoutMs(timeoutMs: QueryTimeoutOption): void;
+  setRestoreWorkspaceOnStartup(enabled: boolean): void;
+  setGridDateFormat(format: GridDateFormat): void;
+  exportUiPreferencesJson(): string;
+  importUiPreferencesJson(rawJson: string): { ok: boolean; error?: string };
+  resetUiPreferences(): void;
   formatActiveTabSql(): void;
   toggleSidebar(): void;
   setSidebarMode(mode: SidebarMode): void;
@@ -703,81 +747,21 @@ function createBlankTab(
 }
 
 const UI_PREFS_STORAGE_KEY = 'dbvolt:ui-preferences';
-const THEME_ORDER: UiTheme[] = ['midnight', 'ocean', 'daylight'];
-const FONT_SCALE_ORDER: UiFontScale[] = ['compact', 'default', 'large', 'xlarge'];
 
-interface SavedUiPreferences {
-  theme: UiTheme;
-  language: UiLanguage;
-  fontScale: UiFontScale;
-  sqlFormatStyle: SqlFormatStyle;
-  autoFormatSql: boolean;
-  autoAliasTables: boolean;
-  defaultRowLimit: RowLimitOption;
-}
+type SavedUiPreferences = UiPreferencesPayload;
 
 function readSavedUiPreferences(): SavedUiPreferences {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as {
-          theme?: string;
-          language?: string;
-          fontScale?: string;
-          sqlFormatStyle?: string;
-          autoFormatSql?: boolean;
-          autoAliasTables?: boolean;
-          defaultRowLimit?: unknown;
-        };
-        const theme: UiTheme =
-          parsed.theme === 'ocean' || parsed.theme === 'daylight' || parsed.theme === 'midnight'
-            ? parsed.theme
-            : 'midnight';
-        const language: UiLanguage = parsed.language === 'id' ? 'id' : 'en';
-        const fontScale: UiFontScale =
-          parsed.fontScale === 'compact' ||
-          parsed.fontScale === 'default' ||
-          parsed.fontScale === 'large' ||
-          parsed.fontScale === 'xlarge'
-            ? parsed.fontScale
-            : 'default';
-        const sqlFormatStyle: SqlFormatStyle =
-          parsed.sqlFormatStyle === 'compact' ||
-          parsed.sqlFormatStyle === 'river' ||
-          parsed.sqlFormatStyle === 'standard'
-            ? parsed.sqlFormatStyle
-            : 'standard';
-        const autoFormatSql = Boolean(parsed.autoFormatSql);
-        const autoAliasTables =
-          parsed.autoAliasTables === undefined ? true : Boolean(parsed.autoAliasTables);
-        const defaultRowLimit =
-          parsed.defaultRowLimit === undefined
-            ? DEFAULT_QUERY_ROW_LIMIT
-            : normalizeRowLimit(parsed.defaultRowLimit, DEFAULT_QUERY_ROW_LIMIT);
-        return {
-          theme,
-          language,
-          fontScale,
-          sqlFormatStyle,
-          autoFormatSql,
-          autoAliasTables,
-          defaultRowLimit,
-        };
+        return normalizeUiPreferences(JSON.parse(raw));
       }
     }
   } catch {
     // Ignore unavailable localStorage in headless test environments
   }
-  return {
-    theme: 'midnight',
-    language: 'en',
-    fontScale: 'default',
-    sqlFormatStyle: 'standard',
-    autoFormatSql: false,
-    autoAliasTables: true,
-    defaultRowLimit: DEFAULT_QUERY_ROW_LIMIT,
-  };
+  return { ...DEFAULT_UI_PREFERENCES };
 }
 
 function saveUiPreferences(prefs: SavedUiPreferences): void {
@@ -799,6 +783,12 @@ function applyDocumentTheme(theme: UiTheme): void {
 function applyDocumentFontScale(scale: UiFontScale): void {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.fontScale = scale;
+  }
+}
+
+function applyDocumentEditorFontFamily(family: EditorFontFamily): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--font-editor-family', getEditorFontStack(family));
   }
 }
 
@@ -955,19 +945,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
   };
 
   const initialPrefs: SavedUiPreferences = injectedApi
-    ? {
-        theme: 'midnight',
-        language: 'en',
-        fontScale: 'default',
-        sqlFormatStyle: 'standard',
-        autoFormatSql: false,
-        autoAliasTables: true,
-        defaultRowLimit: DEFAULT_QUERY_ROW_LIMIT,
-      }
+    ? { ...DEFAULT_UI_PREFERENCES }
     : readSavedUiPreferences();
   if (!injectedApi) {
     applyDocumentTheme(initialPrefs.theme);
     applyDocumentFontScale(initialPrefs.fontScale);
+    applyDocumentEditorFontFamily(initialPrefs.editorFontFamily);
   }
 
   const persistCurrentUiPrefs = (patch: Partial<SavedUiPreferences>): void => {
@@ -979,8 +962,22 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       sqlFormatStyle: patch.sqlFormatStyle ?? s.sqlFormatStyle,
       autoFormatSql: patch.autoFormatSql ?? s.autoFormatSql,
       autoAliasTables: patch.autoAliasTables ?? s.autoAliasTables,
+      editorFontFamily: patch.editorFontFamily ?? s.editorFontFamily,
+      editorTabSize: patch.editorTabSize ?? s.editorTabSize,
+      editorWordWrap: patch.editorWordWrap ?? s.editorWordWrap,
+      editorAutoCloseBrackets: patch.editorAutoCloseBrackets ?? s.editorAutoCloseBrackets,
       defaultRowLimit:
         patch.defaultRowLimit !== undefined ? patch.defaultRowLimit : s.defaultRowLimit,
+      gridNullDisplay: patch.gridNullDisplay ?? s.gridNullDisplay,
+      gridRowDensity: patch.gridRowDensity ?? s.gridRowDensity,
+      gridWordWrapDefault: patch.gridWordWrapDefault ?? s.gridWordWrapDefault,
+      confirmDangerousSql: patch.confirmDangerousSql ?? s.confirmDangerousSql,
+      updateChannel: patch.updateChannel ?? s.updateChannel,
+      autoDownloadUpdates: patch.autoDownloadUpdates ?? s.autoDownloadUpdates,
+      queryTimeoutMs: patch.queryTimeoutMs !== undefined ? patch.queryTimeoutMs : s.queryTimeoutMs,
+      restoreWorkspaceOnStartup:
+        patch.restoreWorkspaceOnStartup ?? s.restoreWorkspaceOnStartup,
+      gridDateFormat: patch.gridDateFormat ?? s.gridDateFormat,
     });
   };
 
@@ -995,7 +992,20 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     sqlFormatStyle: initialPrefs.sqlFormatStyle,
     autoFormatSql: initialPrefs.autoFormatSql,
     autoAliasTables: initialPrefs.autoAliasTables,
+    editorFontFamily: initialPrefs.editorFontFamily,
+    editorTabSize: initialPrefs.editorTabSize,
+    editorWordWrap: initialPrefs.editorWordWrap,
+    editorAutoCloseBrackets: initialPrefs.editorAutoCloseBrackets,
     defaultRowLimit: initialPrefs.defaultRowLimit,
+    gridNullDisplay: initialPrefs.gridNullDisplay,
+    gridRowDensity: initialPrefs.gridRowDensity,
+    gridWordWrapDefault: initialPrefs.gridWordWrapDefault,
+    confirmDangerousSql: initialPrefs.confirmDangerousSql,
+    updateChannel: initialPrefs.updateChannel,
+    autoDownloadUpdates: initialPrefs.autoDownloadUpdates,
+    queryTimeoutMs: initialPrefs.queryTimeoutMs,
+    restoreWorkspaceOnStartup: initialPrefs.restoreWorkspaceOnStartup,
+    gridDateFormat: initialPrefs.gridDateFormat,
     sidebarCollapsed: false,
     sidebarMode: 'explorer',
     aiSidebarOpen: false,
@@ -1066,13 +1076,15 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         api.history ? api.history.list(300).catch(() => [] as QueryHistoryItem[]) : Promise.resolve([] as QueryHistoryItem[]),
       ]);
 
-      const meaningfulDrafts = drafts.filter(
-        (d) =>
-          d.sql.trim().length > 0 ||
-          Boolean(d.filePath) ||
-          Boolean(d.savedQueryId) ||
-          d.isDirty
-      );
+      const meaningfulDrafts = get().restoreWorkspaceOnStartup
+        ? drafts.filter(
+            (d) =>
+              d.sql.trim().length > 0 ||
+              Boolean(d.filePath) ||
+              Boolean(d.savedQueryId) ||
+              d.isDirty
+          )
+        : [];
 
       let tabs: WorkspaceTab[];
       if (meaningfulDrafts.length > 0) {
@@ -1131,8 +1143,8 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     cycleTheme(): void {
-      const idx = THEME_ORDER.indexOf(get().theme);
-      const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+      const idx = UI_THEMES.indexOf(get().theme);
+      const next = UI_THEMES[(idx + 1) % UI_THEMES.length];
       get().setTheme(next);
     },
 
@@ -1148,14 +1160,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     },
 
     zoomInFont(): void {
-      const idx = FONT_SCALE_ORDER.indexOf(get().fontScale);
-      const next = FONT_SCALE_ORDER[Math.min(FONT_SCALE_ORDER.length - 1, idx + 1)];
+      const idx = UI_FONT_SCALES.indexOf(get().fontScale);
+      const next = UI_FONT_SCALES[Math.min(UI_FONT_SCALES.length - 1, idx + 1)];
       get().setFontScale(next);
     },
 
     zoomOutFont(): void {
-      const idx = FONT_SCALE_ORDER.indexOf(get().fontScale);
-      const next = FONT_SCALE_ORDER[Math.max(0, idx - 1)];
+      const idx = UI_FONT_SCALES.indexOf(get().fontScale);
+      const next = UI_FONT_SCALES[Math.max(0, idx - 1)];
       get().setFontScale(next);
     },
 
@@ -1178,10 +1190,138 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       set({ autoAliasTables });
     },
 
+    setEditorFontFamily(editorFontFamily: EditorFontFamily): void {
+      applyDocumentEditorFontFamily(editorFontFamily);
+      persistCurrentUiPrefs({ editorFontFamily });
+      set({ editorFontFamily });
+    },
+
+    setEditorTabSize(editorTabSize: EditorTabSize): void {
+      persistCurrentUiPrefs({ editorTabSize });
+      set({ editorTabSize });
+    },
+
+    setEditorWordWrap(editorWordWrap: boolean): void {
+      persistCurrentUiPrefs({ editorWordWrap });
+      set({ editorWordWrap });
+    },
+
+    setEditorAutoCloseBrackets(editorAutoCloseBrackets: boolean): void {
+      persistCurrentUiPrefs({ editorAutoCloseBrackets });
+      set({ editorAutoCloseBrackets });
+    },
+
     setDefaultRowLimit(limit: RowLimitOption): void {
       const normalized = normalizeRowLimit(limit, DEFAULT_QUERY_ROW_LIMIT);
       persistCurrentUiPrefs({ defaultRowLimit: normalized });
       set({ defaultRowLimit: normalized });
+    },
+
+    setGridNullDisplay(gridNullDisplay: GridNullDisplay): void {
+      persistCurrentUiPrefs({ gridNullDisplay });
+      set({ gridNullDisplay });
+    },
+
+    setGridRowDensity(gridRowDensity: GridRowDensity): void {
+      persistCurrentUiPrefs({ gridRowDensity });
+      set({ gridRowDensity });
+    },
+
+    setGridWordWrapDefault(gridWordWrapDefault: boolean): void {
+      persistCurrentUiPrefs({ gridWordWrapDefault });
+      set({ gridWordWrapDefault });
+    },
+
+    setConfirmDangerousSql(confirmDangerousSql: boolean): void {
+      persistCurrentUiPrefs({ confirmDangerousSql });
+      set({ confirmDangerousSql });
+    },
+
+    setUpdateChannel(updateChannel: UpdateChannel): void {
+      persistCurrentUiPrefs({ updateChannel });
+      set({ updateChannel });
+      void window?.dbvolt?.updater?.setConfig?.({
+        channel: updateChannel,
+        autoDownload: get().autoDownloadUpdates,
+      });
+    },
+
+    setAutoDownloadUpdates(autoDownloadUpdates: boolean): void {
+      persistCurrentUiPrefs({ autoDownloadUpdates });
+      set({ autoDownloadUpdates });
+      void window?.dbvolt?.updater?.setConfig?.({
+        channel: get().updateChannel,
+        autoDownload: autoDownloadUpdates,
+      });
+    },
+
+    setQueryTimeoutMs(queryTimeoutMs: QueryTimeoutOption): void {
+      persistCurrentUiPrefs({ queryTimeoutMs });
+      set({ queryTimeoutMs });
+    },
+
+    setRestoreWorkspaceOnStartup(restoreWorkspaceOnStartup: boolean): void {
+      persistCurrentUiPrefs({ restoreWorkspaceOnStartup });
+      set({ restoreWorkspaceOnStartup });
+    },
+
+    setGridDateFormat(gridDateFormat: GridDateFormat): void {
+      persistCurrentUiPrefs({ gridDateFormat });
+      set({ gridDateFormat });
+    },
+
+    exportUiPreferencesJson(): string {
+      const s = get();
+      const payload: UiPreferencesPayload = {
+        theme: s.theme,
+        language: s.language,
+        fontScale: s.fontScale,
+        sqlFormatStyle: s.sqlFormatStyle,
+        autoFormatSql: s.autoFormatSql,
+        autoAliasTables: s.autoAliasTables,
+        editorFontFamily: s.editorFontFamily,
+        editorTabSize: s.editorTabSize,
+        editorWordWrap: s.editorWordWrap,
+        editorAutoCloseBrackets: s.editorAutoCloseBrackets,
+        defaultRowLimit: s.defaultRowLimit,
+        gridNullDisplay: s.gridNullDisplay,
+        gridRowDensity: s.gridRowDensity,
+        gridWordWrapDefault: s.gridWordWrapDefault,
+        confirmDangerousSql: s.confirmDangerousSql,
+        updateChannel: s.updateChannel,
+        autoDownloadUpdates: s.autoDownloadUpdates,
+        queryTimeoutMs: s.queryTimeoutMs,
+        restoreWorkspaceOnStartup: s.restoreWorkspaceOnStartup,
+        gridDateFormat: s.gridDateFormat,
+      };
+      return JSON.stringify(payload, null, 2);
+    },
+
+    importUiPreferencesJson(rawJson: string): { ok: boolean; error?: string } {
+      try {
+        const parsed = JSON.parse(rawJson);
+        const normalized = normalizeUiPreferences(parsed);
+        applyDocumentTheme(normalized.theme);
+        applyDocumentFontScale(normalized.fontScale);
+        applyDocumentEditorFontFamily(normalized.editorFontFamily);
+        saveUiPreferences(normalized);
+        set({ ...normalized });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Invalid JSON preferences',
+        };
+      }
+    },
+
+    resetUiPreferences(): void {
+      const defaults = { ...DEFAULT_UI_PREFERENCES };
+      applyDocumentTheme(defaults.theme);
+      applyDocumentFontScale(defaults.fontScale);
+      applyDocumentEditorFontFamily(defaults.editorFontFamily);
+      saveUiPreferences(defaults);
+      set({ ...defaults });
     },
 
     formatActiveTabSql(): void {
@@ -1199,6 +1339,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           const formattedSlice = formatSql(selectedText, {
             style: state.sqlFormatStyle,
             dialect,
+            tabSize: state.editorTabSize,
           });
           const nextSql =
             tab.sql.slice(0, tab.selection.from) +
@@ -1211,7 +1352,11 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         }
       }
 
-      const formatted = formatSql(tab.sql, { style: state.sqlFormatStyle, dialect });
+      const formatted = formatSql(tab.sql, {
+        style: state.sqlFormatStyle,
+        dialect,
+        tabSize: state.editorTabSize,
+      });
       if (formatted !== tab.sql) {
         state.updateTabSql(tab.id, formatted);
       }
@@ -2767,7 +2912,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         return;
       }
 
-      if (!opts?.bypassSafetyGuard) {
+      if (state.confirmDangerousSql && !opts?.bypassSafetyGuard) {
         const targetConn = state.connections.find(
           (c) =>
             c.id ===
@@ -2946,6 +3091,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           sql: sqlToRun,
           selectionStartLine,
           rowLimit: tab.rowLimit,
+          queryTimeoutMs: get().queryTimeoutMs,
         });
 
         const hasErrors = res.messages.some((m) => m.level === 'error');
@@ -3470,6 +3616,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               sql: sqlToRun,
               selectionStartLine,
               rowLimit: tab.rowLimit,
+              queryTimeoutMs: get().queryTimeoutMs,
             });
             const errMsg = res.messages.find((m) => m.level === 'error');
             const hasErrors = Boolean(errMsg);

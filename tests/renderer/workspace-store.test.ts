@@ -248,7 +248,26 @@ describe('workspace-store', () => {
     expect(store.getState().theme).toBe('ocean');
 
     store.getState().cycleTheme();
+    expect(store.getState().theme).toBe('nord');
+    store.getState().cycleTheme();
+    expect(store.getState().theme).toBe('monokai');
+    store.getState().cycleTheme();
     expect(store.getState().theme).toBe('daylight');
+    store.getState().cycleTheme();
+    expect(store.getState().theme).toBe('warm-paper');
+    store.getState().cycleTheme();
+    expect(store.getState().theme).toBe('midnight');
+
+    store.getState().setEditorTabSize(4);
+    store.getState().setGridNullDisplay('NULL_UPPER');
+    const exported = store.getState().exportUiPreferencesJson();
+    store.getState().resetUiPreferences();
+    expect(store.getState().editorTabSize).toBe(2);
+    expect(store.getState().gridNullDisplay).toBe('null');
+    const importRes = store.getState().importUiPreferencesJson(exported);
+    expect(importRes.ok).toBe(true);
+    expect(store.getState().editorTabSize).toBe(4);
+    expect(store.getState().gridNullDisplay).toBe('NULL_UPPER');
 
     store.getState().toggleSidebar();
     expect(store.getState().sidebarCollapsed).toBe(true);

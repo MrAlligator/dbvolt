@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { app, ipcMain, type BrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
-import type { AppUpdateStatus } from '../shared/types';
+import type { AppUpdateStatus, UpdateChannel } from '../shared/types';
 
 let initialized = false;
 
@@ -124,6 +124,16 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
       autoUpdater.quitAndInstall();
     }
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.UPDATER_SET_CONFIG,
+    (_event, cfg?: { channel?: UpdateChannel; autoDownload?: boolean }) => {
+      const isBeta = cfg?.channel === 'beta';
+      autoUpdater.allowPrerelease = isBeta;
+      autoUpdater.channel = isBeta ? 'beta' : 'latest';
+      autoUpdater.autoDownload = Boolean(cfg?.autoDownload);
+    }
+  );
 
   if (!updaterReady) {
     return;

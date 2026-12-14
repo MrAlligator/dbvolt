@@ -37,6 +37,7 @@ import type {
   UiLanguage,
   UiTheme,
 } from '../../../shared/types';
+import { isDarkTheme as isDarkStudioTheme } from '../../../shared/ui-preferences';
 import { getTranslations } from '../i18n/translations';
 import {
   getWorkspaceStore,
@@ -229,7 +230,7 @@ export function TableStructureDesigner({
   onDirtyChange,
 }: TableStructureDesignerProps): React.JSX.Element {
   const t = getTranslations(language);
-  const isDark = theme !== 'daylight';
+  const isDark = isDarkStudioTheme(theme);
   const loadColumns = useWorkspaceStore((s) => s.loadColumns);
   const loadSchemaBundle = useWorkspaceStore((s) => s.loadSchemaBundle);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);

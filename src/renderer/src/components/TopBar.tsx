@@ -38,6 +38,7 @@ import {
   formatResultSetSqlInsert,
 } from '../../../shared/export-formatters';
 import type { AppUpdateStatus } from '../../../shared/types';
+import { isLightTheme } from '../../../shared/ui-preferences';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
@@ -717,7 +718,7 @@ export function TopBar(): React.JSX.Element {
             className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            {theme === 'daylight' ? (
+            {isLightTheme(theme) ? (
               <Sun className="h-3.5 w-3.5" />
             ) : (
               <Moon className="h-3.5 w-3.5" />

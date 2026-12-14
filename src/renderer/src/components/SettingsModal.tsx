@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Download,
   Eye,
   EyeOff,
   FileCode2,
@@ -13,10 +14,12 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
   Sparkles,
   Table2,
   Trash2,
   Type,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -27,12 +30,26 @@ import {
   type AiSettingsConfig,
 } from '../../../shared/ai-assistant';
 import type { SqlFormatStyle } from '../../../shared/sql-formatter';
-import type { AppUpdateStatus, UiFontScale, UiLanguage, UiTheme } from '../../../shared/types';
+import { isLightTheme } from '../../../shared/ui-preferences';
+import type {
+  AppUpdateStatus,
+  EditorFontFamily,
+  EditorTabSize,
+  GridDateFormat,
+  GridNullDisplay,
+  GridRowDensity,
+  QueryTimeoutOption,
+  UiFontScale,
+  UiLanguage,
+  UiTheme,
+  UpdateChannel,
+} from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { RowLimitControl } from './RowLimitControl';
+import { UpdatesSettingsSection } from './settings/UpdatesSettingsSection';
 
-type SettingsTabId = 'appearance' | 'editor' | 'results' | 'ai';
+type SettingsTabId = 'appearance' | 'editor' | 'results' | 'ai' | 'updates';
 
 export function SettingsModal(): React.JSX.Element | null {
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
@@ -43,6 +60,19 @@ export function SettingsModal(): React.JSX.Element | null {
   const sqlFormatStyle = useWorkspaceStore((s) => s.sqlFormatStyle);
   const autoFormatSql = useWorkspaceStore((s) => s.autoFormatSql);
   const autoAliasTables = useWorkspaceStore((s) => s.autoAliasTables);
+  const editorFontFamily = useWorkspaceStore((s) => s.editorFontFamily);
+  const editorTabSize = useWorkspaceStore((s) => s.editorTabSize);
+  const editorWordWrap = useWorkspaceStore((s) => s.editorWordWrap);
+  const editorAutoCloseBrackets = useWorkspaceStore((s) => s.editorAutoCloseBrackets);
+  const gridNullDisplay = useWorkspaceStore((s) => s.gridNullDisplay);
+  const gridRowDensity = useWorkspaceStore((s) => s.gridRowDensity);
+  const gridWordWrapDefault = useWorkspaceStore((s) => s.gridWordWrapDefault);
+  const confirmDangerousSql = useWorkspaceStore((s) => s.confirmDangerousSql);
+  const updateChannel = useWorkspaceStore((s) => s.updateChannel);
+  const autoDownloadUpdates = useWorkspaceStore((s) => s.autoDownloadUpdates);
+  const queryTimeoutMs = useWorkspaceStore((s) => s.queryTimeoutMs);
+  const restoreWorkspaceOnStartup = useWorkspaceStore((s) => s.restoreWorkspaceOnStartup);
+  const gridDateFormat = useWorkspaceStore((s) => s.gridDateFormat);
 
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
@@ -53,6 +83,25 @@ export function SettingsModal(): React.JSX.Element | null {
   const setSqlFormatStyle = useWorkspaceStore((s) => s.setSqlFormatStyle);
   const setAutoFormatSql = useWorkspaceStore((s) => s.setAutoFormatSql);
   const setAutoAliasTables = useWorkspaceStore((s) => s.setAutoAliasTables);
+  const setEditorFontFamily = useWorkspaceStore((s) => s.setEditorFontFamily);
+  const setEditorTabSize = useWorkspaceStore((s) => s.setEditorTabSize);
+  const setEditorWordWrap = useWorkspaceStore((s) => s.setEditorWordWrap);
+  const setEditorAutoCloseBrackets = useWorkspaceStore((s) => s.setEditorAutoCloseBrackets);
+  const setGridNullDisplay = useWorkspaceStore((s) => s.setGridNullDisplay);
+  const setGridRowDensity = useWorkspaceStore((s) => s.setGridRowDensity);
+  const setGridWordWrapDefault = useWorkspaceStore((s) => s.setGridWordWrapDefault);
+  const setConfirmDangerousSql = useWorkspaceStore((s) => s.setConfirmDangerousSql);
+  const setUpdateChannel = useWorkspaceStore((s) => s.setUpdateChannel);
+  const setAutoDownloadUpdates = useWorkspaceStore((s) => s.setAutoDownloadUpdates);
+  const setQueryTimeoutMs = useWorkspaceStore((s) => s.setQueryTimeoutMs);
+  const setRestoreWorkspaceOnStartup = useWorkspaceStore((s) => s.setRestoreWorkspaceOnStartup);
+  const setGridDateFormat = useWorkspaceStore((s) => s.setGridDateFormat);
+  const exportUiPreferencesJson = useWorkspaceStore((s) => s.exportUiPreferencesJson);
+  const importUiPreferencesJson = useWorkspaceStore((s) => s.importUiPreferencesJson);
+  const resetUiPreferences = useWorkspaceStore((s) => s.resetUiPreferences);
+
+  const [prefsNotice, setPrefsNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const importPrefsInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const [activeSection, setActiveSection] = useState<SettingsTabId>('appearance');
   const [searchQuery, setSearchQuery] = useState('');
@@ -68,9 +117,10 @@ export function SettingsModal(): React.JSX.Element | null {
     if (!settingsOpen) return;
     const updater = window.dbvolt?.updater;
     if (!updater) return;
+    void updater.setConfig?.({ channel: updateChannel, autoDownload: autoDownloadUpdates });
     void updater.getState().then((s) => setUpdateStatus(s)).catch(() => undefined);
     return updater.onStatus((next) => setUpdateStatus(next));
-  }, [settingsOpen]);
+  }, [settingsOpen, updateChannel, autoDownloadUpdates]);
   const [aiBusy, setAiBusy] = useState(false);
   const [availableModels, setAvailableModels] = useState<AiModelOption[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -160,12 +210,36 @@ export function SettingsModal(): React.JSX.Element | null {
       accent: '#38bdf8',
     },
     {
+      id: 'nord',
+      title: t.themeNord,
+      desc: t.themeNordDesc,
+      bg: '#222731',
+      bar: '#292e39',
+      accent: '#88c0d0',
+    },
+    {
+      id: 'monokai',
+      title: t.themeMonokai,
+      desc: t.themeMonokaiDesc,
+      bg: '#181915',
+      bar: '#22231e',
+      accent: '#e6db74',
+    },
+    {
       id: 'daylight',
       title: t.themeDaylight,
       desc: t.themeDaylightDesc,
       bg: '#f8fafc',
       bar: '#ffffff',
       accent: '#2563eb',
+    },
+    {
+      id: 'warm-paper',
+      title: t.themeWarmPaper,
+      desc: t.themeWarmPaperDesc,
+      bg: '#f7f4ec',
+      bar: '#ece6d9',
+      accent: '#b45309',
     },
   ];
 
@@ -216,6 +290,12 @@ export function SettingsModal(): React.JSX.Element | null {
       label: `${t.aiSettingsSection} & ${t.shortcutsSection}`,
       keywords: 'ai gemini openai claude ollama api key endpoint header token model shortcut pintasan',
       icon: <Sparkles className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
+    },
+    {
+      id: 'updates',
+      label: t.updatesTab,
+      keywords: 'update pembaruan version versi beta stable saluran channel release rilis',
+      icon: <RefreshCw className="h-3.5 w-3.5" style={{ color: '#a78bfa' }} />,
     },
   ];
 
@@ -437,8 +517,9 @@ export function SettingsModal(): React.JSX.Element | null {
                               <span
                                 className="h-1.5 w-10 rounded-full opacity-35"
                                 style={{
-                                  backgroundColor:
-                                    item.id === 'daylight' ? '#334155' : '#cbd5e1',
+                                  backgroundColor: isLightTheme(item.id)
+                                    ? '#334155'
+                                    : '#cbd5e1',
                                 }}
                               />
                             </div>
@@ -550,6 +631,128 @@ export function SettingsModal(): React.JSX.Element | null {
                     })}
                   </div>
                 </div>
+
+                {/* Startup Behavior */}
+                <label
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl p-3.5"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div>
+                    <div className="text-xs font-semibold">{t.restoreStartupToggle}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.restoreStartupHint}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={restoreWorkspaceOnStartup}
+                    onChange={(e) => setRestoreWorkspaceOnStartup(e.target.checked)}
+                  />
+                </label>
+
+                {/* Preferences Backup & Reset */}
+                <div
+                  className="rounded-xl p-3.5"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold">{t.prefsPortabilitySection}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t.prefsPortabilityDesc}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const json = exportUiPreferencesJson();
+                        const blob = new Blob([json], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'dbvolt-preferences.json';
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        setPrefsNotice({ kind: 'ok', text: t.prefsExportedMsg });
+                      }}
+                      className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{t.exportPrefsBtn}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => importPrefsInputRef.current?.click()}
+                      className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{t.importPrefsBtn}</span>
+                    </button>
+                    <input
+                      ref={importPrefsInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        void file.text().then((raw) => {
+                          const res = importUiPreferencesJson(raw);
+                          setPrefsNotice(
+                            res.ok
+                              ? { kind: 'ok', text: t.prefsImportedMsg }
+                              : { kind: 'err', text: `${t.prefsImportErrorMsg} (${res.error ?? ''})` }
+                          );
+                        });
+                        e.target.value = '';
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetUiPreferences();
+                        setPrefsNotice({ kind: 'ok', text: t.prefsResetMsg });
+                      }}
+                      className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--status-warn)',
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{t.resetPrefsBtn}</span>
+                    </button>
+                  </div>
+                  {prefsNotice && (
+                    <div
+                      className="mt-2 text-[11px] font-medium"
+                      style={{
+                        color: prefsNotice.kind === 'ok' ? 'var(--status-ok)' : 'var(--status-err)',
+                      }}
+                    >
+                      {prefsNotice.text}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -588,6 +791,87 @@ export function SettingsModal(): React.JSX.Element | null {
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Editor Font Family & Tab Size */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
+                      <Type className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                      <span>{t.editorFontSection}</span>
+                    </div>
+                    <p className="mb-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.editorFontDesc}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: 'cascadia', label: 'Cascadia Code' },
+                          { id: 'jetbrains', label: 'JetBrains Mono' },
+                          { id: 'fira', label: 'Fira Code' },
+                          { id: 'system', label: 'System Mono' },
+                        ] as Array<{ id: EditorFontFamily; label: string }>
+                      ).map((opt) => {
+                        const selected = editorFontFamily === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setEditorFontFamily(opt.id)}
+                            className="flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-all"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-control)',
+                              border: selected
+                                ? '1px solid var(--accent)'
+                                : '1px solid var(--border-hairline)',
+                            }}
+                          >
+                            <span className="truncate font-medium">{opt.label}</span>
+                            {selected && (
+                              <Check className="h-3 w-3 shrink-0" style={{ color: 'var(--accent)' }} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
+                      <span>{t.editorTabSizeSection}</span>
+                    </div>
+                    <p className="mb-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.editorTabSizeHint}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([2, 4] as EditorTabSize[]).map((sz) => {
+                        const selected = editorTabSize === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setEditorTabSize(sz)}
+                            className="flex items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-all"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-control)',
+                              border: selected
+                                ? '1px solid var(--accent)'
+                                : '1px solid var(--border-hairline)',
+                            }}
+                          >
+                            <span className="font-mono-tabular font-semibold">{sz} spaces</span>
+                            {selected && (
+                              <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -631,12 +915,52 @@ export function SettingsModal(): React.JSX.Element | null {
                       onChange={(e) => setAutoAliasTables(e.target.checked)}
                     />
                   </label>
+
+                  <label
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold">{t.editorWordWrapToggle}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t.editorWordWrapHint}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={editorWordWrap}
+                      onChange={(e) => setEditorWordWrap(e.target.checked)}
+                    />
+                  </label>
+
+                  <label
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold">{t.editorAutoCloseToggle}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t.editorAutoCloseHint}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={editorAutoCloseBrackets}
+                      onChange={(e) => setEditorAutoCloseBrackets(e.target.checked)}
+                    />
+                  </label>
                 </div>
               </div>
             )}
 
             {activeSection === 'results' && (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div>
                   <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
                     <ListFilter className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
@@ -655,6 +979,191 @@ export function SettingsModal(): React.JSX.Element | null {
                     applyLabel={t.applyRowLimitBtn}
                     ariaLabel={t.defaultRowLimitSection}
                   />
+                </div>
+
+                {/* NULL Display & Row Density */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="mb-1 text-xs font-semibold">{t.gridNullDisplaySection}</div>
+                    <p className="mb-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.gridNullDisplayDesc}
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'null', label: 'null' },
+                          { id: 'NULL_UPPER', label: 'NULL' },
+                          { id: 'dash', label: '—' },
+                        ] as Array<{ id: GridNullDisplay; label: string }>
+                      ).map((opt) => {
+                        const selected = gridNullDisplay === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setGridNullDisplay(opt.id)}
+                            className="flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 font-mono-tabular text-xs font-semibold transition-all"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-control)',
+                              border: selected
+                                ? '1px solid var(--accent)'
+                                : '1px solid var(--border-hairline)',
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-xs font-semibold">{t.gridDensitySection}</div>
+                    <div className="mt-6 grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'compact', label: t.gridDensityCompact },
+                          { id: 'standard', label: t.gridDensityStandard },
+                          { id: 'comfortable', label: t.gridDensityComfortable },
+                        ] as Array<{ id: GridRowDensity; label: string }>
+                      ).map((opt) => {
+                        const selected = gridRowDensity === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setGridRowDensity(opt.id)}
+                            className="flex items-center justify-center gap-1 rounded-xl px-2 py-2 text-xs font-medium transition-all"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-control)',
+                              border: selected
+                                ? '1px solid var(--accent)'
+                                : '1px solid var(--border-hairline)',
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Date Format & Query Timeout */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="mb-1 text-xs font-semibold">{t.gridDateFormatSection}</div>
+                    <p className="mb-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.gridDateFormatDesc}
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'raw', label: t.gridDateRaw },
+                          { id: 'iso', label: 'ISO' },
+                          { id: 'local', label: t.gridDateLocal },
+                        ] as Array<{ id: GridDateFormat; label: string }>
+                      ).map((opt) => {
+                        const selected = gridDateFormat === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setGridDateFormat(opt.id)}
+                            title={opt.id === 'iso' ? t.gridDateIso : opt.label}
+                            className="flex items-center justify-center rounded-xl px-2 py-2 text-xs font-medium transition-all"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-control)',
+                              border: selected
+                                ? '1px solid var(--accent)'
+                                : '1px solid var(--border-hairline)',
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-xs font-semibold">{t.queryTimeoutSection}</div>
+                    <p className="mb-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {t.queryTimeoutDesc}
+                    </p>
+                    <select
+                      value={queryTimeoutMs}
+                      onChange={(e) =>
+                        setQueryTimeoutMs(Number(e.target.value) as QueryTimeoutOption)
+                      }
+                      className="w-full rounded-xl px-3 py-2 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-control)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <option value={0}>{t.queryTimeoutNone}</option>
+                      <option value={15000}>15s</option>
+                      <option value={30000}>30s</option>
+                      <option value={60000}>60s</option>
+                      <option value={120000}>120s</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <label
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold">{t.gridWordWrapDefaultToggle}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {t.gridWordWrapDefaultHint}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={gridWordWrapDefault}
+                      onChange={(e) => setGridWordWrapDefault(e.target.checked)}
+                    />
+                  </label>
+
+                  <label
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl p-3"
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div className="flex items-start gap-2">
+                      <ShieldAlert
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        style={{ color: 'var(--status-warn)' }}
+                      />
+                      <div>
+                        <div className="text-xs font-semibold">{t.safetyGuardToggle}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {t.safetyGuardHint}
+                        </div>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={confirmDangerousSql}
+                      onChange={(e) => setConfirmDangerousSql(e.target.checked)}
+                    />
+                  </label>
                 </div>
               </div>
             )}
@@ -1098,6 +1607,20 @@ export function SettingsModal(): React.JSX.Element | null {
                   </div>
                 </div>
               </div>
+            )}
+
+            {activeSection === 'updates' && (
+              <UpdatesSettingsSection
+                t={t}
+                language={language}
+                updateStatus={updateStatus}
+                setUpdateStatus={setUpdateStatus}
+                setUpdateModalOpen={setUpdateModalOpen}
+                updateChannel={updateChannel}
+                setUpdateChannel={setUpdateChannel}
+                autoDownloadUpdates={autoDownloadUpdates}
+                setAutoDownloadUpdates={setAutoDownloadUpdates}
+              />
             )}
           </div>
         </div>

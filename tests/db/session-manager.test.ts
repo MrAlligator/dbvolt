@@ -279,4 +279,62 @@ describe('SessionManager', () => {
 
     await mgr.disposeAll();
   });
+
+  it('cancels a slow query when queryTimeoutMs expires and records a timeout error message', async () => {
+    const conn = store.saveConnection({
+      name: 'Slow Conn',
+      dialect: 'postgres',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'appdb',
+      username: 'postgres',
+    });
+
+    const cancelSpy = vi.fn(async () => undefined);
+    const mgr = new SessionManager(store, () => ({
+      dialect: 'postgres',
+      testConnection: async () => ({ ok: true, serverVersion: '16.0' }),
+      listDatabases: async () => ['appdb'],
+      listSchemas: async () => ['public'],
+      listObjects: async () => [],
+      listColumns: async () => [],
+      getObjectDefinition: async () => '',
+      peekRowByColumn: async () => ({
+        index: 0,
+        columns: [],
+        rows: [],
+        truncated: false,
+        elapsedMs: 1,
+      }),
+      closePool: async () => undefined,
+      createTabSession: async () => ({
+        executeBatch: async () => {
+          await new Promise((r) => setTimeout(r, 80));
+          return {
+            resultSets: [],
+            messages: [],
+            affectedRows: 0,
+            hasOpenTransaction: false,
+          };
+        },
+        cancelCurrent: cancelSpy,
+        hasOpenTransaction: () => false,
+        rollbackAndClose: async () => undefined,
+      }),
+    }));
+
+    const res = await mgr.executeTabQuery({
+      tabId: 'tab-timeout',
+      connectionId: conn.id,
+      sql: 'SELECT pg_sleep(5);',
+      rowLimit: 100,
+      queryTimeoutMs: 25,
+    });
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(res.cancelled).toBe(true);
+    expect(res.messages.some((m) => m.level === 'error' && /timed out/i.test(m.text))).toBe(true);
+
+    await mgr.disposeAll();
+  });
 });

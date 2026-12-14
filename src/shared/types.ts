@@ -1,10 +1,24 @@
 export type DbDialect = 'mssql' | 'postgres' | 'mysql' | 'sqlite';
 
-export type UiTheme = 'midnight' | 'ocean' | 'daylight';
+export type UiTheme = 'midnight' | 'ocean' | 'daylight' | 'nord' | 'monokai' | 'warm-paper';
 
 export type UiLanguage = 'en' | 'id';
 
 export type UiFontScale = 'compact' | 'default' | 'large' | 'xlarge';
+
+export type EditorFontFamily = 'cascadia' | 'jetbrains' | 'fira' | 'system';
+
+export type EditorTabSize = 2 | 4;
+
+export type GridNullDisplay = 'null' | 'NULL_UPPER' | 'dash';
+
+export type GridRowDensity = 'compact' | 'standard' | 'comfortable';
+
+export type UpdateChannel = 'stable' | 'beta';
+
+export type GridDateFormat = 'raw' | 'iso' | 'local';
+
+export type QueryTimeoutOption = 0 | 15000 | 30000 | 60000 | 120000;
 
 export type MssqlAuthType = 'sql' | 'windows' | 'ntlm';
 
@@ -136,6 +150,7 @@ export interface QueryExecutionRequest {
   sql: string;
   selectionStartLine?: number;
   rowLimit: RowLimitOption;
+  queryTimeoutMs?: number;
 }
 
 export interface QueryExecutionResult {
@@ -294,7 +309,15 @@ export interface DbVoltApi {
     check(): Promise<AppUpdateStatus>;
     download?(): Promise<void>;
     install(): Promise<void>;
+    setConfig?(cfg: { channel: UpdateChannel; autoDownload: boolean }): Promise<void>;
     onStatus(cb: (status: AppUpdateStatus) => void): () => void;
+  };
+  runtimeInfo?: {
+    electron: string;
+    node: string;
+    chrome: string;
+    platform: string;
+    arch: string;
   };
   backup?: {
     pickOutput(args: {

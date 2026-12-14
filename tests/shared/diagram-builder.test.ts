@@ -4,6 +4,7 @@ import {
   buildSchemaDiagramGraph,
   computeDiagramLayout,
   exportDiagramMermaid,
+  getVisibleDiagramColumns,
   parseSqlJoinGraph,
 } from '../../src/shared/diagram-builder';
 import type { DatabaseSchemaBundle } from '../../src/shared/types';
@@ -127,5 +128,26 @@ describe('diagram-builder', () => {
     const starGraph = buildQueryDiagramGraph(starSql, sampleBundle, { selectedOnly: true });
     const starCols = starGraph.nodes.find((n) => n.table === 'users')?.columns.map((c) => c.name) ?? [];
     expect(starCols).toEqual(['id', 'username', 'role_id']);
+  });
+
+  it('keeps highlighted join/FK columns visible even when a table has more than 12 columns', () => {
+    const manyCols = Array.from({ length: 18 }, (_, i) => ({
+      name: i === 15 ? 'department_id' : `col_${i}`,
+      dataType: 'int',
+      isPrimaryKey: i === 0,
+      isForeignKey: i === 15,
+    }));
+    const visible = getVisibleDiagramColumns({
+      id: 'dbo.big_table',
+      schema: 'dbo',
+      table: 'big_table',
+      kind: 'table',
+      columns: manyCols,
+      highlightedColumns: ['department_id'],
+      x: 0,
+      y: 0,
+    });
+    expect(visible).toHaveLength(13);
+    expect(visible.some((c) => c.name === 'department_id')).toBe(true);
   });
 });

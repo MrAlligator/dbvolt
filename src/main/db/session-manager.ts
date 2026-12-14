@@ -228,7 +228,17 @@ export class SessionManager {
     const allResultSets: BatchResultSet[] = [];
     const allMessages: QueryMessage[] = [];
     let totalAffectedRows = 0;
+    let timedOut = false;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    if (req.queryTimeoutMs && req.queryTimeoutMs > 0) {
+      timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        entry.cancelRequested = true;
+        void entry.session.cancelCurrent().catch(() => undefined);
+      }, req.queryTimeoutMs);
+    }
 
+    try {
     for (let bIdx = 0; bIdx < batches.length; bIdx++) {
       const batch = batches[bIdx];
       let encounteredError = false;
@@ -318,8 +328,19 @@ export class SessionManager {
         break;
       }
     }
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    }
 
-    if (entry.cancelRequested) {
+    if (timedOut && req.queryTimeoutMs) {
+      allMessages.push({
+        level: 'error',
+        text: `Query execution timed out after ${Math.round(req.queryTimeoutMs / 1000)}s.`,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (entry.cancelRequested) {
       allMessages.push({
         level: 'warning',
         text: 'Query execution cancelled by user.',

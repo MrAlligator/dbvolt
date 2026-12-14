@@ -53,6 +53,7 @@ export const IPC_CHANNELS = {
   UPDATER_DOWNLOAD: 'updater:download',
   UPDATER_INSTALL: 'updater:install',
   UPDATER_GET_STATE: 'updater:getState',
+  UPDATER_SET_CONFIG: 'updater:setConfig',
   UPDATER_STATUS: 'updater:status',
 
   BACKUP_PICK_OUTPUT: 'backup:pickOutput',

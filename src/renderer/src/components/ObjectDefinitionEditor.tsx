@@ -18,6 +18,7 @@ import type {
   UiLanguage,
   UiTheme,
 } from '../../../shared/types';
+import { isDarkTheme as isDarkStudioTheme } from '../../../shared/ui-preferences';
 import { getTranslations } from '../i18n/translations';
 import {
   createSmartSqlCompletionSource,
@@ -99,7 +100,7 @@ export function ObjectDefinitionEditor({
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartment = useRef(new Compartment());
   const readOnlyCompartment = useRef(new Compartment());
-  const isDarkTheme = theme !== 'daylight';
+  const isDarkTheme = isDarkStudioTheme(theme);
 
   const fetchDefinition = async (): Promise<void> => {
     setLoading(true);
