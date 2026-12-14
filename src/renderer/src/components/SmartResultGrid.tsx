@@ -327,8 +327,8 @@ export function SmartResultGrid({
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const toolbarWidth = useElementWidth(toolbarRef, 960);
   const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
-    mediumBelow: 840,
-    compactBelow: 620,
+    mediumBelow: 1220,
+    compactBelow: 780,
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
@@ -1477,6 +1477,7 @@ export function SmartResultGrid({
 
           {resultSet.truncated && (
             <span
+              title={t.cappedAtLimit}
               className="flex h-[22px] shrink-0 items-center rounded-full px-2 text-[10px] font-medium"
               style={{
                 backgroundColor: 'rgba(251, 191, 36, 0.14)',
@@ -1484,7 +1485,7 @@ export function SmartResultGrid({
                 color: 'var(--status-warn)',
               }}
             >
-              {t.cappedAtLimit}
+              {toolbarDensity === 'wide' ? t.cappedAtLimit : 'Limit'}
             </span>
           )}
 
@@ -1509,7 +1510,7 @@ export function SmartResultGrid({
 
         {/* Right Unified Control Cluster: Quick Filter | Edit Controls | Columns & Export */}
         {!collapsed && (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5">
             {resultSet.columns.length > 0 && (
               <div
                 className="flex h-[26px] min-w-[92px] shrink items-center gap-1.5 rounded-md px-2 transition-[width] duration-150"
