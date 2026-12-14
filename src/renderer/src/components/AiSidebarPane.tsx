@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CornerDownLeft,
   Database,
@@ -96,25 +98,112 @@ function loadSavedAiWidth(): number {
   }
 }
 
-function renderInlineCode(text: string): React.ReactNode {
-  const parts = text.split(/(`[^`\r\n]+`)/g);
-  return parts.map((part, i) =>
-    part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
-      <code
-        key={i}
-        className="rounded px-1 py-0.2 font-mono text-[10.5px]"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          border: '1px solid var(--border-hairline)',
-          color: 'var(--accent-text)',
-        }}
+function renderInlineMarkdown(text: string): React.ReactNode {
+  const tokens = text.split(/(`[^`\r\n]+`|\*\*[^*\r\n]+\*\*|\*[^*\r\n]+\*)/g);
+  return tokens.map((part, i) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={i}
+          className="rounded px-1 py-0.2 font-mono text-[10.5px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+            color: 'var(--accent-text)',
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={i} className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={i} className="italic" style={{ color: 'var(--text-secondary)' }}>
+          {renderInlineMarkdown(part.slice(1, -1))}
+        </em>
+      );
+    }
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  });
+}
+
+function renderMarkdownBlock(text: string): React.ReactNode {
+  const lines = text.split(/\r?\n/);
+  const nodes: React.ReactNode[] = [];
+  let listItems: Array<{ ordered: boolean; text: string }> = [];
+
+  const flushList = (keyPrefix: string): void => {
+    if (listItems.length === 0) return;
+    const isOrdered = listItems[0].ordered;
+    const Tag = isOrdered ? 'ol' : 'ul';
+    nodes.push(
+      <Tag
+        key={`${keyPrefix}-list`}
+        className={`my-1 space-y-0.5 pl-4 ${isOrdered ? 'list-decimal' : 'list-disc'}`}
       >
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      <React.Fragment key={i}>{part}</React.Fragment>
-    )
-  );
+        {listItems.map((item, idx) => (
+          <li key={idx} className="leading-relaxed">
+            {renderInlineMarkdown(item.text)}
+          </li>
+        ))}
+      </Tag>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`b${idx}`);
+      return;
+    }
+
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (headingMatch) {
+      flushList(`h${idx}`);
+      nodes.push(
+        <div
+          key={`h-${idx}`}
+          className="pt-1 text-[11.5px] font-semibold"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {renderInlineMarkdown(headingMatch[2])}
+        </div>
+      );
+      return;
+    }
+
+    const bulletMatch = /^[-*•]\s+(.+)$/.exec(line);
+    if (bulletMatch) {
+      if (listItems.length > 0 && listItems[0].ordered) flushList(`m${idx}`);
+      listItems.push({ ordered: false, text: bulletMatch[1] });
+      return;
+    }
+
+    const numMatch = /^\d+\.\s+(.+)$/.exec(line);
+    if (numMatch) {
+      if (listItems.length > 0 && !listItems[0].ordered) flushList(`m${idx}`);
+      listItems.push({ ordered: true, text: numMatch[1] });
+      return;
+    }
+
+    flushList(`p${idx}`);
+    nodes.push(
+      <p key={`p-${idx}`} className="leading-relaxed">
+        {renderInlineMarkdown(line)}
+      </p>
+    );
+  });
+
+  flushList('end');
+  return <div className="space-y-1.5 text-[11.5px]">{nodes}</div>;
 }
 
 export function AiSidebarPane(): React.JSX.Element {
@@ -147,6 +236,7 @@ export function AiSidebarPane(): React.JSX.Element {
       : null;
 
   const [showSettings, setShowSettings] = useState(false);
+  const [expandedSqlBlocks, setExpandedSqlBlocks] = useState<Record<string, boolean>>({});
   const [aiConfig, setAiConfig] = useState<AiSettingsConfig>(DEFAULT_AI_SETTINGS);
   const [aiApiKey, setAiApiKey] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -946,9 +1036,9 @@ export function AiSidebarPane(): React.JSX.Element {
         </div>
       ) : (
         <>
-          {/* Skill Mode + Target Database Selector */}
+          {/* Compact Skill Mode + Target Database Bar */}
           <div
-            className="space-y-2 border-b px-3 py-2.5"
+            className="flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-2"
             style={{
               backgroundColor: 'var(--bg-tabstrip)',
               borderColor: 'var(--border-hairline)',
@@ -962,13 +1052,13 @@ export function AiSidebarPane(): React.JSX.Element {
                     key={sk.id}
                     type="button"
                     onClick={() => setSkillMode(sk.id)}
-                    className="rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors"
+                    className="rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors"
                     style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-control)',
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                       border: `1px solid ${
                         active ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
                       }`,
-                      color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      color: active ? 'var(--accent-text)' : 'var(--text-muted)',
                     }}
                   >
                     {language === 'id' ? sk.labelId : sk.labelEn}
@@ -977,65 +1067,131 @@ export function AiSidebarPane(): React.JSX.Element {
               })}
             </div>
 
-            {activeConn && (
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                <select
-                  value={activeTargetDb ?? ''}
-                  onChange={(e) => setSelectedDbOverride(e.target.value || null)}
-                  aria-label="Target AI Database"
-                  className="min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
+            <div className="flex items-center gap-1.5">
+              {activeConn && (
+                <div
+                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
                   style={{
                     backgroundColor: 'var(--bg-control)',
                     border: '1px solid var(--border-hairline)',
-                    color: 'var(--text-primary)',
                   }}
                 >
-                  {connDatabases.length === 0 ? (
-                    <option value={activeTargetDb ?? ''}>
-                      {activeTargetDb || 'No database'}
-                    </option>
-                  ) : (
-                    connDatabases.map((db) => (
-                      <option key={db} value={db}>
-                        {db}
-                      </option>
-                    ))
-                  )}
-                </select>
-                {lastError && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      setSkillMode('optimize');
-                      void sendPrompt('Fix the reported SQL error in the current query.');
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium"
-                    style={{
-                      backgroundColor: 'rgba(248, 113, 113, 0.14)',
-                      color: 'var(--status-err)',
-                    }}
+                  <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <select
+                    value={activeTargetDb ?? ''}
+                    onChange={(e) => setSelectedDbOverride(e.target.value || null)}
+                    aria-label="Target AI Database"
+                    className="max-w-[130px] truncate bg-transparent font-mono text-[10.5px] outline-none"
+                    style={{ color: 'var(--text-primary)' }}
                   >
-                    <Wand2 className="h-3 w-3" />
-                    <span>{t.aiQuickFixError}</span>
-                  </button>
-                )}
-              </div>
-            )}
+                    {connDatabases.length === 0 ? (
+                      <option value={activeTargetDb ?? ''}>
+                        {activeTargetDb || 'No database'}
+                      </option>
+                    ) : (
+                      connDatabases.map((db) => (
+                        <option
+                          key={db}
+                          value={db}
+                          style={{
+                            backgroundColor: 'var(--bg-popover)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {db}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {lastError && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setSkillMode('optimize');
+                    void sendPrompt('Fix the reported SQL error in the current query.');
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                  style={{
+                    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                    color: 'var(--status-err)',
+                  }}
+                >
+                  <Wand2 className="h-3 w-3" />
+                  <span>{t.aiQuickFixError}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Chat Thread */}
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 text-xs">
             {thread.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center px-4 py-8 text-center">
-                <Bot className="mb-2.5 h-8 w-8 opacity-40" style={{ color: 'var(--accent-text)' }} />
+              <div className="flex h-full flex-col items-center justify-center px-3 py-6 text-center">
+                <div
+                  className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    border: '1px solid var(--btn-primary-border)',
+                  }}
+                >
+                  <Sparkles className="h-5 w-5" style={{ color: 'var(--accent-text)' }} />
+                </div>
                 <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {t.aiEmptyTitle}
                 </div>
-                <p className="mt-1.5 max-w-[280px] text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                   {t.aiEmptyHint}
                 </p>
+
+                <div className="mt-4 flex w-full max-w-[300px] flex-col gap-1.5">
+                  {[
+                    {
+                      skill: 'explain' as AiSkillMode,
+                      label:
+                        language === 'id'
+                          ? 'Jelaskan query yang sedang dibuka'
+                          : 'Explain the active query',
+                    },
+                    {
+                      skill: 'optimize' as AiSkillMode,
+                      label:
+                        language === 'id'
+                          ? 'Optimasi & cek index query ini'
+                          : 'Optimize & suggest indexes',
+                    },
+                    {
+                      skill: 'generate' as AiSkillMode,
+                      label:
+                        language === 'id'
+                          ? 'Buatkan query SELECT dengan JOIN'
+                          : 'Generate a SELECT query with JOIN',
+                    },
+                  ].map((starter) => (
+                    <button
+                      key={starter.label}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setSkillMode(starter.skill);
+                        void sendPrompt(starter.label);
+                      }}
+                      className="flex items-center justify-between rounded-xl px-3 py-2 text-left text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-control)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <span className="truncate">{starter.label}</span>
+                      <CornerDownLeft className="h-3 w-3 shrink-0 opacity-60" />
+                    </button>
+                  ))}
+                </div>
+
                 {!aiConfig.hasApiKey && AI_PROVIDER_DEFAULTS[aiConfig.provider].requiresKey && (
                   <button
                     type="button"
@@ -1057,18 +1213,12 @@ export function AiSidebarPane(): React.JSX.Element {
                   return (
                     <div key={idx} className="flex justify-end">
                       <div
-                        className="max-w-[90%] rounded-xl rounded-tr-sm px-3 py-2"
+                        className="max-w-[88%] rounded-2xl rounded-tr-sm px-3 py-2 shadow-sm"
                         style={{
                           backgroundColor: 'var(--accent-soft)',
                           border: '1px solid var(--btn-primary-border)',
                         }}
                       >
-                        <div
-                          className="mb-1 text-[10px] font-semibold uppercase tracking-wide"
-                          style={{ color: 'var(--accent-text)' }}
-                        >
-                          You
-                        </div>
                         <div className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed">
                           {msg.content}
                         </div>
@@ -1078,83 +1228,98 @@ export function AiSidebarPane(): React.JSX.Element {
                 }
 
                 const segments = splitAiResponseSegments(msg.content);
-                const hasSqlSegment = segments.some((s) => s.kind === 'sql');
-                const hasTextSegment = segments.some((s) => s.kind === 'text');
 
                 return (
-                  <div
-                    key={idx}
-                    className="space-y-2 rounded-xl p-2.5"
-                    style={{
-                      backgroundColor: 'var(--bg-control)',
-                      border: '1px solid var(--border-hairline)',
-                    }}
-                  >
+                  <div key={idx} className="space-y-2">
                     <div className="flex items-center gap-1.5">
-                      <Bot className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
                       <span
-                        className="text-[10px] font-semibold uppercase tracking-wide"
-                        style={{ color: 'var(--text-muted)' }}
+                        className="flex h-5 w-5 items-center justify-center rounded-md"
+                        style={{ backgroundColor: 'var(--accent-soft)' }}
                       >
-                        AI
+                        <Bot className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+                      </span>
+                      <span
+                        className="text-[10.5px] font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        DBVolt AI
                       </span>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5 pl-1">
                       {segments.map((seg, sIdx) => {
                         if (seg.kind === 'text') {
                           return (
                             <div
                               key={sIdx}
-                              className="rounded-lg px-2.5 py-2"
-                              style={{
-                                backgroundColor: 'var(--bg-panel)',
-                                border: '1px solid var(--border-hairline)',
-                              }}
+                              className="break-words text-[11.5px]"
+                              style={{ color: 'var(--text-primary)' }}
                             >
-                              {hasSqlSegment && hasTextSegment && (
-                                <div
-                                  className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide"
-                                  style={{ color: 'var(--text-muted)' }}
-                                >
-                                  <FileText className="h-3 w-3" />
-                                  <span>{language === 'id' ? 'Penjelasan' : 'Explanation'}</span>
-                                </div>
-                              )}
-                              <div className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed">
-                                {renderInlineCode(seg.text)}
-                              </div>
+                              {renderMarkdownBlock(seg.text)}
                             </div>
                           );
                         }
 
                         const blockKey = `${idx}-${sIdx}`;
                         const isCopied = copiedKey === blockKey;
+                        const lineCount = seg.code.split(/\r?\n/).length;
+                        const isLong = lineCount > 12;
+                        const isExpanded = Boolean(expandedSqlBlocks[blockKey]);
+
                         return (
                           <div
                             key={sIdx}
-                            className="overflow-hidden rounded-lg border"
+                            className="overflow-hidden rounded-xl border"
                             style={{
                               backgroundColor: 'var(--bg-app)',
-                              borderColor: 'var(--btn-primary-border)',
+                              borderColor: 'var(--border-hairline)',
                             }}
                           >
                             <div
-                              className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
+                              className="flex items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
                               style={{
                                 backgroundColor: 'var(--bg-tabstrip)',
                                 borderColor: 'var(--border-hairline)',
                               }}
                             >
                               <span
-                                className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase"
+                                className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase"
                                 style={{ color: 'var(--accent-text)' }}
                               >
                                 <FileCode2 className="h-3 w-3" />
                                 <span>{seg.lang || 'SQL'}</span>
+                                <span className="font-normal opacity-65">({lineCount}L)</span>
                               </span>
 
-                              <div className="flex flex-wrap items-center gap-1">
+                              <div className="flex items-center gap-1">
+                                {isLong && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedSqlBlocks((prev) => ({
+                                        ...prev,
+                                        [blockKey]: !isExpanded,
+                                      }))
+                                    }
+                                    className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="h-3 w-3" />
+                                    ) : (
+                                      <ChevronDown className="h-3 w-3" />
+                                    )}
+                                    <span>
+                                      {isExpanded
+                                        ? language === 'id'
+                                          ? 'Ringkas'
+                                          : 'Collapse'
+                                        : language === 'id'
+                                          ? 'Perluas'
+                                          : 'Expand'}
+                                    </span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => copySqlBlock(blockKey, seg.code)}
@@ -1169,40 +1334,59 @@ export function AiSidebarPane(): React.JSX.Element {
                                   )}
                                   <span>{isCopied ? (language === 'id' ? 'Disalin' : 'Copied') : 'Copy'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => insertSqlIntoActiveTab(seg.code)}
-                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                                  style={{ color: 'var(--text-primary)' }}
-                                >
-                                  <CornerDownLeft className="h-3 w-3" />
-                                  <span>{t.historyInsertSql}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openNewTab({
-                                      title: 'AI Query.sql',
-                                      connectionId: activeConn?.id ?? null,
-                                      database: activeTargetDb,
-                                      sql: seg.code,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                                  style={{ color: 'var(--accent-text)' }}
-                                >
-                                  <FilePlus2 className="h-3 w-3" />
-                                  <span>{t.historyOpenNewTab}</span>
-                                </button>
                               </div>
                             </div>
 
                             <pre
-                              className="overflow-x-auto p-2.5 font-mono text-[11.5px] leading-relaxed select-text"
+                              className={`overflow-x-auto p-2.5 font-mono text-[11px] leading-relaxed select-text ${
+                                isLong && !isExpanded ? 'max-h-56 overflow-y-auto' : ''
+                              }`}
                               style={{ color: 'var(--text-primary)' }}
                             >
                               <code>{seg.code}</code>
                             </pre>
+
+                            <div
+                              className="flex flex-wrap items-center justify-end gap-1.5 border-t px-2.5 py-1.5"
+                              style={{
+                                backgroundColor: 'var(--bg-panel)',
+                                borderColor: 'var(--border-hairline)',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => insertSqlIntoActiveTab(seg.code)}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                style={{
+                                  backgroundColor: 'var(--bg-control)',
+                                  border: '1px solid var(--border-hairline)',
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
+                                <CornerDownLeft className="h-3 w-3" />
+                                <span>{t.historyInsertSql}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openNewTab({
+                                    title: 'AI Query.sql',
+                                    connectionId: activeConn?.id ?? null,
+                                    database: activeTargetDb,
+                                    sql: seg.code,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors hover:opacity-90"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  border: '1px solid var(--btn-primary-border)',
+                                  color: 'var(--accent-text)',
+                                }}
+                              >
+                                <FilePlus2 className="h-3 w-3" />
+                                <span>{t.historyOpenNewTab}</span>
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -1324,62 +1508,13 @@ export function AiSidebarPane(): React.JSX.Element {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-1.5">
-              <select
-                value={aiConfig.model}
-                onChange={(e) => {
-                  const nextModel = e.target.value;
-                  setAiConfig((p) => ({ ...p, model: nextModel }));
-                  void window.dbvolt?.ai?.saveConfig?.({
-                    configName: aiConfig.configName,
-                    provider: aiConfig.provider,
-                    model: nextModel,
-                    baseUrl: aiConfig.baseUrl,
-                    keepExistingApiKey: true,
-                    includeSchemaContext: aiConfig.includeSchemaContext,
-                    maxOutputTokens: aiConfig.maxOutputTokens ?? null,
-                    customHeaders: aiConfig.customHeaders ?? [],
-                  });
-                }}
-                className="min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--accent-text)',
-                }}
-                aria-label="Select AI model"
-              >
-                {availableModels.length === 0 ? (
-                  <option value={aiConfig.model}>{aiConfig.model}</option>
-                ) : (
-                  availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))
-                )}
-              </select>
-              <button
-                type="button"
-                disabled={loadingModels}
-                onClick={() =>
-                  void refreshModels().catch((err) =>
-                    setError(err instanceof Error ? err.message : String(err))
-                  )
-                }
-                title={language === 'id' ? 'Muat ulang model' : 'Refresh models'}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            <div className="flex items-end gap-2">
+            <div
+              className="rounded-xl p-2 space-y-1.5 transition-colors focus-within:border-[var(--btn-primary-border)]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
               <textarea
                 ref={inputRef}
                 rows={2}
@@ -1416,22 +1551,79 @@ export function AiSidebarPane(): React.JSX.Element {
                   }
                 }}
                 placeholder={`${t.aiPromptPlaceholder} (@ table / db)`}
-                className="min-w-0 flex-1 resize-none rounded-xl px-2.5 py-2 text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                className="w-full resize-none bg-transparent px-1 py-0.5 text-xs outline-none"
+                style={{ color: 'var(--text-primary)' }}
               />
-              <button
-                type="button"
-                disabled={loading || !prompt.trim()}
-                onClick={() => void sendPrompt()}
-                className="dbvolt-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl disabled:opacity-45"
-                title={t.aiSendBtn}
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
+
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  <select
+                    value={aiConfig.model}
+                    onChange={(e) => {
+                      const nextModel = e.target.value;
+                      setAiConfig((p) => ({ ...p, model: nextModel }));
+                      void window.dbvolt?.ai?.saveConfig?.({
+                        configName: aiConfig.configName,
+                        provider: aiConfig.provider,
+                        model: nextModel,
+                        baseUrl: aiConfig.baseUrl,
+                        keepExistingApiKey: true,
+                        includeSchemaContext: aiConfig.includeSchemaContext,
+                        maxOutputTokens: aiConfig.maxOutputTokens ?? null,
+                        customHeaders: aiConfig.customHeaders ?? [],
+                      });
+                    }}
+                    className="min-w-0 max-w-full truncate rounded-md px-1.5 py-0.5 font-mono text-[10.5px] outline-none hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-panel)',
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                    aria-label="Select AI model"
+                  >
+                    {availableModels.length === 0 ? (
+                      <option value={aiConfig.model}>{aiConfig.model}</option>
+                    ) : (
+                      availableModels.map((m) => (
+                        <option
+                          key={m.id}
+                          value={m.id}
+                          style={{
+                            backgroundColor: 'var(--bg-popover)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {m.label}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={loadingModels}
+                    onClick={() =>
+                      void refreshModels().catch((err) =>
+                        setError(err instanceof Error ? err.message : String(err))
+                      )
+                    }
+                    title={language === 'id' ? 'Muat ulang model' : 'Refresh models'}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loading || !prompt.trim()}
+                  onClick={() => void sendPrompt()}
+                  className="dbvolt-btn-primary inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg disabled:opacity-45"
+                  title={t.aiSendBtn}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </>
