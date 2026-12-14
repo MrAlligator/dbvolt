@@ -328,7 +328,7 @@ export function SmartResultGrid({
   const toolbarWidth = useElementWidth(toolbarRef, 960);
   const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
     mediumBelow: 1220,
-    compactBelow: 780,
+    compactBelow: 880,
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
@@ -1396,16 +1396,14 @@ export function SmartResultGrid({
       {/* 1. Neat Single-Rail Result Grid Action Toolbar */}
       <div
         ref={toolbarRef}
-        className={`flex min-h-[34px] items-center justify-between gap-2 border-b px-2.5 py-1 ${
-          toolbarWidth > 0 && toolbarWidth < 460 ? 'flex-wrap' : 'flex-nowrap'
-        }`}
+        className="flex min-h-[34px] flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b px-2.5 py-1"
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',
         }}
       >
         {/* Left Identity Cluster: Collapse + Table Icon + Table Name + Metric Pill */}
-        <div className="flex min-w-0 shrink items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
@@ -1422,7 +1420,7 @@ export function SmartResultGrid({
               className="truncate font-semibold"
               style={{
                 color: 'var(--text-primary)',
-                maxWidth: toolbarDensity === 'compact' ? '128px' : '220px',
+                maxWidth: toolbarDensity === 'compact' ? '96px' : '200px',
               }}
             >
               {labelTable}
@@ -1475,7 +1473,7 @@ export function SmartResultGrid({
             ))}
           </div>
 
-          {resultSet.truncated && (
+          {resultSet.truncated && toolbarDensity !== 'compact' && (
             <span
               title={t.cappedAtLimit}
               className="flex h-[22px] shrink-0 items-center rounded-full px-2 text-[10px] font-medium"
@@ -1510,17 +1508,17 @@ export function SmartResultGrid({
 
         {/* Right Unified Control Cluster: Quick Filter | Edit Controls | Columns & Export */}
         {!collapsed && (
-          <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5">
+          <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-1.5">
             {resultSet.columns.length > 0 && (
               <div
-                className="flex h-[26px] min-w-[92px] shrink items-center gap-1.5 rounded-md px-2 transition-[width] duration-150"
+                className="flex h-[26px] min-w-[88px] shrink-0 items-center gap-1.5 rounded-md px-2 transition-[width] duration-150"
                 style={{
                   width:
                     toolbarDensity === 'wide'
-                      ? '196px'
+                      ? '188px'
                       : toolbarDensity === 'medium'
-                        ? '148px'
-                        : '116px',
+                        ? '132px'
+                        : '96px',
                   backgroundColor: 'var(--bg-control)',
                   border: `1px solid ${
                     quickFilter ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
@@ -1895,7 +1893,7 @@ export function SmartResultGrid({
               selectedResultSet={selectedRowSliceResultSet}
               baseFilename={exportBaseName}
               dialect={dialect}
-              compact={toolbarDensity === 'compact'}
+              compact={toolbarDensity !== 'wide'}
               tableName={
                 activeTarget
                   ? `${activeTarget.schema}.${activeTarget.table}`
