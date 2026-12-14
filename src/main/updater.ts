@@ -7,6 +7,39 @@ import type { AppUpdateStatus } from '../shared/types';
 
 let initialized = false;
 
+function normalizeReleaseNotes(raw: unknown): string | undefined {
+  if (!raw) return undefined;
+  const cleanHtml = (html: string): string =>
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n')
+      .replace(/<li[^>]*>/gi, '• ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+  if (typeof raw === 'string') {
+    const out = cleanHtml(raw);
+    return out || undefined;
+  }
+  if (Array.isArray(raw)) {
+    const parts = raw
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object') return '';
+        const note = (entry as { note?: unknown }).note;
+        return typeof note === 'string' ? cleanHtml(note) : '';
+      })
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join('\n\n') : undefined;
+  }
+  return undefined;
+}
+
 export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   if (initialized) return;
   initialized = true;
@@ -69,6 +102,23 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
     return status;
   });
 
+  ipcMain.handle(IPC_CHANNELS.UPDATER_DOWNLOAD, async () => {
+    if (updaterReady && status.state === 'available') {
+      try {
+        await autoUpdater.downloadUpdate();
+      } catch (err) {
+        broadcast({
+          state: 'error',
+          currentVersion,
+          availableVersion: status.availableVersion,
+          releaseName: status.releaseName,
+          releaseNotes: status.releaseNotes,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  });
+
   ipcMain.handle(IPC_CHANNELS.UPDATER_INSTALL, () => {
     if (updaterReady && status.state === 'downloaded') {
       autoUpdater.quitAndInstall();
@@ -79,8 +129,8 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
     return;
   }
 
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
 
   autoUpdater.on('checking-for-update', () => {
     broadcast({ state: 'checking', currentVersion });
@@ -91,6 +141,8 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
       state: 'available',
       currentVersion,
       availableVersion: info.version,
+      releaseName: typeof info.releaseName === 'string' ? info.releaseName : undefined,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes),
     });
   });
 
@@ -103,6 +155,8 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
       state: 'downloading',
       currentVersion,
       availableVersion: status.availableVersion,
+      releaseName: status.releaseName,
+      releaseNotes: status.releaseNotes,
       progressPercent: Math.round(progress.percent),
     });
   });
@@ -112,6 +166,9 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
       state: 'downloaded',
       currentVersion,
       availableVersion: info.version,
+      releaseName:
+        typeof info.releaseName === 'string' ? info.releaseName : status.releaseName,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes) ?? status.releaseNotes,
       progressPercent: 100,
     });
   });

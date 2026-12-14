@@ -72,6 +72,11 @@ const ImportConnectionsModal = lazy(() =>
     default: m.ImportConnectionsModal,
   }))
 );
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({
+    default: m.UpdateModal,
+  }))
+);
 const ForeignKeyPopover = lazy(() =>
   import('./components/ForeignKeyPopover').then((m) => ({ default: m.ForeignKeyPopover }))
 );
@@ -106,6 +111,7 @@ export function App(): React.JSX.Element {
   const connectionModalOpen = useWorkspaceStore((s) => s.connectionModal.open);
   const vaultSaveModalOpen = useWorkspaceStore((s) => s.vaultSaveModal.open);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
+  const updateModalOpen = useWorkspaceStore((s) => s.updateModalOpen);
   const importConnectionsModalOpen = useWorkspaceStore((s) => s.importConnectionsModalOpen);
   const schemaSyncOpen = useWorkspaceStore((s) => s.schemaSyncModal.open);
   const dataDictionaryOpen = useWorkspaceStore((s) => s.dataDictionaryModal.open);
@@ -581,6 +587,11 @@ export function App(): React.JSX.Element {
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal />
+        </Suspense>
+      )}
+      {updateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal />
         </Suspense>
       )}
       {importConnectionsModalOpen && (

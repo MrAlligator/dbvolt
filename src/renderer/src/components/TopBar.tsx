@@ -78,6 +78,7 @@ export function TopBar(): React.JSX.Element {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const cycleTheme = useWorkspaceStore((s) => s.cycleTheme);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
   const openSchemaSyncModal = useWorkspaceStore((s) => s.openSchemaSyncModal);
   const openDataDictionaryModal = useWorkspaceStore((s) => s.openDataDictionaryModal);
   const openVisualQueryBuilderModal = useWorkspaceStore((s) => s.openVisualQueryBuilderModal);
@@ -481,10 +482,31 @@ export function TopBar(): React.JSX.Element {
       {/* Right utility icons + integrated frameless Windows caption buttons */}
       <div className="app-no-drag flex h-full shrink-0 items-center">
         <div className="flex items-center gap-1 pr-2">
+          {updateStatus?.state === 'available' && (
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              title={
+                language === 'id'
+                  ? `Update v${updateStatus.availableVersion ?? ''} tersedia. Klik untuk lihat detail.`
+                  : `Update v${updateStatus.availableVersion ?? ''} available. Click to view details.`
+              }
+              className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-text)',
+                border: '1px solid var(--btn-primary-border)',
+              }}
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span>Update v{updateStatus.availableVersion ?? ''}</span>
+            </button>
+          )}
+
           {updateStatus?.state === 'downloaded' && (
             <button
               type="button"
-              onClick={() => void window.dbvolt?.updater?.install()}
+              onClick={() => setUpdateModalOpen(true)}
               title={
                 language === 'id'
                   ? `Update v${updateStatus.availableVersion ?? ''} siap. Klik untuk restart.`
@@ -505,7 +527,9 @@ export function TopBar(): React.JSX.Element {
           )}
 
           {updateStatus?.state === 'downloading' && (
-            <span
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
               className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--bg-control)',
@@ -515,7 +539,7 @@ export function TopBar(): React.JSX.Element {
             >
               <Download className="h-3 w-3 shrink-0 animate-pulse" />
               <span>{updateStatus.progressPercent ?? 0}%</span>
-            </span>
+            </button>
           )}
 
           <div ref={toolsRef} className="relative">

@@ -50,6 +50,7 @@ export const IPC_CHANNELS = {
   WINDOW_RESTART: 'window:restart',
 
   UPDATER_CHECK: 'updater:check',
+  UPDATER_DOWNLOAD: 'updater:download',
   UPDATER_INSTALL: 'updater:install',
   UPDATER_GET_STATE: 'updater:getState',
   UPDATER_STATUS: 'updater:status',

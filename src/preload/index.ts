@@ -70,6 +70,7 @@ const api: DbVoltApi = {
   updater: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_STATE),
     check: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK),
+    download: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_DOWNLOAD),
     install: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_INSTALL),
     onStatus: (cb) => {
       const listener = (_event: Electron.IpcRendererEvent, next: AppUpdateStatus): void => {

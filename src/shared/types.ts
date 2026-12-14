@@ -292,6 +292,7 @@ export interface DbVoltApi {
   updater?: {
     getState(): Promise<AppUpdateStatus>;
     check(): Promise<AppUpdateStatus>;
+    download?(): Promise<void>;
     install(): Promise<void>;
     onStatus(cb: (status: AppUpdateStatus) => void): () => void;
   };
@@ -342,6 +343,8 @@ export interface AppUpdateStatus {
   state: AppUpdateState;
   currentVersion: string;
   availableVersion?: string;
+  releaseName?: string;
+  releaseNotes?: string;
   progressPercent?: number;
   message?: string;
 }

@@ -45,6 +45,7 @@ export function SettingsModal(): React.JSX.Element | null {
   const autoAliasTables = useWorkspaceStore((s) => s.autoAliasTables);
 
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
   const setTheme = useWorkspaceStore((s) => s.setTheme);
   const setLanguage = useWorkspaceStore((s) => s.setLanguage);
   const setFontScale = useWorkspaceStore((s) => s.setFontScale);
@@ -1113,10 +1114,24 @@ export function SettingsModal(): React.JSX.Element | null {
             {window.dbvolt?.updater && (
               <>
                 <span>·</span>
-                {updateStatus?.state === 'downloaded' ? (
+                {updateStatus?.state === 'available' ? (
                   <button
                     type="button"
-                    onClick={() => void window.dbvolt?.updater?.install()}
+                    onClick={() => setUpdateModalOpen(true)}
+                    className="rounded-md px-2 py-0.5 font-semibold hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    {language === 'id'
+                      ? `Update v${updateStatus.availableVersion ?? ''} tersedia (Lihat)`
+                      : `Update v${updateStatus.availableVersion ?? ''} available (View)`}
+                  </button>
+                ) : updateStatus?.state === 'downloaded' ? (
+                  <button
+                    type="button"
+                    onClick={() => setUpdateModalOpen(true)}
                     className="rounded-md px-2 py-0.5 font-semibold text-emerald-400 hover:bg-emerald-500/15"
                   >
                     {language === 'id'
@@ -1145,12 +1160,8 @@ export function SettingsModal(): React.JSX.Element | null {
                         ? language === 'id'
                           ? 'Memeriksa...'
                           : 'Checking...'
-                        : updateStatus?.state === 'available'
-                          ? language === 'id'
-                            ? `Update v${updateStatus.availableVersion ?? ''} ditemukan...`
-                            : `Found v${updateStatus.availableVersion ?? ''}...`
-                          : updateStatus?.state === 'downloading'
-                            ? `${language === 'id' ? 'Mengunduh' : 'Downloading'} ${updateStatus.progressPercent ?? 0}%`
+                        : updateStatus?.state === 'downloading'
+                          ? `${language === 'id' ? 'Mengunduh' : 'Downloading'} ${updateStatus.progressPercent ?? 0}%`
                             : updateStatus?.state === 'not-available'
                               ? language === 'id'
                                 ? 'Sudah versi terbaru'

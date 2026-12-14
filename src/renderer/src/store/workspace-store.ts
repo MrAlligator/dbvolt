@@ -252,6 +252,7 @@ export interface WorkspaceState {
     database?: string | null;
   } | null;
   settingsOpen: boolean;
+  updateModalOpen: boolean;
   importConnectionsModalOpen: boolean;
   schemaSyncModal: {
     open: boolean;
@@ -388,6 +389,7 @@ export interface WorkspaceState {
   }): void;
   clearAiAttachedContext(): void;
   setSettingsOpen(open: boolean): void;
+  setUpdateModalOpen(open: boolean): void;
   setImportConnectionsModalOpen(open: boolean): void;
   openSchemaSyncModal(opts?: { sourceConnId?: string; sourceDb?: string }): void;
   closeSchemaSyncModal(): void;
@@ -904,6 +906,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
   const closedModalsState = () => ({
     settingsOpen: false,
+    updateModalOpen: false,
     importConnectionsModalOpen: false,
     commandPaletteOpen: false,
     connectionModal: { open: false, editing: null, presetGroup: undefined },
@@ -998,6 +1001,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     aiSidebarOpen: false,
     aiAttachedContext: null,
     settingsOpen: false,
+    updateModalOpen: false,
     importConnectionsModalOpen: false,
     schemaSyncModal: { open: false },
     dataDictionaryModal: { open: false },
@@ -1254,6 +1258,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     setSettingsOpen(open: boolean): void {
       set(open ? { ...closedModalsState(), settingsOpen: true } : { settingsOpen: false });
+    },
+
+    setUpdateModalOpen(open: boolean): void {
+      set(open ? { ...closedModalsState(), updateModalOpen: true } : { updateModalOpen: false });
     },
 
     setImportConnectionsModalOpen(open: boolean): void {
