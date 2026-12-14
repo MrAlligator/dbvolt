@@ -1160,4 +1160,105 @@ describe('workspace-store', () => {
     expect(qTab?.tabType).toBe('diagram');
     expect(qTab?.diagramTarget?.mode).toBe('query');
   });
+
+  it('loadMoreResultRows fetches next chunk by tab.rowLimit without changing step size', async () => {
+    const makeRows = (count: number) =>
+      Array.from({ length: count }, (_, idx) => [idx + 1]);
+
+    vi.mocked(harness.api.query.execute).mockImplementation(async (req) => {
+      harness.executedRequests.push(req);
+      const limit = req.rowLimit ?? 100;
+      const totalAvailable = 250;
+      const count = Math.min(limit, totalAvailable);
+      return {
+        resultSets: [
+          {
+            index: 0,
+            columns: [{ name: 'id', dataType: 'int', nullable: false }],
+            rows: makeRows(count),
+            truncated: totalAvailable > count,
+            elapsedMs: 15,
+          },
+        ],
+        messages: [],
+        totalAffectedRows: count,
+        totalElapsedMs: 15,
+        hasOpenTransaction: false,
+        activeDatabase: req.database ?? 'Sales',
+      };
+    });
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: 'SELECT id FROM dbo.BigTable;',
+    });
+
+    await store.getState().runTabQuery(tabId);
+    let tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.rowLimit).toBe(100);
+    expect(tab.result?.resultSets[0].rows).toHaveLength(100);
+    expect(tab.result?.resultSets[0].truncated).toBe(true);
+
+    // First load more: 100 + 100 = 200
+    await store.getState().loadMoreResultRows(tabId);
+    tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(harness.executedRequests[1].rowLimit).toBe(200);
+    expect(tab.rowLimit).toBe(100);
+    expect(tab.result?.resultSets[0].rows).toHaveLength(200);
+    expect(tab.result?.resultSets[0].truncated).toBe(true);
+
+    // Second load more: 200 + 100 = 300, hits end at 250 rows (truncated: false)
+    await store.getState().loadMoreResultRows(tabId);
+    tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(harness.executedRequests[2].rowLimit).toBe(300);
+    expect(tab.rowLimit).toBe(100);
+    expect(tab.result?.resultSets[0].rows).toHaveLength(250);
+    expect(tab.result?.resultSets[0].truncated).toBe(false);
+
+    // Third load more: no-op since truncated is false
+    await store.getState().loadMoreResultRows(tabId);
+    expect(harness.executedRequests).toHaveLength(3);
+  });
+
+  it('loadMoreResultRows preserves existing rows and appends error message on failure', async () => {
+    vi.mocked(harness.api.query.execute)
+      .mockImplementationOnce(async (req) => {
+        harness.executedRequests.push(req);
+        return {
+          resultSets: [
+            {
+              index: 0,
+              columns: [{ name: 'id', dataType: 'int', nullable: false }],
+              rows: Array.from({ length: 100 }, (_, i) => [i + 1]),
+              truncated: true,
+              elapsedMs: 10,
+            },
+          ],
+          messages: [],
+          totalAffectedRows: 100,
+          totalElapsedMs: 10,
+          hasOpenTransaction: false,
+          activeDatabase: 'Sales',
+        };
+      })
+      .mockRejectedValueOnce(new Error('Connection lost during Load More'));
+
+    const store = createWorkspaceStore(harness.api);
+    await store.getState().bootstrap();
+    const tabId = store.getState().openNewTab({
+      connectionId: 'conn-1',
+      database: 'Sales',
+      sql: 'SELECT id FROM dbo.BigTable;',
+    });
+
+    await store.getState().runTabQuery(tabId);
+    await store.getState().loadMoreResultRows(tabId);
+
+    const tab = store.getState().tabs.find((t) => t.id === tabId)!;
+    expect(tab.result?.resultSets[0].rows).toHaveLength(100);
+    expect(tab.result?.messages.some((m) => m.level === 'error' && m.text.includes('Connection lost during Load More'))).toBe(true);
+  });
 });

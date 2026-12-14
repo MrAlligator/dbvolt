@@ -154,6 +154,7 @@ export interface QueryResultTabItem {
   title: string;
   pinned: boolean;
   isRunning: boolean;
+  runStartedAt?: number;
   activeSubView: 'results' | 'messages' | 'plan';
   result: QueryExecutionResult | null;
   explainPlan?: ExplainPlanResult | null;
@@ -197,6 +198,7 @@ export interface WorkspaceTab {
   selection: { from: number; to: number } | null;
   cursorOffset?: number;
   isRunning: boolean;
+  runStartedAt?: number;
   hasOpenTransaction: boolean;
   result: QueryExecutionResult | null;
   resultTabs?: QueryResultTabItem[];
@@ -605,6 +607,11 @@ export interface WorkspaceState {
     tabId: string,
     resultTabId?: string | null,
     nextRowLimit?: RowLimitOption
+  ): Promise<void>;
+  loadMoreResultRows(
+    tabId: string,
+    resultTabId?: string | null,
+    resultSetIndex?: number
   ): Promise<void>;
   cancelTabQuery(tabId: string): Promise<void>;
   runMultiTargetQuery(opts: {
@@ -3073,6 +3080,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       }
       const targetTitle = opts?.overrideTitle || inferResultTabTitle(nextSeq, sqlToRun);
 
+      const runStartedAt = Date.now();
       const stagedResultTabs: QueryResultTabItem[] = shouldCreateNewResultTab
         ? [
             ...existingResultTabs,
@@ -3082,6 +3090,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               title: targetTitle,
               pinned: false,
               isRunning: true,
+              runStartedAt,
               activeSubView: 'results',
               result: null,
               lastRunRequest: {
@@ -3099,6 +3108,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
                   ...rt,
                   title: targetTitle,
                   isRunning: true,
+                  runStartedAt,
                   lastRunRequest: {
                     sql: sqlToRun,
                     selectionStartLine,
@@ -3123,6 +3133,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               ? {
                   ...t,
                   isRunning: true,
+                  runStartedAt,
                   resultsHidden: false,
                   resultTabs: stagedResultTabs,
                   activeResultTabId: targetResultTabId,
@@ -3333,6 +3344,122 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       });
     },
 
+    async loadMoreResultRows(
+      tabId: string,
+      resultTabId?: string | null,
+      resultSetIndex = 0
+    ): Promise<void> {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === tabId);
+      if (!tab || tab.isRunning) return;
+
+      const targetRtId = resultTabId ?? tab.activeResultTabId ?? null;
+      const entry =
+        tab.resultTabs?.find((rt) => rt.id === targetRtId) ??
+        tab.resultTabs?.[tab.resultTabs.length - 1] ??
+        null;
+      const currentResult = entry?.result ?? tab.result;
+      const currentSet = currentResult?.resultSets?.[resultSetIndex];
+      const step = tab.rowLimit;
+      if (!currentSet || !currentSet.truncated || !step || step <= 0) return;
+
+      const sqlToRun =
+        entry?.lastRunRequest?.sql ??
+        currentSet.executedSql ??
+        tab.sql;
+      if (!sqlToRun || !sqlToRun.trim()) return;
+
+      const targetConnId = entry?.lastRunRequest?.connectionId ?? tab.connectionId;
+      if (!targetConnId) return;
+      const targetDatabase =
+        entry?.lastRunRequest?.database !== undefined
+          ? entry.lastRunRequest.database
+          : tab.database;
+      const selectionStartLine = entry?.lastRunRequest?.selectionStartLine ?? 1;
+      const nextLimit = currentSet.rows.length + step;
+      const isCrossTargetRun =
+        Boolean(entry?.lastRunRequest?.connectionId && entry.lastRunRequest.connectionId !== tab.connectionId) ||
+        Boolean(
+          entry?.lastRunRequest?.database !== undefined &&
+            entry.lastRunRequest.database !== tab.database
+        );
+      const execTabId = isCrossTargetRun ? `${tab.id}::loadmore::${Date.now()}` : tab.id;
+
+      try {
+        const res = await getApi().query.execute({
+          tabId: execTabId,
+          connectionId: targetConnId,
+          database: targetDatabase ?? undefined,
+          sql: sqlToRun,
+          selectionStartLine,
+          rowLimit: nextLimit,
+          queryTimeoutMs: get().queryTimeoutMs,
+        });
+
+        set((s) => ({
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tab.id) return t;
+            const updatedResultTabs = (t.resultTabs ?? []).map((rt) =>
+              rt.id === (entry?.id ?? targetRtId)
+                ? { ...rt, result: res }
+                : rt
+            );
+            const isStillActiveResultTab =
+              !t.activeResultTabId || t.activeResultTabId === (entry?.id ?? targetRtId);
+            return {
+              ...t,
+              resultTabs: updatedResultTabs,
+              hasOpenTransaction: isCrossTargetRun
+                ? t.hasOpenTransaction
+                : res.hasOpenTransaction,
+              ...(isStillActiveResultTab ? { result: res } : {}),
+            };
+          }),
+        }));
+      } catch (err) {
+        const errorText = err instanceof Error ? err.message : String(err);
+        const errorMessage = {
+          level: 'error' as const,
+          text: errorText,
+          timestamp: new Date().toISOString(),
+        };
+        set((s) => ({
+          tabs: s.tabs.map((t) => {
+            if (t.id !== tab.id) return t;
+            const updatedResultTabs = (t.resultTabs ?? []).map((rt) =>
+              rt.id === (entry?.id ?? targetRtId) && rt.result
+                ? {
+                    ...rt,
+                    result: {
+                      ...rt.result,
+                      messages: [...rt.result.messages, errorMessage],
+                    },
+                  }
+                : rt
+            );
+            const isStillActiveResultTab =
+              !t.activeResultTabId || t.activeResultTabId === (entry?.id ?? targetRtId);
+            return {
+              ...t,
+              resultTabs: updatedResultTabs,
+              ...(isStillActiveResultTab && t.result
+                ? {
+                    result: {
+                      ...t.result,
+                      messages: [...t.result.messages, errorMessage],
+                    },
+                  }
+                : {}),
+            };
+          }),
+        }));
+      } finally {
+        if (isCrossTargetRun) {
+          void getApi().query.closeTabSession(execTabId).catch(() => undefined);
+        }
+      }
+    },
+
     async confirmPendingDangerousRun(): Promise<void> {
       const pending = get().pendingDangerousRun;
       if (!pending) return;
@@ -3377,12 +3504,14 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         tab.nextResultSeq ?? 1,
         existingResultTabs.reduce((m, r) => Math.max(m, r.seq), 0) + 1
       );
+      const runStartedAt = Date.now();
       const stagedTab: QueryResultTabItem = {
         id: rtId,
         seq: nextSeq,
         title: `Plan #${nextSeq}`,
         pinned: false,
         isRunning: true,
+        runStartedAt,
         activeSubView: 'plan',
         result: null,
         explainPlan: null,
@@ -3394,6 +3523,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
             ? {
                 ...t,
                 isRunning: true,
+                runStartedAt,
                 resultsHidden: false,
                 resultTabs: [...existingResultTabs, stagedTab],
                 activeResultTabId: rtId,
@@ -3621,6 +3751,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
       const compareTabId = uniqueTargets.length >= 2 ? nextResultTabId() : null;
       const compareSeq = compareTabId ? seqCursor++ : seqCursor;
 
+      const runStartedAt = Date.now();
       const placeholderTabs: QueryResultTabItem[] = [
         ...existingResultTabs,
         ...targetTabSpecs.map((ts) => ({
@@ -3629,6 +3760,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           title: ts.label,
           pinned: false,
           isRunning: true,
+          runStartedAt,
           activeSubView: 'results' as const,
           result: null,
           lastRunRequest: {
@@ -3647,6 +3779,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
                 title: `Compare (${uniqueTargets.length} DB)`,
                 pinned: false,
                 isRunning: true,
+                runStartedAt,
                 activeSubView: 'results' as const,
                 result: null,
               },
@@ -3669,6 +3802,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
               ? {
                   ...t,
                   isRunning: true,
+                  runStartedAt,
                   resultsHidden: false,
                   resultTabs: placeholderTabs,
                   activeResultTabId: activeFocusResultId,

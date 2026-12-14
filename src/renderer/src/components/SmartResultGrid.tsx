@@ -20,6 +20,7 @@ import {
   FileCode2,
   KeyRound,
   Link2,
+  Loader2,
   Lock,
   Pin,
   Plus,
@@ -167,6 +168,406 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   );
 }
 
+interface GridEditingState {
+  kind: 'existing' | 'insert';
+  origRowIdx?: number;
+  pkSig?: string;
+  keyValues?: Record<string, CellValue>;
+  tempId?: string;
+  colIdx: number;
+  dbColName: string;
+  text: string;
+  anchorRect: DOMRect | null;
+}
+
+interface VirtualRowHandlers {
+  getColWidth: (colIdx: number) => number;
+  getEffectiveCellValue: (
+    origRowIdx: number,
+    colIdx: number
+  ) => { val: CellValue; isEdited: boolean; origVal: CellValue };
+  onGutterClick: (displayRowIdx: number, origRowIdx: number) => void;
+  onCellMouseDown: (
+    e: React.MouseEvent,
+    displayRowIdx: number,
+    visColPos: number,
+    origRowIdx: number
+  ) => void;
+  onCellMouseEnter: (displayRowIdx: number, visColPos: number) => void;
+  onCellDoubleClick: (
+    e: React.MouseEvent<HTMLDivElement>,
+    origRowIdx: number,
+    colIdx: number,
+    val: CellValue,
+    isLongOrMultiline: boolean,
+    colMeta: ColumnMeta
+  ) => void;
+  onCellContextMenu: (
+    e: React.MouseEvent,
+    displayRowIdx: number,
+    visColPos: number,
+    origRowIdx: number,
+    colIdx: number
+  ) => void;
+  onViewFullValue: (colMeta: ColumnMeta, val: CellValue) => void;
+  onOpenFkPeek: (
+    e: React.MouseEvent<HTMLButtonElement>,
+    fk: NonNullable<ColumnMeta['foreignKey']>,
+    val: CellValue
+  ) => void;
+  setEditingState: React.Dispatch<React.SetStateAction<GridEditingState | null>>;
+  commitActiveEdit: (overrideValue?: CellValue) => void;
+}
+
+interface MemoizedVirtualRowProps {
+  displayRowIdx: number;
+  origRowIdx: number;
+  virtualStart: number;
+  virtualSize: number;
+  isDeleted: boolean;
+  isRowFocused: boolean;
+  isGeneratedLocked: boolean;
+  hasSigInfo: boolean;
+  isOuterJoinedTarget: boolean;
+  activeTargetId: string | null;
+  editAnalysisColumns: Array<{ targetId?: string | null } | undefined>;
+  isDark: boolean;
+  wordWrap: boolean;
+  selectionMinCol: number | null;
+  selectionMaxCol: number | null;
+  focusedVisColPos: number | null;
+  editingState: GridEditingState | null;
+  orderedVisibleColIndices: number[];
+  enrichedColumns: ColumnMeta[];
+  pinnedLeftOffsets: Map<number, number>;
+  deferredFilter: string;
+  gridDateFormat: Parameters<typeof formatGridDateValue>[1];
+  language: string;
+  nullText: string;
+  canFkPeek: boolean;
+  generatedKeyLockHint: string;
+  readOnlyJoinRowNullKeyHint: string;
+  resViewFullValueLabel: string;
+  rowData: CellValue[];
+  getColWidth: (colIdx: number) => number;
+  rowChangesKey: unknown;
+  handlersRef: React.RefObject<VirtualRowHandlers>;
+}
+
+const MemoizedVirtualRow = React.memo(function MemoizedVirtualRow({
+  displayRowIdx,
+  origRowIdx,
+  virtualStart,
+  virtualSize,
+  isDeleted,
+  isRowFocused,
+  isGeneratedLocked,
+  hasSigInfo,
+  isOuterJoinedTarget,
+  activeTargetId,
+  editAnalysisColumns,
+  isDark,
+  wordWrap,
+  selectionMinCol,
+  selectionMaxCol,
+  focusedVisColPos,
+  editingState,
+  orderedVisibleColIndices,
+  enrichedColumns,
+  pinnedLeftOffsets,
+  deferredFilter,
+  gridDateFormat,
+  language,
+  nullText,
+  canFkPeek,
+  generatedKeyLockHint,
+  readOnlyJoinRowNullKeyHint,
+  resViewFullValueLabel,
+  rowData,
+  getColWidth,
+  handlersRef,
+}: MemoizedVirtualRowProps): React.JSX.Element {
+  const isZebra = displayRowIdx % 2 === 1;
+  const baseRowBg = isDeleted
+    ? 'rgba(226, 108, 132, 0.12)'
+    : isRowFocused
+      ? isDark
+        ? 'rgba(91, 107, 224, 0.08)'
+        : 'rgba(75, 85, 196, 0.05)'
+      : isZebra
+        ? isDark
+          ? 'rgba(255, 255, 255, 0.018)'
+          : 'rgba(15, 23, 42, 0.02)'
+        : 'var(--bg-app)';
+
+  const h = handlersRef.current;
+
+  return (
+    <div
+      role="row"
+      title={isGeneratedLocked ? generatedKeyLockHint : undefined}
+      className="flex items-center border-b text-xs hover:bg-[var(--bg-hover)]"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: '100%',
+        height: `${virtualSize}px`,
+        transform: `translateY(${virtualStart}px)`,
+        borderColor: 'var(--border-hairline)',
+        backgroundColor: baseRowBg,
+      }}
+    >
+      {/* Sticky Left Row Number Gutter */}
+      <div
+        onClick={() => h.onGutterClick(displayRowIdx, origRowIdx)}
+        className="sticky left-0 z-10 flex h-full shrink-0 cursor-pointer items-center justify-end border-r px-2.5 text-[11px]"
+        style={{
+          width: `${GUTTER_WIDTH}px`,
+          backgroundColor: isRowFocused ? 'var(--bg-elevated)' : 'var(--bg-panel)',
+          borderColor: 'var(--border-subtle)',
+          color: isDeleted ? 'var(--status-err)' : 'var(--text-muted)',
+        }}
+      >
+        {origRowIdx + 1}
+      </div>
+
+      {orderedVisibleColIndices.map((colIdx, visColPos) => {
+        const colMeta = enrichedColumns[colIdx];
+        const colWidth = getColWidth(colIdx);
+        const pinnedLeft = pinnedLeftOffsets.get(colIdx);
+        const isPinned = pinnedLeft !== undefined;
+        const { val, isEdited, origVal } = h.getEffectiveCellValue(origRowIdx, colIdx);
+        void rowData;
+        const cat = classifyResultCellValue(val, colMeta.dataType);
+        const isNum = cat === 'number';
+        const isJson = cat === 'json';
+
+        const inRange = Boolean(
+          selectionMinCol !== null &&
+            selectionMaxCol !== null &&
+            visColPos >= selectionMinCol &&
+            visColPos <= selectionMaxCol
+        );
+        const isPrimaryFocus = focusedVisColPos === visColPos;
+        const isEditing = editingState?.colIdx === colIdx;
+
+        const cellBg = isEdited
+          ? 'rgba(251, 191, 36, 0.14)'
+          : inRange
+            ? 'var(--accent-soft)'
+            : isPinned
+              ? 'var(--bg-panel)'
+              : undefined;
+
+        const rawTextStr = val === null || val === undefined ? '' : String(val);
+        const textStr =
+          val !== null && val !== undefined && cat === 'date'
+            ? formatGridDateValue(
+                val,
+                gridDateFormat,
+                language === 'id' ? 'id-ID' : 'en-US'
+              )
+            : rawTextStr;
+        const isLongOrMultiline =
+          isJson || textStr.length > 80 || textStr.includes('\n');
+
+        return (
+          <div
+            key={`c-${colIdx}`}
+            role="gridcell"
+            onMouseDown={(e) => h.onCellMouseDown(e, displayRowIdx, visColPos, origRowIdx)}
+            onMouseEnter={() => h.onCellMouseEnter(displayRowIdx, visColPos)}
+            onDoubleClick={(e) =>
+              h.onCellDoubleClick(e, origRowIdx, colIdx, val, isLongOrMultiline, colMeta)
+            }
+            onContextMenu={(e) =>
+              h.onCellContextMenu(e, displayRowIdx, visColPos, origRowIdx, colIdx)
+            }
+            title={
+              isEdited
+                ? `${origVal ?? 'NULL'} -> ${val ?? 'NULL'}`
+                : !hasSigInfo &&
+                    activeTargetId &&
+                    editAnalysisColumns[colIdx]?.targetId === activeTargetId &&
+                    isOuterJoinedTarget
+                  ? readOnlyJoinRowNullKeyHint
+                  : undefined
+            }
+            className={`group/cell flex h-full shrink-0 items-center border-r px-2.5 ${
+              isDeleted ? 'line-through opacity-55' : ''
+            }`}
+            style={{
+              width: `${colWidth}px`,
+              position: isPinned ? 'sticky' : 'relative',
+              left: isPinned ? `${pinnedLeft}px` : undefined,
+              zIndex: isPinned ? 12 : undefined,
+              borderColor: isPinned
+                ? 'var(--border-strong)'
+                : 'var(--border-hairline)',
+              backgroundColor: cellBg,
+              boxShadow: isPrimaryFocus
+                ? 'inset 0 0 0 1.5px var(--btn-primary-border)'
+                : undefined,
+            }}
+          >
+            {isEditing && editingState ? (
+              <div
+                data-dbvolt-cell-editor="true"
+                ref={(el) => {
+                  if (el && !editingState.anchorRect) {
+                    const rect = el.getBoundingClientRect();
+                    h.setEditingState((prev) =>
+                      prev && !prev.anchorRect ? { ...prev, anchorRect: rect } : prev
+                    );
+                  }
+                }}
+                className="flex w-full items-center gap-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
+                  value={editingState.text}
+                  onChange={(e) =>
+                    h.setEditingState({
+                      ...editingState,
+                      text: e.target.value,
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      h.commitActiveEdit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      h.setEditingState(null);
+                    }
+                  }}
+                  onBlur={(e) => {
+                    if (
+                      (e.relatedTarget as HTMLElement | null)?.closest?.(
+                        '[data-dbvolt-fk-popover="true"]'
+                      )
+                    ) {
+                      return;
+                    }
+                    h.commitActiveEdit();
+                  }}
+                  className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--btn-primary-border)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                {colMeta.nullable !== false && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      h.commitActiveEdit(null);
+                    }}
+                    className="rounded px-1 py-0.5 text-[9.5px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--bg-hover)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    NULL
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                className={`flex w-full min-w-0 items-center gap-1 ${
+                  isNum && !colMeta.foreignKey
+                    ? 'justify-end text-right'
+                    : 'justify-between'
+                }`}
+              >
+                {isEdited ? (
+                  <div className="flex min-w-0 items-center gap-1 truncate">
+                    <span
+                      className="truncate text-[11px] line-through opacity-70"
+                      style={{ color: 'var(--status-warn)' }}
+                    >
+                      {origVal === null ? nullText : String(origVal)}
+                    </span>
+                    <span style={{ color: 'var(--text-muted)' }}>→</span>
+                    <span
+                      className="truncate font-semibold"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {val === null ? nullText : String(val)}
+                    </span>
+                  </div>
+                ) : val === null ? (
+                  <span
+                    className="rounded px-1 text-[10.5px] italic opacity-60"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {nullText}
+                  </span>
+                ) : (
+                  <span
+                    className={
+                      wordWrap
+                        ? 'whitespace-pre-wrap break-words line-clamp-3 leading-snug'
+                        : 'truncate'
+                    }
+                    style={{ color: getValueColor(cat, isDark) }}
+                  >
+                    {renderHighlightedText(
+                      wordWrap ? textStr : textStr.replace(/\r?\n/g, ' ↵ '),
+                      deferredFilter
+                    )}
+                  </span>
+                )}
+
+                {/* Right Cell Micro-Actions (FK Jump / Pretty JSON & Long Text Viewer) */}
+                {(colMeta.foreignKey || isLongOrMultiline) && val !== null && (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    {isLongOrMultiline && (
+                      <button
+                        type="button"
+                        title={resViewFullValueLabel}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          h.onViewFullValue(colMeta, val);
+                        }}
+                        className="rounded p-0.5 opacity-0 transition-opacity group-hover/cell:opacity-85 hover:!opacity-100 hover:bg-[var(--bg-active)]"
+                        style={{ color: 'var(--accent-text)' }}
+                      >
+                        <Braces className="h-3 w-3" />
+                      </button>
+                    )}
+                    {colMeta.foreignKey && canFkPeek && (
+                      <button
+                        type="button"
+                        aria-label={`Jump to ${colMeta.foreignKey.referencedTable}.${colMeta.foreignKey.referencedColumn} = ${textStr}`}
+                        title={`${colMeta.foreignKey.referencedSchema}.${colMeta.foreignKey.referencedTable} (${colMeta.foreignKey.referencedColumn})`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          h.onOpenFkPeek(e, colMeta.foreignKey!, val);
+                        }}
+                        className="rounded p-0.5 opacity-75 transition-opacity hover:bg-[var(--bg-active)] hover:opacity-100"
+                        style={{ color: 'var(--fk-link)' }}
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export interface SmartResultGridProps {
   tabId: string;
   resultTabId: string | null;
@@ -185,6 +586,7 @@ export interface SmartResultGridProps {
   rowLimit?: RowLimitOption;
   isRunning?: boolean;
   onChangeRowLimit?: (next: RowLimitOption) => void;
+  onLoadMore?: () => Promise<void> | void;
   onDismiss: () => void;
   t: TranslationDictionary;
 }
@@ -212,6 +614,7 @@ export function SmartResultGrid({
   rowLimit,
   isRunning = false,
   onChangeRowLimit,
+  onLoadMore,
   onDismiss,
   t,
 }: SmartResultGridProps): React.JSX.Element {
@@ -280,17 +683,7 @@ export function SmartResultGrid({
   const [isDraggingSelect, setIsDraggingSelect] = useState(false);
   const [selectedDraftTempId, setSelectedDraftTempId] = useState<string | null>(null);
 
-  const [editingState, setEditingState] = useState<{
-    kind: 'existing' | 'insert';
-    origRowIdx?: number;
-    pkSig?: string;
-    keyValues?: Record<string, CellValue>;
-    tempId?: string;
-    colIdx: number;
-    dbColName: string;
-    text: string;
-    anchorRect: DOMRect | null;
-  } | null>(null);
+  const [editingState, setEditingState] = useState<GridEditingState | null>(null);
 
   const [colPickerOpen, setColPickerOpen] = useState(false);
   const [vkOpen, setVkOpen] = useState(false);
@@ -343,6 +736,26 @@ export function SmartResultGrid({
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const lastAutoLoadRowsRef = useRef<number>(-1);
+
+  useEffect(() => {
+    lastAutoLoadRowsRef.current = -1;
+  }, [resultSet]);
+
+  const triggerLoadMore = useCallback(() => {
+    if (!onLoadMore || loadingMore || isRunning || !resultSet.truncated || !rowLimit) {
+      return;
+    }
+    setLoadingMore(true);
+    void Promise.resolve(onLoadMore())
+      .catch(() => {
+        lastAutoLoadRowsRef.current = -1;
+      })
+      .finally(() => {
+        setLoadingMore(false);
+      });
+  }, [onLoadMore, loadingMore, isRunning, resultSet.truncated, rowLimit]);
   const viewportWidth = useElementWidth(scrollParentRef, 720, !collapsed);
   const colPickerRef = useRef<HTMLDivElement | null>(null);
   const vkRef = useRef<HTMLDivElement | null>(null);
@@ -687,7 +1100,7 @@ export function SmartResultGrid({
     count: filteredRowIndices.length,
     getScrollElement: () => scrollParentRef.current,
     estimateSize: () => rowHeight,
-    overscan: 16,
+    overscan: 6,
   });
 
   useEffect(() => {
@@ -864,6 +1277,103 @@ export function SmartResultGrid({
       pkSigByOrigRow,
     ]
   );
+
+  const rowHandlersRef = useRef<VirtualRowHandlers>(null as unknown as VirtualRowHandlers);
+  rowHandlersRef.current = {
+    getColWidth,
+    getEffectiveCellValue,
+    onGutterClick: (displayRowIdx, origRowIdx) => {
+      setSelectedDraftTempId(null);
+      setAnchorCell({ displayRowIdx, visColPos: 0 });
+      setFocusCell({
+        displayRowIdx,
+        visColPos: Math.max(0, orderedVisibleColIndices.length - 1),
+      });
+      inspectGridRow({
+        columns: enrichedColumns,
+        row: resultSet.rows[origRowIdx],
+        rowIndex: origRowIdx + 1,
+        tableLabel: labelTable,
+      });
+    },
+    onCellMouseDown: (e, displayRowIdx, visColPos, origRowIdx) => {
+      if (e.button !== 0 || editingState) return;
+      setSelectedDraftTempId(null);
+      const coord = { displayRowIdx, visColPos };
+      if (e.shiftKey && anchorCell) {
+        setFocusCell(coord);
+      } else {
+        setAnchorCell(coord);
+        setFocusCell(coord);
+        setIsDraggingSelect(true);
+      }
+      inspectGridRow({
+        columns: enrichedColumns,
+        row: resultSet.rows[origRowIdx],
+        rowIndex: origRowIdx + 1,
+        tableLabel: labelTable,
+      });
+    },
+    onCellMouseEnter: (displayRowIdx, visColPos) => {
+      if (isDraggingSelect) {
+        setFocusCell({ displayRowIdx, visColPos });
+      }
+    },
+    onCellDoubleClick: (e, origRowIdx, colIdx, val, isLongOrMultiline, colMeta) => {
+      if (isCellEditable(origRowIdx, colIdx)) {
+        startEditingExistingCell(origRowIdx, colIdx, e.currentTarget);
+      } else if (isLongOrMultiline) {
+        setViewerCell({
+          columnName: colMeta.name,
+          dataType: colMeta.dataType,
+          value: val,
+        });
+      }
+    },
+    onCellContextMenu: (e, displayRowIdx, visColPos, origRowIdx, colIdx) => {
+      e.preventDefault();
+      const coord = { displayRowIdx, visColPos };
+      const inRange = Boolean(
+        selectionBounds &&
+          displayRowIdx >= selectionBounds.minRow &&
+          displayRowIdx <= selectionBounds.maxRow &&
+          visColPos >= selectionBounds.minCol &&
+          visColPos <= selectionBounds.maxCol
+      );
+      if (!inRange) {
+        setAnchorCell(coord);
+        setFocusCell(coord);
+      }
+      setCellCtxMenu({
+        open: true,
+        x: e.clientX,
+        y: e.clientY,
+        origRowIdx,
+        displayRowIdx,
+        colIdx,
+      });
+    },
+    onViewFullValue: (colMeta, val) => {
+      setViewerCell({
+        columnName: colMeta.name,
+        dataType: colMeta.dataType,
+        value: val,
+      });
+    },
+    onOpenFkPeek: (e, fk, val) => {
+      if (!connectionId || !effectiveDb) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      void openForeignKeyPeek({
+        connectionId,
+        database: activeTarget?.database || effectiveDb,
+        fk,
+        value: val,
+        anchor: { x: rect.left, y: rect.bottom + 6 },
+      });
+    },
+    setEditingState,
+    commitActiveEdit,
+  };
 
   const handleHeaderResizeStart = (e: React.MouseEvent, colIdx: number): void => {
     e.preventDefault();
@@ -1518,6 +2028,34 @@ export function SmartResultGrid({
               }}
             />
           )}
+
+          {resultSet.truncated && rowLimit && onLoadMore && (
+            <button
+              type="button"
+              disabled={loadingMore || isRunning}
+              onClick={triggerLoadMore}
+              title={
+                language === 'id'
+                  ? `Muat +${rowLimit} baris berikutnya`
+                  : `Load +${rowLimit} more rows`
+              }
+              className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--btn-primary-border)',
+                color: 'var(--accent-text)',
+              }}
+            >
+              {loadingMore && <Loader2 className="h-3 w-3 animate-spin" />}
+              <span>
+                {loadingMore
+                  ? language === 'id'
+                    ? 'Memuat...'
+                    : 'Loading...'
+                  : `+${rowLimit}`}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Right Unified Control Cluster: Quick Filter | Edit Controls | Columns & Export */}
@@ -2021,6 +2559,19 @@ export function SmartResultGrid({
         <div
           ref={scrollParentRef}
           tabIndex={0}
+          onScroll={(e) => {
+            if (!onLoadMore || loadingMore || isRunning || !resultSet.truncated || !rowLimit) {
+              return;
+            }
+            const el = e.currentTarget;
+            if (el.scrollHeight <= el.clientHeight) return;
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+              if (lastAutoLoadRowsRef.current !== resultSet.rows.length) {
+                lastAutoLoadRowsRef.current = resultSet.rows.length;
+                triggerLoadMore();
+              }
+            }
+          }}
           onKeyDown={(e) => {
             if (editingState) return;
             if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
@@ -2396,369 +2947,75 @@ export function SmartResultGrid({
                     sigInfo && activeTargetDeletes[sigInfo.signature]
                   );
                   const isRowFocused = focusCell?.displayRowIdx === displayRowIdx;
-                  const isZebra = displayRowIdx % 2 === 1;
                   const isGeneratedLocked = isRowLockedGeneratedKey(
                     resultSet.rows[origRowIdx]
                   );
-
-                  const baseRowBg = isDeleted
-                    ? 'rgba(226, 108, 132, 0.12)'
-                    : isRowFocused
-                      ? isDark
-                        ? 'rgba(91, 107, 224, 0.08)'
-                        : 'rgba(75, 85, 196, 0.05)'
-                      : isZebra
-                        ? isDark
-                          ? 'rgba(255, 255, 255, 0.018)'
-                          : 'rgba(15, 23, 42, 0.02)'
-                        : 'var(--bg-app)';
+                  const rowInSelection = Boolean(
+                    selectionBounds &&
+                      displayRowIdx >= selectionBounds.minRow &&
+                      displayRowIdx <= selectionBounds.maxRow
+                  );
+                  const rowEditingState =
+                    editingState?.kind === 'existing' &&
+                    editingState.origRowIdx === origRowIdx
+                      ? editingState
+                      : null;
 
                   return (
-                    <div
+                    <MemoizedVirtualRow
                       key={`r-${origRowIdx}`}
-                      role="row"
-                      title={isGeneratedLocked ? t.resGeneratedKeyLockHint : undefined}
-                      className="flex items-center border-b text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: `${virtualRow.size}px`,
-                        transform: `translateY(${virtualRow.start}px)`,
-                        borderColor: 'var(--border-hairline)',
-                        backgroundColor: baseRowBg,
-                      }}
-                    >
-                      {/* Sticky Left Row Number Gutter */}
-                      <div
-                        onClick={() => {
-                          setSelectedDraftTempId(null);
-                          setAnchorCell({ displayRowIdx, visColPos: 0 });
-                          setFocusCell({
-                            displayRowIdx,
-                            visColPos: Math.max(0, orderedVisibleColIndices.length - 1),
-                          });
-                          inspectGridRow({
-                            columns: enrichedColumns,
-                            row: resultSet.rows[origRowIdx],
-                            rowIndex: origRowIdx + 1,
-                            tableLabel: labelTable,
-                          });
-                        }}
-                        className="sticky left-0 z-10 flex h-full shrink-0 cursor-pointer items-center justify-end border-r px-2.5 text-[11px]"
-                        style={{
-                          width: `${GUTTER_WIDTH}px`,
-                          backgroundColor: isRowFocused ? 'var(--bg-elevated)' : 'var(--bg-panel)',
-                          borderColor: 'var(--border-subtle)',
-                          color: isDeleted ? 'var(--status-err)' : 'var(--text-muted)',
-                        }}
-                      >
-                        {origRowIdx + 1}
-                      </div>
-
-                      {orderedVisibleColIndices.map((colIdx, visColPos) => {
-                        const colMeta = enrichedColumns[colIdx];
-                        const colWidth = getColWidth(colIdx);
-                        const pinnedLeft = pinnedLeftOffsets.get(colIdx);
-                        const isPinned = pinnedLeft !== undefined;
-                        const { val, isEdited, origVal } = getEffectiveCellValue(
-                          origRowIdx,
-                          colIdx
-                        );
-                        const cat = classifyResultCellValue(val, colMeta.dataType);
-                        const isNum = cat === 'number';
-                        const isJson = cat === 'json';
-
-                        const inRange = Boolean(
-                          selectionBounds &&
-                            displayRowIdx >= selectionBounds.minRow &&
-                            displayRowIdx <= selectionBounds.maxRow &&
-                            visColPos >= selectionBounds.minCol &&
-                            visColPos <= selectionBounds.maxCol
-                        );
-                        const isPrimaryFocus =
-                          focusCell?.displayRowIdx === displayRowIdx &&
-                          focusCell?.visColPos === visColPos;
-
-                        const isEditing =
-                          editingState?.kind === 'existing' &&
-                          editingState.origRowIdx === origRowIdx &&
-                          editingState.colIdx === colIdx;
-
-                        const cellBg = isEdited
-                          ? 'rgba(251, 191, 36, 0.14)'
-                          : inRange
-                            ? 'var(--accent-soft)'
-                            : isPinned
-                              ? 'var(--bg-panel)'
-                              : undefined;
-
-                        const rawTextStr = val === null || val === undefined ? '' : String(val);
-                        const textStr =
-                          val !== null && val !== undefined && cat === 'date'
-                            ? formatGridDateValue(
-                                val,
-                                gridDateFormat,
-                                language === 'id' ? 'id-ID' : 'en-US'
-                              )
-                            : rawTextStr;
-                        const isLongOrMultiline =
-                          isJson || textStr.length > 80 || textStr.includes('\n');
-
-                        return (
-                          <div
-                            key={`c-${colIdx}`}
-                            role="gridcell"
-                            onMouseDown={(e) => {
-                              if (e.button !== 0 || isEditing) return;
-                              setSelectedDraftTempId(null);
-                              const coord = { displayRowIdx, visColPos };
-                              if (e.shiftKey && anchorCell) {
-                                setFocusCell(coord);
-                              } else {
-                                setAnchorCell(coord);
-                                setFocusCell(coord);
-                                setIsDraggingSelect(true);
-                              }
-                              inspectGridRow({
-                                columns: enrichedColumns,
-                                row: resultSet.rows[origRowIdx],
-                                rowIndex: origRowIdx + 1,
-                                tableLabel: labelTable,
-                              });
-                            }}
-                            onMouseEnter={() => {
-                              if (isDraggingSelect) {
-                                setFocusCell({ displayRowIdx, visColPos });
-                              }
-                            }}
-                            onDoubleClick={(e) => {
-                              if (isCellEditable(origRowIdx, colIdx)) {
-                                startEditingExistingCell(origRowIdx, colIdx, e.currentTarget);
-                              } else if (isLongOrMultiline) {
-                                setViewerCell({
-                                  columnName: colMeta.name,
-                                  dataType: colMeta.dataType,
-                                  value: val,
-                                });
-                              }
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              const coord = { displayRowIdx, visColPos };
-                              if (!inRange) {
-                                setAnchorCell(coord);
-                                setFocusCell(coord);
-                              }
-                              setCellCtxMenu({
-                                open: true,
-                                x: e.clientX,
-                                y: e.clientY,
-                                origRowIdx,
-                                displayRowIdx,
-                                colIdx,
-                              });
-                            }}
-                            title={
-                              isEdited
-                                ? `${origVal ?? 'NULL'} -> ${val ?? 'NULL'}`
-                                : !sigInfo &&
-                                    activeTarget &&
-                                    editAnalysis.columns[colIdx]?.targetId === activeTarget.id &&
-                                    activeTarget.isOuterJoined
-                                  ? t.resReadOnlyJoinRowNullKey
-                                  : undefined
-                            }
-                            className={`group/cell flex h-full shrink-0 items-center border-r px-2.5 ${
-                              isDeleted ? 'line-through opacity-55' : ''
-                            }`}
-                            style={{
-                              width: `${colWidth}px`,
-                              position: isPinned ? 'sticky' : 'relative',
-                              left: isPinned ? `${pinnedLeft}px` : undefined,
-                              zIndex: isPinned ? 12 : undefined,
-                              borderColor: isPinned
-                                ? 'var(--border-strong)'
-                                : 'var(--border-hairline)',
-                              backgroundColor: cellBg,
-                              boxShadow: isPrimaryFocus
-                                ? 'inset 0 0 0 1.5px var(--btn-primary-border)'
-                                : undefined,
-                            }}
-                          >
-                            {isEditing ? (
-                              <div
-                                data-dbvolt-cell-editor="true"
-                                ref={(el) => {
-                                  if (el && !editingState.anchorRect) {
-                                    const rect = el.getBoundingClientRect();
-                                    setEditingState((prev) =>
-                                      prev && !prev.anchorRect
-                                        ? { ...prev, anchorRect: rect }
-                                        : prev
-                                    );
-                                  }
-                                }}
-                                className="flex w-full items-center gap-1"
-                              >
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  onFocus={(e) => e.currentTarget.select()}
-                                  value={editingState.text}
-                                  onChange={(e) =>
-                                    setEditingState({
-                                      ...editingState,
-                                      text: e.target.value,
-                                    })
-                                  }
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      commitActiveEdit();
-                                    } else if (e.key === 'Escape') {
-                                      e.preventDefault();
-                                      setEditingState(null);
-                                    }
-                                  }}
-                                  onBlur={(e) => {
-                                    if (
-                                      (e.relatedTarget as HTMLElement | null)?.closest?.(
-                                        '[data-dbvolt-fk-popover="true"]'
-                                      )
-                                    ) {
-                                      return;
-                                    }
-                                    commitActiveEdit();
-                                  }}
-                                  className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-xs focus:outline-none"
-                                  style={{
-                                    backgroundColor: 'var(--bg-control)',
-                                    border: '1px solid var(--btn-primary-border)',
-                                    color: 'var(--text-primary)',
-                                  }}
-                                />
-                                {colMeta.nullable !== false && (
-                                  <button
-                                    type="button"
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      commitActiveEdit(null);
-                                    }}
-                                    className="rounded px-1 py-0.5 text-[9.5px] font-semibold"
-                                    style={{
-                                      backgroundColor: 'var(--bg-hover)',
-                                      color: 'var(--text-muted)',
-                                    }}
-                                  >
-                                    NULL
-                                  </button>
-                                )}
-                              </div>
-                            ) : (
-                              <div
-                                className={`flex w-full min-w-0 items-center gap-1 ${
-                                  isNum && !colMeta.foreignKey
-                                    ? 'justify-end text-right'
-                                    : 'justify-between'
-                                }`}
-                              >
-                                {isEdited ? (
-                                  <div className="flex min-w-0 items-center gap-1 truncate">
-                                    <span
-                                      className="truncate text-[11px] line-through opacity-70"
-                                      style={{ color: 'var(--status-warn)' }}
-                                    >
-                                      {origVal === null ? nullText : String(origVal)}
-                                    </span>
-                                    <span style={{ color: 'var(--text-muted)' }}>→</span>
-                                    <span
-                                      className="truncate font-semibold"
-                                      style={{ color: 'var(--text-primary)' }}
-                                    >
-                                      {val === null ? nullText : String(val)}
-                                    </span>
-                                  </div>
-                                ) : val === null ? (
-                                  <span
-                                    className="rounded px-1 text-[10.5px] italic opacity-60"
-                                    style={{ color: 'var(--text-muted)' }}
-                                  >
-                                    {nullText}
-                                  </span>
-                                ) : (
-                                  <span
-                                    className={
-                                      wordWrap
-                                        ? 'whitespace-pre-wrap break-words line-clamp-3 leading-snug'
-                                        : 'truncate'
-                                    }
-                                    style={{ color: getValueColor(cat, isDark) }}
-                                  >
-                                    {renderHighlightedText(
-                                      wordWrap
-                                        ? textStr
-                                        : textStr.replace(/\r?\n/g, ' ↵ '),
-                                      deferredFilter
-                                    )}
-                                  </span>
-                                )}
-
-                                {/* Right Cell Micro-Actions (FK Jump / Pretty JSON & Long Text Viewer) */}
-                                {(colMeta.foreignKey || isLongOrMultiline) && val !== null && (
-                                  <span className="flex shrink-0 items-center gap-0.5">
-                                    {isLongOrMultiline && (
-                                      <button
-                                        type="button"
-                                        title={t.resViewFullValue}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setViewerCell({
-                                            columnName: colMeta.name,
-                                            dataType: colMeta.dataType,
-                                            value: val,
-                                          });
-                                        }}
-                                        className="rounded p-0.5 opacity-0 transition-opacity group-hover/cell:opacity-85 hover:!opacity-100 hover:bg-[var(--bg-active)]"
-                                        style={{ color: 'var(--accent-text)' }}
-                                      >
-                                        <Braces className="h-3 w-3" />
-                                      </button>
-                                    )}
-                                    {colMeta.foreignKey && connectionId && effectiveDb && (
-                                      <button
-                                        type="button"
-                                        aria-label={`Jump to ${colMeta.foreignKey.referencedTable}.${colMeta.foreignKey.referencedColumn} = ${textStr}`}
-                                        title={`${colMeta.foreignKey.referencedSchema}.${colMeta.foreignKey.referencedTable} (${colMeta.foreignKey.referencedColumn})`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          const rect = e.currentTarget.getBoundingClientRect();
-                                          void openForeignKeyPeek({
-                                            connectionId,
-                                            database:
-                                              activeTarget?.database || effectiveDb,
-                                            fk: colMeta.foreignKey!,
-                                            value: val,
-                                            anchor: { x: rect.left, y: rect.bottom + 6 },
-                                          });
-                                        }}
-                                        className="rounded p-0.5 opacity-75 transition-opacity hover:bg-[var(--bg-active)] hover:opacity-100"
-                                        style={{ color: 'var(--fk-link)' }}
-                                      >
-                                        <ExternalLink className="h-3 w-3" />
-                                      </button>
-                                    )}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                      displayRowIdx={displayRowIdx}
+                      origRowIdx={origRowIdx}
+                      virtualStart={virtualRow.start}
+                      virtualSize={virtualRow.size}
+                      isDeleted={isDeleted}
+                      isRowFocused={isRowFocused}
+                      isGeneratedLocked={isGeneratedLocked}
+                      hasSigInfo={Boolean(sigInfo)}
+                      isOuterJoinedTarget={Boolean(activeTarget?.isOuterJoined)}
+                      activeTargetId={activeTarget?.id ?? null}
+                      editAnalysisColumns={editAnalysis.columns}
+                      isDark={isDark}
+                      wordWrap={wordWrap}
+                      selectionMinCol={rowInSelection ? selectionBounds!.minCol : null}
+                      selectionMaxCol={rowInSelection ? selectionBounds!.maxCol : null}
+                      focusedVisColPos={isRowFocused ? (focusCell?.visColPos ?? null) : null}
+                      editingState={rowEditingState}
+                      orderedVisibleColIndices={orderedVisibleColIndices}
+                      enrichedColumns={enrichedColumns}
+                      pinnedLeftOffsets={pinnedLeftOffsets}
+                      deferredFilter={deferredFilter}
+                      gridDateFormat={gridDateFormat}
+                      language={language}
+                      nullText={nullText}
+                      canFkPeek={Boolean(connectionId && effectiveDb)}
+                      generatedKeyLockHint={t.resGeneratedKeyLockHint}
+                      readOnlyJoinRowNullKeyHint={t.resReadOnlyJoinRowNullKey}
+                      resViewFullValueLabel={t.resViewFullValue}
+                      rowData={resultSet.rows[origRowIdx]}
+                      getColWidth={getColWidth}
+                      rowChangesKey={sigInfo ? activeTargetUpdates[sigInfo.signature] : undefined}
+                      handlersRef={rowHandlersRef}
+                    />
                   );
                 })}
+              </div>
+            )}
+            {loadingMore && rowLimit && (
+              <div
+                className="flex items-center justify-center gap-1.5 border-t py-2 text-[11px]"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-panel)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>
+                  {language === 'id'
+                    ? `Memuat +${rowLimit} baris berikutnya...`
+                    : `Loading +${rowLimit} more rows...`}
+                </span>
               </div>
             )}
           </div>

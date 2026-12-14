@@ -252,6 +252,47 @@ describe('MssqlDriver', () => {
       },
     ]);
   });
+
+  it('streams rows and cancels early at rowLimit + 1 on single SELECT without surfacing ECANCEL', async () => {
+    const cancelSpy = vi.fn();
+    const driver = new MssqlDriver(baseMssqlProfile, 'Secret123!', {
+      createSqlPool: async () => ({
+        close: vi.fn(async () => undefined),
+        request() {
+          const req = new EventEmitter() as MssqlRequestLike;
+          req.arrayRowMode = true;
+          req.input = vi.fn().mockReturnThis();
+          req.cancel = cancelSpy;
+          req.query = async (sql: string) => {
+            if (/@@TRANCOUNT|SET ARITHABORT/i.test(sql)) {
+              return { recordsets: [[[0, 'AdventureWorks']]] };
+            }
+            req.emit('recordset', [{ name: 'id', type: { name: 'Int' } }]);
+            for (let i = 1; i <= 150; i++) {
+              req.emit('row', [i]);
+            }
+            // Simulate tedious emitting ECANCEL after req.cancel()
+            req.emit('error', Object.assign(new Error('Cancelled.'), { code: 'ECANCEL' }));
+            return { recordsets: [], rowsAffected: [0] };
+          };
+          return req;
+        },
+      }),
+    });
+
+    const session = await driver.createTabSession('AdventureWorks');
+    const out = await session.executeBatch('SELECT * FROM dbo.tbtItemH;', {
+      rowLimit: 100,
+      startLine: 1,
+    });
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(out.messages.filter((m) => m.level === 'error')).toHaveLength(0);
+    expect(out.resultSets).toHaveLength(1);
+    expect(out.resultSets[0].rows).toHaveLength(100);
+    expect(out.resultSets[0].truncated).toBe(true);
+    await session.rollbackAndClose();
+  });
 });
 
 describe('PostgresDriver', () => {
@@ -661,6 +702,125 @@ describe('MysqlDriver', () => {
       nullable: false,
       isPrimaryKey: true,
     });
+    await driver.closePool();
+  });
+
+  it('stops MySQL streaming early at rowLimit and marks truncated', async () => {
+    const killedThreads: string[] = [];
+    const driver = new MysqlDriver(
+      {
+        id: 'mysql-stream',
+        name: 'MySQL Stream',
+        dialect: 'mysql',
+        host: 'localhost',
+        port: 3306,
+        database: 'shop',
+        username: 'root',
+        hasPassword: true,
+        updatedAt: '2026-12-14T00:00:00.000Z',
+      },
+      'secret',
+      {
+        createConnection: async () => ({
+          threadId: 4242,
+          connection: {
+            query: () => {
+              const emitter = new EventEmitter();
+              queueMicrotask(() => {
+                emitter.emit('fields', [{ name: 'id', columnType: 3 }]);
+                emitter.emit('result', [1]);
+                emitter.emit('result', [2]);
+                emitter.emit('result', [3]);
+                emitter.emit('error', Object.assign(new Error('Query execution was interrupted'), { code: 'ER_QUERY_INTERRUPTED', errno: 1317 }));
+              });
+              return emitter;
+            },
+          },
+          query: async (q: unknown) => {
+            const sql = typeof q === 'string' ? q : (q as { sql: string }).sql;
+            if (sql.startsWith('KILL QUERY')) {
+              killedThreads.push(sql);
+              return [[], []];
+            }
+            return [[{ in_tx: 0, db: 'shop' }], []];
+          },
+          end: async () => undefined,
+        }),
+      }
+    );
+
+    const session = await driver.createTabSession('shop');
+    const out = await session.executeBatch('SELECT id FROM big_table;', {
+      rowLimit: 2,
+      startLine: 1,
+    });
+
+    expect(out.resultSets).toHaveLength(1);
+    expect(out.resultSets[0].rows).toEqual([[1], [2]]);
+    expect(out.resultSets[0].truncated).toBe(true);
+    expect(killedThreads).toEqual(['KILL QUERY 4242']);
+    await session.rollbackAndClose();
+  });
+
+  it('stops Postgres streaming early at rowLimit and marks truncated', async () => {
+    const cancelledPids: number[] = [];
+    const driver = new PostgresDriver(
+      {
+        id: 'pg-stream',
+        name: 'PG Stream',
+        dialect: 'postgres',
+        host: 'localhost',
+        port: 5432,
+        database: 'app',
+        username: 'postgres',
+        hasPassword: true,
+        updatedAt: '2026-12-14T00:00:00.000Z',
+      },
+      'secret',
+      {
+        createQuery: () => new EventEmitter(),
+        createPool: () => ({
+          connect: async () => {
+            const client = new EventEmitter() as PgClientLike;
+            client.processID = 777;
+            client.query = ((arg: unknown) => {
+              if (arg instanceof EventEmitter) {
+                queueMicrotask(() => {
+                  const resMeta = { fields: [{ name: 'id', dataTypeID: 23 }] };
+                  arg.emit('row', [10], resMeta);
+                  arg.emit('row', [20], resMeta);
+                  arg.emit('row', [30], resMeta);
+                  arg.emit('error', Object.assign(new Error('canceling statement due to user request'), { code: '57014' }));
+                });
+                return arg;
+              }
+              return Promise.resolve({ rows: [{ in_tx: false, db: 'app' }], rowCount: 1 });
+            }) as unknown as PgClientLike['query'];
+            client.release = () => undefined;
+            return client;
+          },
+          query: async (sql: string, values?: unknown[]) => {
+            if (sql.includes('pg_cancel_backend') && Array.isArray(values)) {
+              cancelledPids.push(Number(values[0]));
+            }
+            return { rows: [], rowCount: 0 };
+          },
+          end: async () => undefined,
+        }),
+      }
+    );
+
+    const session = await driver.createTabSession('app');
+    const out = await session.executeBatch('SELECT id FROM big_table;', {
+      rowLimit: 2,
+      startLine: 1,
+    });
+
+    expect(out.resultSets).toHaveLength(1);
+    expect(out.resultSets[0].rows).toEqual([[10], [20]]);
+    expect(out.resultSets[0].truncated).toBe(true);
+    expect(cancelledPids).toEqual([777]);
+    await session.rollbackAndClose();
     await driver.closePool();
   });
 });

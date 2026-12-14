@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, session, shell } from 'electron';
 import {
   APP_DISPLAY_NAME,
   applyAppIdentity,
@@ -259,6 +259,7 @@ void app.whenReady().then(() => {
         try {
           await sessions?.disposeAll();
         } finally {
+          session.defaultSession.flushStorageData();
           store?.close();
         }
         app.relaunch();
@@ -276,6 +277,7 @@ app.on('window-all-closed', () => {
     try {
       await sessions?.disposeAll();
     } finally {
+      session.defaultSession.flushStorageData();
       store?.close();
       app.quit();
     }

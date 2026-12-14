@@ -11,6 +11,7 @@ import type {
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { mapErrorLine } from '../sql/batch-lexer';
 import { quoteIdentifier } from '../sql/ddl-scripter';
 import {
@@ -31,6 +32,9 @@ interface MysqlResultHeaderLike {
 
 export interface MysqlConnectionLike {
   threadId?: number;
+  connection?: {
+    query(opts: { sql: string; rowsAsArray?: boolean }): EventEmitter;
+  };
   query(
     sqlOrOpts: string | { sql: string; rowsAsArray?: boolean; values?: unknown[] },
     values?: unknown[]
@@ -379,6 +383,17 @@ export class MysqlDriver implements DatabaseDriver {
     let openTransaction = false;
     let currentDb = activeDb;
 
+    const cancelQuery = async (): Promise<void> => {
+      if (conn.threadId) {
+        const killer = await openKillConn();
+        try {
+          await killer.query(`KILL QUERY ${conn.threadId}`);
+        } finally {
+          await killer.end();
+        }
+      }
+    };
+
     return {
       async executeBatch(
         sql: string,
@@ -388,69 +403,133 @@ export class MysqlDriver implements DatabaseDriver {
         const messages: QueryMessage[] = [];
         let affectedRows = 0;
         const started = performance.now();
+        const cap = options.rowLimit;
+        const rawConn = conn.connection;
+        const canStreamEarly =
+          cap !== null &&
+          Boolean(rawConn && typeof rawConn.query === 'function') &&
+          extractSqlStatementsWithRanges(sql, 'mysql').length <= 1;
 
         try {
-          const [rawData, rawFields] = await conn.query({ sql, rowsAsArray: true });
-          const elapsedMs = Math.round(performance.now() - started);
+          if (canStreamEarly && rawConn) {
+            let limitCancelTriggered = false;
+            await new Promise<void>((resolve, reject) => {
+              const q = rawConn.query({ sql, rowsAsArray: true });
+              q.on('fields', (rawCols: MysqlFieldPacketLike[]) => {
+                if (Array.isArray(rawCols) && rawCols.length > 0) {
+                  resultSets.push({
+                    index: resultSets.length,
+                    columns: rawCols.map((f) => ({
+                      name: f.name,
+                      dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+                    })),
+                    rows: [],
+                    truncated: false,
+                    elapsedMs: 0,
+                  });
+                }
+              });
+              q.on('result', (row: unknown) => {
+                if (Array.isArray(row)) {
+                  const currentSet = resultSets[resultSets.length - 1];
+                  if (!currentSet) return;
+                  if (cap !== null && currentSet.rows.length >= cap) {
+                    currentSet.truncated = true;
+                    if (!limitCancelTriggered) {
+                      limitCancelTriggered = true;
+                      void cancelQuery().catch(() => undefined);
+                    }
+                    return;
+                  }
+                  currentSet.rows.push(row.map((c) => serializeCellValue(c)));
+                } else {
+                  const hdr = row as MysqlResultHeaderLike | undefined;
+                  if (typeof hdr?.affectedRows === 'number') {
+                    affectedRows += hdr.affectedRows;
+                  }
+                }
+              });
+              q.on('error', (err: unknown) => {
+                const anyErr = err as { code?: string; errno?: number; message?: string };
+                if (
+                  limitCancelTriggered &&
+                  (anyErr?.code === 'ER_QUERY_INTERRUPTED' ||
+                    anyErr?.errno === 1317 ||
+                    /interrupt|cancel/i.test(anyErr?.message ?? ''))
+                ) {
+                  resolve();
+                  return;
+                }
+                reject(err);
+              });
+              q.on('end', () => resolve());
+            });
+            const elapsedMs = Math.round(performance.now() - started);
+            for (const rs of resultSets) {
+              rs.elapsedMs = elapsedMs;
+            }
+          } else {
+            const [rawData, rawFields] = await conn.query({ sql, rowsAsArray: true });
+            const elapsedMs = Math.round(performance.now() - started);
 
-          const isMulti =
-            Array.isArray(rawFields) &&
-            rawFields.length > 0 &&
-            (Array.isArray(rawFields[0]) || rawFields[0] === undefined);
+            const isMulti =
+              Array.isArray(rawFields) &&
+              rawFields.length > 0 &&
+              (Array.isArray(rawFields[0]) || rawFields[0] === undefined);
 
-          if (isMulti) {
-            const dataSets = rawData as unknown[];
-            const fieldSets = rawFields as Array<MysqlFieldPacketLike[] | undefined>;
-            for (let i = 0; i < dataSets.length; i++) {
-              const fields = fieldSets[i];
-              if (Array.isArray(fields) && fields.length > 0) {
-                const rows = (dataSets[i] ?? []) as unknown[][];
-                const cap = options.rowLimit;
-                const truncated = cap !== null && rows.length > cap;
-                const sliced = cap !== null ? rows.slice(0, cap) : rows;
+            if (isMulti) {
+              const dataSets = rawData as unknown[];
+              const fieldSets = rawFields as Array<MysqlFieldPacketLike[] | undefined>;
+              for (let i = 0; i < dataSets.length; i++) {
+                const fields = fieldSets[i];
+                if (Array.isArray(fields) && fields.length > 0) {
+                  const rows = (dataSets[i] ?? []) as unknown[][];
+                  const truncated = cap !== null && rows.length > cap;
+                  const sliced = cap !== null ? rows.slice(0, cap) : rows;
 
-                resultSets.push({
-                  index: resultSets.length,
-                  columns: fields.map((f) => ({
-                    name: f.name,
-                    dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
-                  })),
-                  rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
-                  truncated,
-                  elapsedMs,
-                });
-              } else {
-                const hdr = dataSets[i] as MysqlResultHeaderLike | undefined;
-                if (typeof hdr?.affectedRows === 'number') {
-                  affectedRows += hdr.affectedRows;
+                  resultSets.push({
+                    index: resultSets.length,
+                    columns: fields.map((f) => ({
+                      name: f.name,
+                      dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+                    })),
+                    rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                    truncated,
+                    elapsedMs,
+                  });
+                } else {
+                  const hdr = dataSets[i] as MysqlResultHeaderLike | undefined;
+                  if (typeof hdr?.affectedRows === 'number') {
+                    affectedRows += hdr.affectedRows;
+                  }
                 }
               }
-            }
-          } else if (Array.isArray(rawFields) && rawFields.length > 0) {
-            const fields = rawFields as MysqlFieldPacketLike[];
-            const rows = (rawData ?? []) as unknown[][];
-            const cap = options.rowLimit;
-            const truncated = cap !== null && rows.length > cap;
-            const sliced = cap !== null ? rows.slice(0, cap) : rows;
+            } else if (Array.isArray(rawFields) && rawFields.length > 0) {
+              const fields = rawFields as MysqlFieldPacketLike[];
+              const rows = (rawData ?? []) as unknown[][];
+              const truncated = cap !== null && rows.length > cap;
+              const sliced = cap !== null ? rows.slice(0, cap) : rows;
 
-            resultSets.push({
-              index: 0,
-              columns: fields.map((f) => ({
-                name: f.name,
-                dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
-              })),
-              rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
-              truncated,
-              elapsedMs,
-            });
-          } else {
-            const hdr = rawData as MysqlResultHeaderLike | undefined;
-            if (typeof hdr?.affectedRows === 'number') {
-              affectedRows += hdr.affectedRows;
+              resultSets.push({
+                index: 0,
+                columns: fields.map((f) => ({
+                  name: f.name,
+                  dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
+                })),
+                rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                truncated,
+                elapsedMs,
+              });
+            } else {
+              const hdr = rawData as MysqlResultHeaderLike | undefined;
+              if (typeof hdr?.affectedRows === 'number') {
+                affectedRows += hdr.affectedRows;
+              }
             }
           }
 
           if (resultSets.length === 0) {
+            const elapsedMs = Math.round(performance.now() - started);
             messages.push({
               level: 'info',
               text: `Query OK (${affectedRows} row(s) affected in ${elapsedMs} ms).`,
@@ -500,14 +579,7 @@ export class MysqlDriver implements DatabaseDriver {
       },
 
       async cancelCurrent(): Promise<void> {
-        if (conn.threadId) {
-          const killer = await openKillConn();
-          try {
-            await killer.query(`KILL QUERY ${conn.threadId}`);
-          } finally {
-            await killer.end();
-          }
-        }
+        await cancelQuery();
       },
 
       hasOpenTransaction(): boolean {

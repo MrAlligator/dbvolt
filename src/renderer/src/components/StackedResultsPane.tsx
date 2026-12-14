@@ -23,6 +23,7 @@ import {
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { MultiDbCompareView } from './MultiDbCompareView';
+import { LiveQueryTimer } from './LiveQueryTimer';
 import { ExplainPlanView } from './ExplainPlanView';
 import { SmartResultGrid } from './SmartResultGrid';
 import { FullGridSkeleton, LoadingProgressBar } from './TableSkeleton';
@@ -68,6 +69,7 @@ export function StackedResultsPane({
   const togglePinResultTab = useWorkspaceStore((s) => s.togglePinResultTab);
   const closeResultTab = useWorkspaceStore((s) => s.closeResultTab);
   const reRunResultTab = useWorkspaceStore((s) => s.reRunResultTab);
+  const loadMoreResultRows = useWorkspaceStore((s) => s.loadMoreResultRows);
   const toggleResultsMaximized = useWorkspaceStore((s) => s.toggleResultsMaximized);
   const jumpEditorToLine = useWorkspaceStore((s) => s.jumpEditorToLine);
   const toggleInspectorDrawer = useWorkspaceStore((s) => s.toggleInspectorDrawer);
@@ -172,6 +174,14 @@ export function StackedResultsPane({
     resultTabs.some((rt) => rt.pinned || Boolean(rt.multiDbComparison));
   const singleUnpinnedTab =
     !showFullResultTabStrip && resultTabs.length === 1 ? resultTabs[0] : null;
+
+  const makeLoadMoreHandler = (
+    resultTabId: string | null | undefined,
+    rs: { index: number; truncated: boolean }
+  ): (() => Promise<void>) | undefined =>
+    activeTab.rowLimit !== null && rs.truncated
+      ? () => loadMoreResultRows(activeTab.id, resultTabId ?? null, rs.index)
+      : undefined;
 
   return (
     <section
@@ -388,10 +398,21 @@ export function StackedResultsPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-1 text-xs font-mono-tabular">
-          {result && density === 'wide' && (
-            <span className="mr-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {result.totalElapsedMs} ms · {result.totalAffectedRows} {t.affectedLabel}
+          {activeResultIsRunning ? (
+            <span className="mr-1">
+              <LiveQueryTimer
+                running={activeResultIsRunning}
+                startedAt={activeResultEntry?.runStartedAt ?? activeTab.runStartedAt}
+                label={language === 'id' ? 'Berjalan' : 'Running'}
+              />
             </span>
+          ) : (
+            result &&
+            density === 'wide' && (
+              <span className="mr-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {result.totalElapsedMs} ms · {result.totalAffectedRows} {t.affectedLabel}
+              </span>
+            )
           )}
           <label
             title={t.autoRefreshLabel}
@@ -522,14 +543,30 @@ export function StackedResultsPane({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {isSelectedEntryRunning ? (
-          <FullGridSkeleton
-            columnCount={
-              result?.resultSets?.[0]?.columns.length
-                ? Math.min(8, Math.max(3, result.resultSets[0].columns.length))
-                : 5
-            }
-            rowCount={6}
-          />
+          <div className="flex flex-col">
+            <div
+              className="border-b px-3 py-1.5 text-[11px]"
+              style={{
+                backgroundColor: 'var(--bg-panel)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span>
+                {language === 'id'
+                  ? 'Menjalankan kueri & memuat data...'
+                  : 'Executing query & loading data...'}
+              </span>
+            </div>
+            <FullGridSkeleton
+              columnCount={
+                result?.resultSets?.[0]?.columns.length
+                  ? Math.min(8, Math.max(3, result.resultSets[0].columns.length))
+                  : 5
+              }
+              rowCount={6}
+            />
+          </div>
         ) : multiDbComparison ? (
           <MultiDbCompareView outcomes={multiDbComparison.outcomes} t={t} />
         ) : effectiveSubView === 'plan' &&
@@ -589,6 +626,7 @@ export function StackedResultsPane({
                     onChangeRowLimit={(nextLimit) => {
                       void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                     }}
+                    onLoadMore={makeLoadMoreHandler(activeResultEntry?.id, rs)}
                     onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                     t={t}
                   />
@@ -697,6 +735,7 @@ export function StackedResultsPane({
                       onChangeRowLimit={(nextLimit) => {
                         void reRunResultTab(activeTab.id, secondaryResultEntry.id, nextLimit);
                       }}
+                      onLoadMore={makeLoadMoreHandler(secondaryResultEntry.id, rs)}
                       onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                       t={t}
                     />
@@ -731,6 +770,7 @@ export function StackedResultsPane({
                   onChangeRowLimit={(nextLimit) => {
                     void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
+                  onLoadMore={makeLoadMoreHandler(activeResultEntry?.id, result.resultSets[0])}
                   onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[0].index)}
                   t={t}
                 />
@@ -768,6 +808,7 @@ export function StackedResultsPane({
                   onChangeRowLimit={(nextLimit) => {
                     void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
+                  onLoadMore={makeLoadMoreHandler(activeResultEntry?.id, result.resultSets[1])}
                   onDismiss={() => dismissTabResultSet(activeTab.id, result.resultSets[1].index)}
                   t={t}
                 />
@@ -808,6 +849,7 @@ export function StackedResultsPane({
                   onChangeRowLimit={(nextLimit) => {
                     void reRunResultTab(activeTab.id, activeResultEntry?.id ?? null, nextLimit);
                   }}
+                  onLoadMore={makeLoadMoreHandler(activeResultEntry?.id, rs)}
                   onDismiss={() => dismissTabResultSet(activeTab.id, rs.index)}
                   t={t}
                 />

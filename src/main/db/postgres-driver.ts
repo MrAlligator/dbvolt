@@ -11,6 +11,7 @@ import type {
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
 import {
   serializeCellValue,
@@ -51,6 +52,7 @@ export interface PostgresDriverDeps {
   createDedicatedClient?: (
     config: Record<string, unknown>
   ) => Promise<PgClientLike & { end?: () => Promise<void> }>;
+  createQuery?: (config: { text: string; rowMode?: 'array' }) => EventEmitter;
 }
 
 function stripLeadingSqlComments(sql: string): string {
@@ -475,6 +477,17 @@ export class PostgresDriver implements DatabaseDriver {
 
     client.on?.('error', () => undefined);
     let openTransaction = false;
+    const createQuery =
+      this.deps.createQuery ??
+      (!this.deps.createPool && !this.deps.createDedicatedClient
+        ? (cfg: { text: string; rowMode?: 'array' }) => {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const pg = require('pg') as {
+              Query: new (c: { text: string; rowMode?: 'array' }) => EventEmitter;
+            };
+            return new pg.Query(cfg);
+          }
+        : undefined);
 
     return {
       async executeBatch(
@@ -496,36 +509,106 @@ export class PostgresDriver implements DatabaseDriver {
         const resultSets: BatchResultSet[] = [];
         let affectedRows = 0;
         const started = performance.now();
+        const cap = options.rowLimit;
+        const canStreamEarly =
+          cap !== null &&
+          Boolean(createQuery) &&
+          extractSqlStatementsWithRanges(sql, 'postgres').length <= 1;
 
         try {
-          const raw = await client.query({ text: sql, rowMode: 'array' });
-          const elapsedMs = Math.round(performance.now() - started);
-          const list = Array.isArray(raw) ? raw : [raw];
+          if (canStreamEarly && createQuery) {
+            let limitCancelTriggered = false;
+            let activeFields: PgFieldLike[] = [];
+            const streamedRows: CellValue[][] = [];
+            let truncated = false;
 
-          for (const item of list) {
-            const fields = item.fields ?? [];
-            if (fields.length > 0) {
-              const allRows = (item.rows ?? []) as unknown[][];
-              const cap = options.rowLimit;
-              const truncated = cap !== null && allRows.length > cap;
-              const sliced = cap !== null ? allRows.slice(0, cap) : allRows;
+            await new Promise<void>((resolve, reject) => {
+              const q = createQuery({ text: sql, rowMode: 'array' });
+              q.on('row', (rawRow: unknown, result?: PgResultLike) => {
+                if (activeFields.length === 0 && result?.fields?.length) {
+                  activeFields = result.fields;
+                }
+                if (cap !== null && streamedRows.length >= cap) {
+                  truncated = true;
+                  if (!limitCancelTriggered && client.processID) {
+                    limitCancelTriggered = true;
+                    void controlPool
+                      .query('SELECT pg_cancel_backend($1)', [client.processID])
+                      .catch(() => undefined);
+                  }
+                  return;
+                }
+                const cells = Array.isArray(rawRow)
+                  ? rawRow
+                  : Object.values((rawRow ?? {}) as Record<string, unknown>);
+                streamedRows.push(cells.map((c) => serializeCellValue(c)));
+              });
+              q.on('error', (err: unknown) => {
+                const anyErr = err as { code?: string; message?: string };
+                if (
+                  limitCancelTriggered &&
+                  (anyErr?.code === '57014' || /cancel/i.test(anyErr?.message ?? ''))
+                ) {
+                  resolve();
+                  return;
+                }
+                reject(err);
+              });
+              q.on('end', (result?: PgResultLike) => {
+                if (activeFields.length === 0 && result?.fields?.length) {
+                  activeFields = result.fields;
+                }
+                if (activeFields.length === 0 && typeof result?.rowCount === 'number') {
+                  affectedRows += result.rowCount;
+                }
+                resolve();
+              });
+              (client as unknown as { query(submittable: EventEmitter): EventEmitter }).query(q);
+            });
 
+            const elapsedMs = Math.round(performance.now() - started);
+            if (activeFields.length > 0) {
               resultSets.push({
-                index: resultSets.length,
-                columns: fields.map((f) => ({
+                index: 0,
+                columns: activeFields.map((f) => ({
                   name: f.name,
                   dataType: (f.dataTypeID && PG_OID_LABELS[f.dataTypeID]) || 'text',
                 })),
-                rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                rows: streamedRows,
                 truncated,
                 elapsedMs,
               });
-            } else if (typeof item.rowCount === 'number') {
-              affectedRows += item.rowCount;
+            }
+          } else {
+            const raw = await client.query({ text: sql, rowMode: 'array' });
+            const elapsedMs = Math.round(performance.now() - started);
+            const list = Array.isArray(raw) ? raw : [raw];
+
+            for (const item of list) {
+              const fields = item.fields ?? [];
+              if (fields.length > 0) {
+                const allRows = (item.rows ?? []) as unknown[][];
+                const truncated = cap !== null && allRows.length > cap;
+                const sliced = cap !== null ? allRows.slice(0, cap) : allRows;
+
+                resultSets.push({
+                  index: resultSets.length,
+                  columns: fields.map((f) => ({
+                    name: f.name,
+                    dataType: (f.dataTypeID && PG_OID_LABELS[f.dataTypeID]) || 'text',
+                  })),
+                  rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                  truncated,
+                  elapsedMs,
+                });
+              } else if (typeof item.rowCount === 'number') {
+                affectedRows += item.rowCount;
+              }
             }
           }
 
           if (resultSets.length === 0) {
+            const elapsedMs = Math.round(performance.now() - started);
             messages.push({
               level: 'info',
               text: `Query completed (${affectedRows} row(s) affected in ${elapsedMs} ms).`,

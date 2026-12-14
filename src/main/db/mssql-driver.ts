@@ -11,6 +11,7 @@ import type {
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { mapErrorLine } from '../sql/batch-lexer';
 import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
 import {
@@ -33,6 +34,7 @@ interface MssqlArrayQueryResult {
 
 export interface MssqlRequestLike extends EventEmitter {
   arrayRowMode: boolean;
+  stream?: boolean | null;
   input(name: string, value: unknown): MssqlRequestLike;
   cancel(): void;
   query(sql: string): Promise<MssqlArrayQueryResult>;
@@ -559,10 +561,19 @@ export class MssqlDriver implements DatabaseDriver {
       ): Promise<BatchExecutionOutput> {
         const req = pool.request() as MssqlRequestLike & { _isBatch?: boolean };
         req.arrayRowMode = true;
+        req.stream = true;
         // Force raw execSqlBatch instead of sp_executesql so #temp tables and USE <db>
         // persist across separate F5 runs while keeping result.columns populated.
         req._isBatch = true;
         activeReq = req;
+
+        const cap = options.rowLimit;
+        const canCancelEarly =
+          cap !== null && extractSqlStatementsWithRanges(sql, 'mssql').length <= 1;
+        let limitCancelTriggered = false;
+        let streamError: unknown = null;
+        const streamedSets: BatchResultSet[] = [];
+        const started = performance.now();
 
         const messages: QueryMessage[] = [];
         req.on('info', (info: { message?: string; lineNumber?: number }) => {
@@ -576,42 +587,101 @@ export class MssqlDriver implements DatabaseDriver {
           }
         });
 
+        req.on('recordset', (rawCols: MssqlColumnInfo[] | Record<string, MssqlColumnInfo>) => {
+          const colList = Array.isArray(rawCols) ? rawCols : Object.values(rawCols ?? {});
+          streamedSets.push({
+            index: streamedSets.length,
+            columns: colList.map((c) => ({
+              name: c.name,
+              dataType: extractMssqlTypeName(c),
+            })),
+            rows: [],
+            truncated: false,
+            elapsedMs: 0,
+          });
+        });
+
+        req.on('row', (rawRow: unknown[] | Record<string, unknown>) => {
+          const currentSet = streamedSets[streamedSets.length - 1];
+          if (!currentSet) return;
+          if (cap !== null && currentSet.rows.length >= cap) {
+            currentSet.truncated = true;
+            if (canCancelEarly && !limitCancelTriggered) {
+              limitCancelTriggered = true;
+              try {
+                req.cancel();
+              } catch {
+                // Ignore cancel error if request already completed
+              }
+            }
+            return;
+          }
+          const cells = Array.isArray(rawRow) ? rawRow : Object.values(rawRow ?? {});
+          currentSet.rows.push(cells.map((cell) => serializeCellValue(cell)));
+        });
+
+        req.on('error', (err: unknown) => {
+          const anyErr = err as { code?: string; message?: string };
+          if (
+            limitCancelTriggered &&
+            (anyErr?.code === 'ECANCEL' || /cancel/i.test(anyErr?.message ?? ''))
+          ) {
+            return;
+          }
+          streamError = err;
+        });
+
         const resultSets: BatchResultSet[] = [];
         let affectedRows = 0;
-        const started = performance.now();
 
         try {
           const res = await req.query(sql);
           const elapsedMs = Math.round(performance.now() - started);
-          const sets = res.recordsets ?? [];
-          const colSets = res.columns ?? [];
 
-          for (let sIdx = 0; sIdx < sets.length; sIdx++) {
-            const rawRows = sets[sIdx] ?? [];
-            const rawCols = colSets[sIdx] ?? [];
-            const cap = options.rowLimit;
-            const truncated = cap !== null && rawRows.length > cap;
-            const sliced = cap !== null ? rawRows.slice(0, cap) : rawRows;
-
-            resultSets.push({
-              index: resultSets.length,
-              columns: rawCols.map((c) => ({
-                name: c.name,
-                dataType: extractMssqlTypeName(c),
-              })),
-              rows: sliced.map((row) => row.map((cell) => serializeCellValue(cell))),
-              truncated,
-              elapsedMs,
+          if (streamError) {
+            const anyErr = streamError as { message?: string; lineNumber?: number };
+            messages.push({
+              level: 'error',
+              text: anyErr?.message ?? String(streamError),
+              line: mapErrorLine(anyErr?.lineNumber, options.startLine),
+              timestamp: new Date().toISOString(),
             });
+          } else if (streamedSets.length > 0) {
+            for (const s of streamedSets) {
+              s.elapsedMs = elapsedMs;
+              resultSets.push(s);
+            }
+          } else {
+            // Fallback for non-streaming mock MssqlRequestLike in unit tests
+            const sets = res?.recordsets ?? [];
+            const colSets = res?.columns ?? [];
+
+            for (let sIdx = 0; sIdx < sets.length; sIdx++) {
+              const rawRows = sets[sIdx] ?? [];
+              const rawCols = colSets[sIdx] ?? [];
+              const truncated = cap !== null && rawRows.length > cap;
+              const sliced = cap !== null ? rawRows.slice(0, cap) : rawRows;
+
+              resultSets.push({
+                index: resultSets.length,
+                columns: rawCols.map((c) => ({
+                  name: c.name,
+                  dataType: extractMssqlTypeName(c),
+                })),
+                rows: sliced.map((row) => row.map((cell) => serializeCellValue(cell))),
+                truncated,
+                elapsedMs,
+              });
+            }
           }
 
-          for (const count of res.rowsAffected ?? []) {
+          for (const count of res?.rowsAffected ?? []) {
             if (typeof count === 'number' && count > 0) {
               affectedRows += count;
             }
           }
 
-          if (sets.length === 0) {
+          if (resultSets.length === 0 && !streamError) {
             messages.push({
               level: 'info',
               text: `Commands completed successfully (${affectedRows} row(s) affected in ${elapsedMs} ms).`,
@@ -619,13 +689,24 @@ export class MssqlDriver implements DatabaseDriver {
             });
           }
         } catch (err) {
-          const anyErr = err as { message?: string; lineNumber?: number };
-          messages.push({
-            level: 'error',
-            text: anyErr?.message ?? String(err),
-            line: mapErrorLine(anyErr?.lineNumber, options.startLine),
-            timestamp: new Date().toISOString(),
-          });
+          const anyErr = err as { code?: string; message?: string; lineNumber?: number };
+          if (
+            limitCancelTriggered &&
+            (anyErr?.code === 'ECANCEL' || /cancel/i.test(anyErr?.message ?? ''))
+          ) {
+            const elapsedMs = Math.round(performance.now() - started);
+            for (const s of streamedSets) {
+              s.elapsedMs = elapsedMs;
+              resultSets.push(s);
+            }
+          } else {
+            messages.push({
+              level: 'error',
+              text: anyErr?.message ?? String(err),
+              line: mapErrorLine(anyErr?.lineNumber, options.startLine),
+              timestamp: new Date().toISOString(),
+            });
+          }
         } finally {
           activeReq = null;
         }

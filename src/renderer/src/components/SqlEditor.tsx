@@ -88,6 +88,7 @@ import {
 } from '../store/workspace-store';
 import { DBVOLT_DRAG_SQL_MIME } from '../utils/explorer-actions';
 import { CustomSelect, type SelectOption } from './CustomSelect';
+import { LiveQueryTimer } from './LiveQueryTimer';
 import { MultiDbRunPopover } from './MultiDbRunPopover';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlEditorContextMenu } from './SqlEditorContextMenu';
@@ -1532,21 +1533,28 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           </ToolbarHoverTip>
 
           {activeTab.isRunning && (
-            <ToolbarHoverTip label={t.cancelQuery}>
-              <button
-                type="button"
-                aria-label={t.cancelQuery}
-                onClick={() => void cancelTabQuery(activeTab.id)}
-                className="flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-                style={{
-                  backgroundColor: 'rgba(248, 113, 113, 0.14)',
-                  border: '1px solid rgba(248, 113, 113, 0.3)',
-                  color: 'var(--status-err)',
-                }}
-              >
-                <Square className="h-3 w-3 fill-current" />
-              </button>
-            </ToolbarHoverTip>
+            <div className="flex items-center gap-1">
+              <LiveQueryTimer
+                running={activeTab.isRunning}
+                startedAt={activeTab.runStartedAt}
+                compact
+              />
+              <ToolbarHoverTip label={t.cancelQuery}>
+                <button
+                  type="button"
+                  aria-label={t.cancelQuery}
+                  onClick={() => void cancelTabQuery(activeTab.id)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md transition-colors"
+                  style={{
+                    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                    border: '1px solid rgba(248, 113, 113, 0.3)',
+                    color: 'var(--status-err)',
+                  }}
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                </button>
+              </ToolbarHoverTip>
+            </div>
           )}
 
           <ToolbarHoverTip label={t.explainPlanBtn}>
