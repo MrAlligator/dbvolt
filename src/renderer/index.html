@@ -9,19 +9,45 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <title>DBVolt</title>
+    <style>
+      @keyframes dbvolt-boot-fill {
+        0% { width: 8%; }
+        60% { width: 65%; }
+        100% { width: 85%; }
+      }
+      #dbvolt-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: #13141a;
+        color: #eef1f6;
+        font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+        transition: opacity 180ms ease;
+      }
+      #dbvolt-boot-bar {
+        width: 85%;
+        height: 100%;
+        border-radius: 999px;
+        background: #5b6be0;
+        animation: dbvolt-boot-fill 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        transition: width 120ms ease-out;
+      }
+    </style>
   </head>
   <body>
-    <div id="root">
-      <div
-        style="height:100vh;width:100vw;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#13141a;color:#eef1f6;font-family:'Segoe UI Variable','Segoe UI',system-ui,sans-serif;"
-      >
-        <img src="./icon.svg" alt="DBVolt" style="width:56px;height:56px;" />
-        <div style="font-size:15px;font-weight:600;letter-spacing:0.02em;">DBVolt</div>
-        <div style="width:140px;height:3px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
-          <div style="width:45%;height:100%;border-radius:999px;background:#5b6be0;"></div>
-        </div>
+    <div id="dbvolt-boot-splash">
+      <img src="./icon.svg" alt="DBVolt" style="width:56px;height:56px;" />
+      <div style="font-size:15px;font-weight:600;letter-spacing:0.02em;">DBVolt</div>
+      <div style="width:140px;height:3px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+        <div id="dbvolt-boot-bar"></div>
       </div>
     </div>
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

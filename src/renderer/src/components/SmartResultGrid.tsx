@@ -193,7 +193,7 @@ interface VirtualRowHandlers {
     visColPos: number,
     origRowIdx: number
   ) => void;
-  onCellMouseEnter: (displayRowIdx: number, visColPos: number) => void;
+  onCellMouseEnter: (e: React.MouseEvent, displayRowIdx: number, visColPos: number) => void;
   onCellDoubleClick: (
     e: React.MouseEvent<HTMLDivElement>,
     origRowIdx: number,
@@ -377,7 +377,7 @@ const MemoizedVirtualRow = React.memo(function MemoizedVirtualRow({
             key={`c-${colIdx}`}
             role="gridcell"
             onMouseDown={(e) => h.onCellMouseDown(e, displayRowIdx, visColPos, origRowIdx)}
-            onMouseEnter={() => h.onCellMouseEnter(displayRowIdx, visColPos)}
+            onMouseEnter={(e) => h.onCellMouseEnter(e, displayRowIdx, visColPos)}
             onDoubleClick={(e) =>
               h.onCellDoubleClick(e, origRowIdx, colIdx, val, isLongOrMultiline, colMeta)
             }
@@ -791,7 +791,11 @@ export function SmartResultGrid({
   useEffect(() => {
     const onWindowMouseUp = (): void => setIsDraggingSelect(false);
     window.addEventListener('mouseup', onWindowMouseUp);
-    return () => window.removeEventListener('mouseup', onWindowMouseUp);
+    window.addEventListener('blur', onWindowMouseUp);
+    return () => {
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      window.removeEventListener('blur', onWindowMouseUp);
+    };
   }, []);
 
   useEffect(() => {
@@ -1314,10 +1318,13 @@ export function SmartResultGrid({
         tableLabel: labelTable,
       });
     },
-    onCellMouseEnter: (displayRowIdx, visColPos) => {
-      if (isDraggingSelect) {
-        setFocusCell({ displayRowIdx, visColPos });
+    onCellMouseEnter: (e, displayRowIdx, visColPos) => {
+      if (!isDraggingSelect) return;
+      if ((e.buttons & 1) === 0) {
+        setIsDraggingSelect(false);
+        return;
       }
+      setFocusCell({ displayRowIdx, visColPos });
     },
     onCellDoubleClick: (e, origRowIdx, colIdx, val, isLongOrMultiline, colMeta) => {
       if (isCellEditable(origRowIdx, colIdx)) {

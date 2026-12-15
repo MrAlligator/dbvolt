@@ -132,7 +132,27 @@ export function App(): React.JSX.Element {
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSavedSidebarWidth());
 
   useEffect(() => {
-    void bootstrap();
+    let cancelled = false;
+    void bootstrap().finally(() => {
+      if (cancelled) return;
+      const splash = document.getElementById('dbvolt-boot-splash');
+      const bar = document.getElementById('dbvolt-boot-bar');
+      if (bar) {
+        const currentWidth = getComputedStyle(bar).width;
+        bar.style.animation = 'none';
+        bar.style.width = currentWidth;
+        void bar.offsetWidth;
+        bar.style.width = '100%';
+      }
+      window.setTimeout(() => {
+        if (!splash) return;
+        splash.style.opacity = '0';
+        window.setTimeout(() => splash.remove(), 180);
+      }, 130);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [bootstrap]);
 
   useEffect(() => {

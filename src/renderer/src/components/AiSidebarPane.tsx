@@ -1037,96 +1037,6 @@ export function AiSidebarPane(): React.JSX.Element {
       ) : (
         <>
           {/* Compact Skill Mode + Target Database Bar */}
-          <div
-            className="flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-2"
-            style={{
-              backgroundColor: 'var(--bg-tabstrip)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
-            <div className="flex flex-wrap items-center gap-1">
-              {AI_SKILL_OPTIONS.map((sk) => {
-                const active = skillMode === sk.id;
-                return (
-                  <button
-                    key={sk.id}
-                    type="button"
-                    onClick={() => setSkillMode(sk.id)}
-                    className="rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                      border: `1px solid ${
-                        active ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
-                      }`,
-                      color: active ? 'var(--accent-text)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {language === 'id' ? sk.labelId : sk.labelEn}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {activeConn && (
-                <div
-                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
-                  style={{
-                    backgroundColor: 'var(--bg-control)',
-                    border: '1px solid var(--border-hairline)',
-                  }}
-                >
-                  <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                  <select
-                    value={activeTargetDb ?? ''}
-                    onChange={(e) => setSelectedDbOverride(e.target.value || null)}
-                    aria-label="Target AI Database"
-                    className="max-w-[130px] truncate bg-transparent font-mono text-[10.5px] outline-none"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {connDatabases.length === 0 ? (
-                      <option value={activeTargetDb ?? ''}>
-                        {activeTargetDb || 'No database'}
-                      </option>
-                    ) : (
-                      connDatabases.map((db) => (
-                        <option
-                          key={db}
-                          value={db}
-                          style={{
-                            backgroundColor: 'var(--bg-popover)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          {db}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-              )}
-
-              {lastError && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setSkillMode('optimize');
-                    void sendPrompt('Fix the reported SQL error in the current query.');
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
-                  style={{
-                    backgroundColor: 'rgba(248, 113, 113, 0.14)',
-                    color: 'var(--status-err)',
-                  }}
-                >
-                  <Wand2 className="h-3 w-3" />
-                  <span>{t.aiQuickFixError}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
           {/* Chat Thread */}
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 text-xs">
             {thread.length === 0 ? (
@@ -1508,6 +1418,27 @@ export function AiSidebarPane(): React.JSX.Element {
               </div>
             )}
 
+            {lastError && (
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setSkillMode('optimize');
+                    void sendPrompt('Fix the reported SQL error in the current query.');
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                    color: 'var(--status-err)',
+                  }}
+                >
+                  <Wand2 className="h-3 w-3" />
+                  <span>{t.aiQuickFixError}</span>
+                </button>
+              </div>
+            )}
+
             <div
               className="rounded-xl p-2 space-y-1.5 transition-colors focus-within:border-[var(--btn-primary-border)]"
               style={{
@@ -1515,6 +1446,33 @@ export function AiSidebarPane(): React.JSX.Element {
                 border: '1px solid var(--border-hairline)',
               }}
             >
+              {/* Mode Selector Strip (single horizontal row, never wraps awkwardly) */}
+              <div
+                className="dbvolt-no-scrollbar flex items-center gap-1 overflow-x-auto border-b pb-1.5"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                {AI_SKILL_OPTIONS.map((sk) => {
+                  const active = skillMode === sk.id;
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      onClick={() => setSkillMode(sk.id)}
+                      className="shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                        border: `1px solid ${
+                          active ? 'var(--btn-primary-border)' : 'var(--border-hairline)'
+                        }`,
+                        color: active ? 'var(--accent-text)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {language === 'id' ? sk.labelId : sk.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
               <textarea
                 ref={inputRef}
                 rows={2}
@@ -1557,6 +1515,44 @@ export function AiSidebarPane(): React.JSX.Element {
 
               <div className="flex items-center justify-between gap-1.5 pt-0.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1">
+                  {activeConn && (
+                    <div
+                      className="flex h-[24px] max-w-[115px] shrink-0 items-center gap-1 rounded-md px-1.5 text-[10.5px]"
+                      style={{
+                        backgroundColor: 'var(--bg-panel)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <Database className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <select
+                        value={activeTargetDb ?? ''}
+                        onChange={(e) => setSelectedDbOverride(e.target.value || null)}
+                        aria-label="Target AI Database"
+                        className="min-w-0 truncate bg-transparent font-mono text-[10.5px] outline-none"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {connDatabases.length === 0 ? (
+                          <option value={activeTargetDb ?? ''}>
+                            {activeTargetDb || 'No database'}
+                          </option>
+                        ) : (
+                          connDatabases.map((db) => (
+                            <option
+                              key={db}
+                              value={db}
+                              style={{
+                                backgroundColor: 'var(--bg-popover)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {db}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  )}
+
                   <select
                     value={aiConfig.model}
                     onChange={(e) => {
@@ -1573,7 +1569,7 @@ export function AiSidebarPane(): React.JSX.Element {
                         customHeaders: aiConfig.customHeaders ?? [],
                       });
                     }}
-                    className="min-w-0 max-w-full truncate rounded-md px-1.5 py-0.5 font-mono text-[10.5px] outline-none hover:bg-[var(--bg-hover)]"
+                    className="h-[24px] min-w-0 flex-1 truncate rounded-md px-1.5 font-mono text-[10.5px] outline-none hover:bg-[var(--bg-hover)]"
                     style={{
                       backgroundColor: 'var(--bg-panel)',
                       border: '1px solid var(--border-hairline)',

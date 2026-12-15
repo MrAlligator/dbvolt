@@ -14,7 +14,7 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { Compartment, EditorState, RangeSetBuilder, Transaction } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, RangeSetBuilder, Transaction } from '@codemirror/state';
 import {
   highlightSelectionMatches,
   openSearchPanel,
@@ -71,7 +71,7 @@ import {
   wrapSqlAsCountQuery,
 } from '../../../shared/sql-to-code';
 import { isDarkTheme as isDarkStudioTheme } from '../../../shared/ui-preferences';
-import type { DatabaseSchemaBundle, DbDialect, RowLimitOption } from '../../../shared/types';
+import type { DatabaseSchemaBundle, DbDialect, RowLimitOption, SchemaBundleObject } from '../../../shared/types';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { getTranslations } from '../i18n/translations';
 import {
@@ -351,6 +351,247 @@ function buildSqlDiagnosticsExtension(
   });
 
   return [plugin, tooltipExt];
+}
+
+function resolveSchemaObjectAtPos(
+  view: EditorView,
+  pos: number,
+  activeTabId: string | null
+): {
+  from: number;
+  to: number;
+  connectionId: string;
+  database: string;
+  obj: SchemaBundleObject;
+} | null {
+  const line = view.state.doc.lineAt(pos);
+  const rel = pos - line.from;
+  const identChars = /[A-Za-z0-9_[\]`".]/;
+  let start = rel;
+  let end = rel;
+  while (start > 0 && identChars.test(line.text[start - 1])) start--;
+  while (end < line.text.length && identChars.test(line.text[end])) end++;
+  const rawToken = line.text.slice(start, end).trim();
+  if (!rawToken) return null;
+
+  const parts = rawToken
+    .split('.')
+    .map((p) => p.replace(/^[[\]`"]+|[[\]`"]+$/g, '').trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const targetTable = parts[parts.length - 1];
+  const targetSchema = parts.length >= 2 ? parts[parts.length - 2] : null;
+  const store = getWorkspaceStore().getState();
+  const active = store.tabs.find((t) => t.id === activeTabId);
+  if (!active || !active.connectionId) return null;
+
+  const conn = store.connections.find((c) => c.id === active.connectionId);
+  const dbName =
+    conn?.dialect === 'sqlite' ? 'main' : active.database || conn?.database || '';
+  if (!dbName) return null;
+  const bundle = store.schemaBundles[`${active.connectionId}::${dbName}`];
+  const matchedObj = bundle?.objects.find((obj) => {
+    if (obj.name.toLowerCase() !== targetTable.toLowerCase()) return false;
+    if (targetSchema && obj.schema.toLowerCase() !== targetSchema.toLowerCase()) {
+      return false;
+    }
+    return true;
+  });
+  if (!matchedObj) return null;
+  return {
+    from: line.from + start,
+    to: line.from + end,
+    connectionId: active.connectionId,
+    database: dbName,
+    obj: matchedObj,
+  };
+}
+
+function resolveSchemaObjectAtCoords(
+  view: EditorView,
+  clientX: number,
+  clientY: number,
+  activeTabId: string | null
+): ReturnType<typeof resolveSchemaObjectAtPos> {
+  const pos = view.posAtCoords({ x: clientX, y: clientY });
+  if (pos === null) return null;
+  return resolveSchemaObjectAtPos(view, pos, activeTabId);
+}
+
+const HOVER_DDL_TTL_MS = 60_000;
+const hoverDdlCache = new Map<string, { ddl: string; cachedAt: number }>();
+
+function formatHoverDdlSnippet(ddl: string): { snippet: string; truncated: boolean } {
+  const lines = ddl.replace(/\r\n/g, '\n').trim().split('\n');
+  const maxLines = 12;
+  const maxChars = 560;
+  let snippet = lines.slice(0, maxLines).join('\n');
+  let truncated = lines.length > maxLines;
+  if (snippet.length > maxChars) {
+    snippet = snippet.slice(0, maxChars).trimEnd();
+    truncated = true;
+  }
+  return { snippet, truncated };
+}
+
+function createSchemaObjectHoverExtension(
+  activeTabIdRef: React.MutableRefObject<string | null>
+): Extension {
+  return hoverTooltip(
+    (view, pos) => {
+      const hit = resolveSchemaObjectAtPos(view, pos, activeTabIdRef.current);
+      if (!hit) return null;
+
+      const { obj, connectionId, database } = hit;
+      return {
+        pos: hit.from,
+        end: hit.to,
+        above: true,
+        create() {
+          let disposed = false;
+          const lang = getWorkspaceStore().getState().language;
+          const dom = document.createElement('div');
+          dom.style.cssText =
+            'max-width:460px;min-width:220px;padding:8px 10px;border-radius:8px;background:var(--bg-panel);border:1px solid var(--border-strong);color:var(--text-primary);box-shadow:0 10px 26px rgba(0,0,0,0.35);font-size:11.5px;line-height:1.4;';
+
+          const header = document.createElement('div');
+          header.style.cssText =
+            'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid var(--border-hairline);';
+
+          const titleWrap = document.createElement('div');
+          titleWrap.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;';
+
+          const kindBadge = document.createElement('span');
+          kindBadge.textContent = obj.kind.toUpperCase();
+          kindBadge.style.cssText =
+            'font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:var(--accent-soft);color:var(--accent-text);letter-spacing:0.03em;flex-shrink:0;';
+
+          const objTitle = document.createElement('span');
+          objTitle.textContent = obj.schema ? `${obj.schema}.${obj.name}` : obj.name;
+          objTitle.style.cssText =
+            'font-weight:600;font-family:var(--font-editor-family,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+
+          const hint = document.createElement('span');
+          hint.textContent = lang === 'id' ? 'Ctrl+Klik buka' : 'Ctrl+Click';
+          hint.style.cssText =
+            'font-size:10px;color:var(--text-muted);flex-shrink:0;';
+
+          titleWrap.appendChild(kindBadge);
+          titleWrap.appendChild(objTitle);
+          header.appendChild(titleWrap);
+          header.appendChild(hint);
+          dom.appendChild(header);
+
+          if (obj.columns.length > 0) {
+            const colList = document.createElement('div');
+            colList.style.cssText =
+              'display:flex;flex-direction:column;gap:2px;font-family:var(--font-editor-family,monospace);font-size:11px;';
+            const maxCols = 10;
+            for (const col of obj.columns.slice(0, maxCols)) {
+              const row = document.createElement('div');
+              row.style.cssText =
+                'display:flex;align-items:center;justify-content:space-between;gap:12px;';
+
+              const left = document.createElement('span');
+              left.style.cssText =
+                'display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+              if (col.isPrimaryKey) {
+                const pk = document.createElement('span');
+                pk.textContent = 'PK';
+                pk.style.cssText =
+                  'font-size:9px;font-weight:700;color:var(--status-warn);';
+                left.appendChild(pk);
+              } else if (col.foreignKey) {
+                const fk = document.createElement('span');
+                fk.textContent = 'FK';
+                fk.style.cssText =
+                  'font-size:9px;font-weight:700;color:var(--fk-link);';
+                left.appendChild(fk);
+              }
+              const nameEl = document.createElement('span');
+              nameEl.textContent = col.name;
+              left.appendChild(nameEl);
+
+              const typeEl = document.createElement('span');
+              typeEl.textContent = `${col.dataType}${col.nullable === false ? ' NOT NULL' : ''}`;
+              typeEl.style.cssText = 'color:var(--text-muted);font-size:10.5px;flex-shrink:0;';
+
+              row.appendChild(left);
+              row.appendChild(typeEl);
+              colList.appendChild(row);
+            }
+            if (obj.columns.length > maxCols) {
+              const more = document.createElement('div');
+              more.textContent =
+                lang === 'id'
+                  ? `+${obj.columns.length - maxCols} kolom lainnya...`
+                  : `+${obj.columns.length - maxCols} more columns...`;
+              more.style.cssText = 'color:var(--text-muted);font-size:10px;margin-top:2px;';
+              colList.appendChild(more);
+            }
+            dom.appendChild(colList);
+          }
+
+          if (obj.kind !== 'table' || obj.columns.length === 0) {
+            const ddlBox = document.createElement('pre');
+            ddlBox.style.cssText =
+              'margin:6px 0 0;padding:6px 8px;border-radius:6px;background:var(--bg-app);border:1px solid var(--border-hairline);font-family:var(--font-editor-family,monospace);font-size:10.5px;line-height:1.4;white-space:pre-wrap;word-break:break-word;color:var(--text-secondary);max-height:190px;overflow:hidden;';
+            const cacheKey = `${connectionId}::${database}::${obj.kind}::${obj.schema}.${obj.name}`;
+            const cached = hoverDdlCache.get(cacheKey);
+            const explorer =
+              typeof window !== 'undefined' ? window.dbvolt?.explorer : undefined;
+
+            const renderDdl = (ddl: string): void => {
+              const { snippet, truncated } = formatHoverDdlSnippet(ddl);
+              ddlBox.textContent = truncated ? `${snippet}\n...` : snippet;
+            };
+
+            if (cached !== undefined && Date.now() - cached.cachedAt < HOVER_DDL_TTL_MS) {
+              renderDdl(cached.ddl);
+              dom.appendChild(ddlBox);
+            } else if (explorer?.scriptObject) {
+              ddlBox.textContent = lang === 'id' ? 'Memuat DDL...' : 'Loading DDL...';
+              dom.appendChild(ddlBox);
+              void explorer
+                .scriptObject({
+                  connectionId,
+                  database,
+                  schema: obj.schema,
+                  name: obj.name,
+                  kind: obj.kind,
+                  scriptKind: 'CREATE',
+                })
+                .then((ddl) => {
+                  if (hoverDdlCache.size >= 100) {
+                    const firstKey = hoverDdlCache.keys().next().value;
+                    if (firstKey !== undefined) hoverDdlCache.delete(firstKey);
+                  }
+                  hoverDdlCache.set(cacheKey, { ddl, cachedAt: Date.now() });
+                  if (!disposed) renderDdl(ddl);
+                })
+                .catch(() => {
+                  if (!disposed) {
+                    ddlBox.textContent =
+                      lang === 'id'
+                        ? 'Gagal memuat cuplikan DDL.'
+                        : 'Could not load DDL preview.';
+                  }
+                });
+            }
+          }
+
+          return {
+            dom,
+            destroy() {
+              disposed = true;
+            },
+          };
+        },
+      };
+    },
+    { hoverTime: 320 }
+  );
 }
 
 export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.JSX.Element {
@@ -1114,58 +1355,50 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           return false;
         }),
         createSqlCompletionSoftSpaceExtension(),
+        createSchemaObjectHoverExtension(activeTabIdRef),
         EditorView.domEventHandlers({
+          mousemove(event, view) {
+            if (!(event.ctrlKey || event.metaKey)) {
+              if (view.contentDOM.style.cursor === 'pointer') {
+                view.contentDOM.style.cursor = '';
+              }
+              return false;
+            }
+            const hit = resolveSchemaObjectAtCoords(view, event.clientX, event.clientY, activeTabIdRef.current);
+            view.contentDOM.style.cursor = hit ? 'pointer' : '';
+            return false;
+          },
+          keyup(event, view) {
+            if (!(event.ctrlKey || event.metaKey) && view.contentDOM.style.cursor === 'pointer') {
+              view.contentDOM.style.cursor = '';
+            }
+            return false;
+          },
+          mouseleave(_event, view) {
+            if (view.contentDOM.style.cursor === 'pointer') {
+              view.contentDOM.style.cursor = '';
+            }
+            return false;
+          },
+          blur(_event, view) {
+            if (view.contentDOM.style.cursor === 'pointer') {
+              view.contentDOM.style.cursor = '';
+            }
+            return false;
+          },
           mousedown(event, view) {
             if (!(event.ctrlKey || event.metaKey) || event.button !== 0) {
               return false;
             }
-            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-            if (pos === null) return false;
-            const line = view.state.doc.lineAt(pos);
-            const rel = pos - line.from;
-            const identChars = /[A-Za-z0-9_[\]`".]/;
-            let start = rel;
-            let end = rel;
-            while (start > 0 && identChars.test(line.text[start - 1])) start--;
-            while (end < line.text.length && identChars.test(line.text[end])) end++;
-            const rawToken = line.text.slice(start, end).trim();
-            if (!rawToken) return false;
-
-            const parts = rawToken
-              .split('.')
-              .map((p) => p.replace(/^[[\]`"]+|[[\]`"]+$/g, '').trim())
-              .filter(Boolean);
-            if (parts.length === 0) return false;
-
-            const targetTable = parts[parts.length - 1];
-            const targetSchema = parts.length >= 2 ? parts[parts.length - 2] : null;
-            const store = getWorkspaceStore().getState();
-            const active = store.tabs.find((t) => t.id === activeTabIdRef.current);
-            if (!active || !active.connectionId) return false;
-
-            const conn = store.connections.find((c) => c.id === active.connectionId);
-            const dbName =
-              conn?.dialect === 'sqlite' ? 'main' : active.database || conn?.database || '';
-            const bundle = dbName
-              ? store.schemaBundles[`${active.connectionId}::${dbName}`]
-              : undefined;
-
-            const matchedObj = bundle?.objects.find((obj) => {
-              if (obj.name.toLowerCase() !== targetTable.toLowerCase()) return false;
-              if (targetSchema && obj.schema.toLowerCase() !== targetSchema.toLowerCase()) {
-                return false;
-              }
-              return true;
-            });
-
-            if (matchedObj && dbName) {
+            const hit = resolveSchemaObjectAtCoords(view, event.clientX, event.clientY, activeTabIdRef.current);
+            if (hit) {
               event.preventDefault();
-              store.openObjectTab({
-                connectionId: active.connectionId,
-                database: dbName,
-                schema: matchedObj.schema,
-                name: matchedObj.name,
-                objectKind: matchedObj.kind,
+              getWorkspaceStore().getState().openObjectTab({
+                connectionId: hit.connectionId,
+                database: hit.database,
+                schema: hit.obj.schema,
+                name: hit.obj.name,
+                objectKind: hit.obj.kind,
               });
               return true;
             }
