@@ -23,6 +23,11 @@ export interface ResultGridPersistedState {
   stagedDeletesByTarget: Record<string, Record<string, Record<string, CellValue>>>;
   stagedInserts: StagedResultInsertRow[];
   lockedInsertedRowIndices?: number[];
+  scrollTop?: number;
+  scrollLeft?: number;
+  showColumnFilters?: boolean;
+  columnFilters?: Record<number, string>;
+  columnChecklistFilters?: Record<number, string[]>;
 }
 
 const MAX_RESULT_GRID_CACHE_ENTRIES = 60;

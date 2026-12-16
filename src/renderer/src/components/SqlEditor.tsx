@@ -6,7 +6,7 @@ import {
   closeBrackets,
   closeBracketsKeymap,
 } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
 import {
   bracketMatching,
@@ -594,6 +594,18 @@ function createSchemaObjectHoverExtension(
   );
 }
 
+const MAX_TAB_EDITOR_CACHE = 50;
+const tabEditorSessionCache = new Map<
+  string,
+  {
+    doc: string;
+    selection: { anchor: number; head: number };
+    history: unknown;
+    scrollTop: number;
+    scrollLeft: number;
+  }
+>();
+
 export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.JSX.Element {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const storeActiveTabId = useWorkspaceStore((s) => s.activeTabId);
@@ -1107,11 +1119,21 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       viewRef.current = null;
     }
 
-    getWorkspaceStore().getState().updateTabSelection(activeTab.id, null, 0);
+    const cachedSession = tabEditorSessionCache.get(activeTab.id);
+    const canRestoreSession = Boolean(cachedSession && cachedSession.doc === activeTab.sql);
 
-    const startState = EditorState.create({
-      doc: activeTab.sql,
-      extensions: [
+    if (canRestoreSession && cachedSession) {
+      const { anchor, head } = cachedSession.selection;
+      const from = Math.min(anchor, head);
+      const to = Math.max(anchor, head);
+      getWorkspaceStore()
+        .getState()
+        .updateTabSelection(activeTab.id, to > from ? { from, to } : null, head);
+    } else {
+      getWorkspaceStore().getState().updateTabSelection(activeTab.id, null, 0);
+    }
+
+    const extensions: Extension[] = [
         indentCompartment.current.of([
           indentUnit.of(' '.repeat(editorTabSize)),
           EditorState.tabSize.of(editorTabSize),
@@ -1126,7 +1148,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         buildActiveStatementBoxPlugin(() => activeDialectRef.current),
         diagCompartment.current.of(buildLiveDiagExtension()),
         highlightActiveLine(),
-        history(),
+        history({ minDepth: 1000 }),
         bracketMatching(),
         closeBracketsCompartment.current.of(
           editorAutoCloseBrackets
@@ -1510,8 +1532,34 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               );
           }
         }),
-      ],
-    });
+    ];
+
+    let startState: EditorState;
+    if (canRestoreSession && cachedSession) {
+      try {
+        startState = EditorState.fromJSON(
+          {
+            doc: cachedSession.doc,
+            selection: {
+              main: 0,
+              ranges: [
+                {
+                  anchor: cachedSession.selection.anchor,
+                  head: cachedSession.selection.head,
+                },
+              ],
+            },
+            history: cachedSession.history,
+          },
+          { extensions },
+          { history: historyField }
+        );
+      } catch {
+        startState = EditorState.create({ doc: activeTab.sql, extensions });
+      }
+    } else {
+      startState = EditorState.create({ doc: activeTab.sql, extensions });
+    }
 
     const host = containerRef.current;
     const view = new EditorView({
@@ -1519,6 +1567,36 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       parent: host,
     });
     viewRef.current = view;
+
+    let lastScrollTop = 0;
+    let lastScrollLeft = 0;
+    const onEditorScroll = (): void => {
+      lastScrollTop = view.scrollDOM.scrollTop;
+      lastScrollLeft = view.scrollDOM.scrollLeft;
+    };
+    view.scrollDOM.addEventListener('scroll', onEditorScroll, { passive: true });
+
+    if (canRestoreSession && cachedSession) {
+      const targetTop = cachedSession.scrollTop;
+      const targetLeft = cachedSession.scrollLeft;
+      const targetHead = cachedSession.selection.head;
+      lastScrollTop = targetTop;
+      lastScrollLeft = targetLeft;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (viewRef.current !== view) return;
+          if (targetTop > 0 || targetLeft > 0) {
+            view.scrollDOM.scrollTop = targetTop;
+            view.scrollDOM.scrollLeft = targetLeft;
+          } else if (targetHead > 0) {
+            view.dispatch({
+              effects: EditorView.scrollIntoView(targetHead, { y: 'center' }),
+            });
+          }
+          view.focus();
+        });
+      });
+    }
 
     let prevHeight = host.clientHeight;
     let resizeObserver: ResizeObserver | null = null;
@@ -1547,7 +1625,22 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       resizeObserver.observe(host);
     }
 
+    const currentTabId = activeTab.id;
     return () => {
+      const mainSel = view.state.selection.main;
+      const serialized = view.state.toJSON({ history: historyField }) as { history?: unknown };
+      if (tabEditorSessionCache.size >= MAX_TAB_EDITOR_CACHE && !tabEditorSessionCache.has(currentTabId)) {
+        const oldestKey = tabEditorSessionCache.keys().next().value;
+        if (oldestKey !== undefined) tabEditorSessionCache.delete(oldestKey);
+      }
+      tabEditorSessionCache.set(currentTabId, {
+        doc: view.state.doc.toString(),
+        selection: { anchor: mainSel.anchor, head: mainSel.head },
+        history: serialized.history,
+        scrollTop: view.scrollDOM.scrollTop || lastScrollTop,
+        scrollLeft: view.scrollDOM.scrollLeft || lastScrollLeft,
+      });
+      view.scrollDOM.removeEventListener('scroll', onEditorScroll);
       resizeObserver?.disconnect();
       view.destroy();
       viewRef.current = null;

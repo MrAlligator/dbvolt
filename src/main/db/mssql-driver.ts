@@ -77,7 +77,16 @@ function normalizeMssqlHost(rawHost?: string): { server: string; instanceName?: 
 function extractMssqlTypeName(col: MssqlColumnInfo): string {
   if (!col.type) return 'sql_variant';
   if (typeof col.type === 'function') {
-    return col.type()?.name ?? 'sql_variant';
+    const fnMeta = col.type as unknown as { name?: string; declaration?: string };
+    const called = col.type() as { name?: string; type?: { name?: string; declaration?: string } } | undefined;
+    return (
+      called?.name ??
+      called?.type?.declaration ??
+      called?.type?.name ??
+      fnMeta.declaration ??
+      (fnMeta.name && fnMeta.name !== 'type' ? fnMeta.name : undefined) ??
+      'sql_variant'
+    );
   }
   return col.type.name ?? 'sql_variant';
 }

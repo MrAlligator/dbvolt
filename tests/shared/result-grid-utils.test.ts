@@ -128,4 +128,54 @@ describe('result-grid-utils', () => {
     ]);
     expect(parseClipboardGridValues('')).toEqual([]);
   });
+
+  it('applies per-column filters with substring, exact, negation, null, and numeric operators', () => {
+    const cols = [
+      { name: 'id', dataType: 'int' },
+      { name: 'status', dataType: 'varchar' },
+      { name: 'qty', dataType: 'int' },
+    ];
+    const rows = [
+      [1, 'ACTIVE', 5],
+      [2, 'INACTIVE', 20],
+      [3, 'ACTIVE', 50],
+      [4, null, 100],
+    ];
+
+    // Combined AND across columns: status exact ACTIVE + qty > 10
+    expect(
+      filterAndSortResultRows(rows, [0, 1, 2], cols, '', null, {
+        1: '=ACTIVE',
+        2: '>10',
+      })
+    ).toEqual([2]);
+
+    // Substring + negation
+    expect(
+      filterAndSortResultRows(rows, [0, 1, 2], cols, '', null, {
+        1: 'active',
+        2: '!=20',
+      })
+    ).toEqual([0, 2]);
+
+    // Null match & <= comparison
+    expect(
+      filterAndSortResultRows(rows, [0, 1, 2], cols, '', null, {
+        1: '=null',
+      })
+    ).toEqual([3]);
+
+    expect(
+      filterAndSortResultRows(rows, [0, 1, 2], cols, '', null, {
+        2: '<=20',
+      })
+    ).toEqual([0, 1]);
+
+    // Checklist value filter (multi-select values including NULL)
+    expect(
+      filterAndSortResultRows(rows, [0, 1, 2], cols, '', null, undefined, {
+        1: ['INACTIVE', '__DBVOLT_NULL__'],
+      })
+    ).toEqual([1, 3]);
+  });
 });

@@ -18,6 +18,7 @@ import {
   Columns3,
   ExternalLink,
   FileCode2,
+  Filter,
   KeyRound,
   Link2,
   Loader2,
@@ -54,7 +55,10 @@ import {
   filterAndSortResultRows,
   formatCompactDataType,
   formatSqlInClause,
+  getColumnTypeColor,
+  NULL_FILTER_KEY,
   parseClipboardGridValues,
+  toCellFilterKey,
   type ResultSortState,
   type ResultValueCategory,
 } from '../../../shared/result-grid-utils';
@@ -644,6 +648,29 @@ export function SmartResultGrid({
   const [collapsed, setCollapsed] = useState(false);
   const [quickFilter, setQuickFilter] = useState(() => initialCached?.quickFilter ?? '');
   const deferredFilter = useDeferredValue(quickFilter);
+  const [showColumnFilters, setShowColumnFilters] = useState(
+    () => initialCached?.showColumnFilters ?? false
+  );
+  const [columnFilters, setColumnFilters] = useState<Record<number, string>>(
+    () => initialCached?.columnFilters ?? {}
+  );
+  const [columnChecklistFilters, setColumnChecklistFilters] = useState<Record<number, string[]>>(
+    () => initialCached?.columnChecklistFilters ?? {}
+  );
+  const [checklistPopup, setChecklistPopup] = useState<{
+    colIdx: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [checklistSearch, setChecklistSearch] = useState('');
+  const [checklistDraft, setChecklistDraft] = useState<Set<string>>(new Set());
+  const checklistPopupRef = useRef<HTMLDivElement | null>(null);
+  const deferredColumnFilters = useDeferredValue(columnFilters);
+  const activeColumnFilterCount = useMemo(() => {
+    const textKeys = Object.keys(columnFilters).filter((k) => columnFilters[Number(k)]?.trim());
+    const setKeys = Object.keys(columnChecklistFilters);
+    return new Set([...textKeys, ...setKeys]).size;
+  }, [columnChecklistFilters, columnFilters]);
   const [sort, setSort] = useState<ResultSortState>(() => initialCached?.sort ?? null);
 
   const autoWidths = useMemo(
@@ -736,6 +763,10 @@ export function SmartResultGrid({
   });
 
   const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const scrollPosRef = useRef<{ top: number; left: number }>({
+    top: initialCached?.scrollTop ?? 0,
+    left: initialCached?.scrollLeft ?? 0,
+  });
   const [loadingMore, setLoadingMore] = useState(false);
   const lastAutoLoadRowsRef = useRef<number>(-1);
 
@@ -773,20 +804,52 @@ export function SmartResultGrid({
       stagedUpdatesByTarget,
       stagedDeletesByTarget,
       stagedInserts,
+      scrollTop: scrollPosRef.current.top,
+      scrollLeft: scrollPosRef.current.left,
+      showColumnFilters,
+      columnFilters,
+      columnChecklistFilters,
     });
   }, [
     cacheKey,
+    columnChecklistFilters,
+    columnFilters,
     customWidths,
     hiddenColIndices,
     pinnedColIndices,
     quickFilter,
     selectedTargetId,
+    showColumnFilters,
     sort,
     stagedDeletesByTarget,
     stagedInserts,
     stagedUpdatesByTarget,
     virtualKeyColsByTarget,
   ]);
+
+  useEffect(() => {
+    const savedTop = initialCached?.scrollTop ?? 0;
+    const savedLeft = initialCached?.scrollLeft ?? 0;
+    if (savedTop > 0 || savedLeft > 0) {
+      requestAnimationFrame(() => {
+        const el = scrollParentRef.current;
+        if (el) {
+          el.scrollTop = savedTop;
+          el.scrollLeft = savedLeft;
+        }
+      });
+    }
+    return () => {
+      const existing = getResultGridState(cacheKey);
+      if (existing) {
+        setResultGridState(cacheKey, {
+          ...existing,
+          scrollTop: scrollPosRef.current.top,
+          scrollLeft: scrollPosRef.current.left,
+        });
+      }
+    };
+  }, [cacheKey, initialCached?.scrollLeft, initialCached?.scrollTop]);
 
   useEffect(() => {
     const onWindowMouseUp = (): void => setIsDraggingSelect(false);
@@ -1019,9 +1082,19 @@ export function SmartResultGrid({
         orderedVisibleColIndices,
         enrichedColumns,
         deferredFilter,
-        sort
+        sort,
+        deferredColumnFilters,
+        columnChecklistFilters
       ),
-    [deferredFilter, enrichedColumns, orderedVisibleColIndices, resultSet.rows, sort]
+    [
+      columnChecklistFilters,
+      deferredColumnFilters,
+      deferredFilter,
+      enrichedColumns,
+      orderedVisibleColIndices,
+      resultSet.rows,
+      sort,
+    ]
   );
 
   const pkSigByOrigRow = useMemo(() => {
@@ -1966,7 +2039,7 @@ export function SmartResultGrid({
               color: 'var(--text-muted)',
             }}
           >
-            {deferredFilter.trim()
+            {deferredFilter.trim() || activeColumnFilterCount > 0
               ? `${filteredRowIndices.length.toLocaleString()} ${t.resShowingRows} ${resultSet.rows.length.toLocaleString()}`
               : resultSet.rows.length.toLocaleString()}{' '}
             {t.rowsUnit}
@@ -2068,6 +2141,39 @@ export function SmartResultGrid({
         {/* Right Unified Control Cluster: Quick Filter | Edit Controls | Columns & Export */}
         {!collapsed && (
           <div className="ml-auto flex shrink-0 flex-nowrap items-center gap-1.5">
+            {resultSet.columns.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowColumnFilters((prev) => !prev)}
+                title={
+                  language === 'id'
+                    ? 'Filter per kolom (=, !=, >, <, !)'
+                    : 'Filter per column (=, !=, >, <, !)'
+                }
+                aria-label={language === 'id' ? 'Filter per kolom' : 'Per-column filter'}
+                className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor:
+                    showColumnFilters || activeColumnFilterCount > 0
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-control)',
+                  border: `1px solid ${
+                    showColumnFilters || activeColumnFilterCount > 0
+                      ? 'var(--btn-primary-border)'
+                      : 'var(--border-hairline)'
+                  }`,
+                  color:
+                    showColumnFilters || activeColumnFilterCount > 0
+                      ? 'var(--accent-text)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <Filter className="h-3 w-3 shrink-0" />
+                {activeColumnFilterCount > 0 && (
+                  <span className="font-mono text-[10px]">{activeColumnFilterCount}</span>
+                )}
+              </button>
+            )}
             {resultSet.columns.length > 0 && (
               <div
                 className="flex h-[26px] min-w-[88px] shrink-0 items-center gap-1.5 rounded-md px-2 transition-[width] duration-150"
@@ -2567,10 +2673,11 @@ export function SmartResultGrid({
           ref={scrollParentRef}
           tabIndex={0}
           onScroll={(e) => {
+            const el = e.currentTarget;
+            scrollPosRef.current = { top: el.scrollTop, left: el.scrollLeft };
             if (!onLoadMore || loadingMore || isRunning || !resultSet.truncated || !rowLimit) {
               return;
             }
-            const el = e.currentTarget;
             if (el.scrollHeight <= el.clientHeight) return;
             if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
               if (lastAutoLoadRowsRef.current !== resultSet.rows.length) {
@@ -2645,14 +2752,15 @@ export function SmartResultGrid({
           }
         >
           <div style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}>
-            {/* Sticky Column Header */}
+            {/* Sticky Column Header & Optional Per-Column Filter Row */}
             <div
-              className="sticky top-0 z-20 flex border-b text-xs"
+              className="sticky top-0 z-20 flex flex-col border-b text-xs"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
+              <div className="flex">
               <div
                 className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r px-2.5 py-1.5 text-[11px] font-medium"
                 style={{
@@ -2699,47 +2807,39 @@ export function SmartResultGrid({
                           ? ` -> ${lin.dbColumnName}`
                           : ''
                       }`}
-                      className="flex min-w-0 flex-1 items-center justify-between gap-1.5 text-left"
+                      className="flex min-w-0 flex-1 flex-col items-start justify-center gap-0.5 text-left"
                     >
-                      <span className="flex min-w-0 items-center gap-1">
-                        {isPinned && (
-                          <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: '#fbbf24' }} />
-                        )}
-                        {colMeta.isPrimaryKey && (
-                          <KeyRound
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: '#fbbf24' }}
-                          />
-                        )}
-                        {colMeta.foreignKey && (
-                          <Link2
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--fk-link)' }}
-                          />
-                        )}
-                        {isLockedNonTarget && editableTargets.length > 0 && (
-                          <Lock
-                            className="h-2.5 w-2.5 shrink-0 opacity-60"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        )}
-                        <span
-                          className="truncate font-semibold"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {colMeta.name}
-                        </span>
-                      </span>
-
-                      <span className="flex shrink-0 items-center gap-1">
-                        {compactType && colWidth >= 96 && (
+                      <span className="flex w-full min-w-0 items-center justify-between gap-1">
+                        <span className="flex min-w-0 items-center gap-1">
+                          {isPinned && (
+                            <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: '#fbbf24' }} />
+                          )}
+                          {colMeta.isPrimaryKey && (
+                            <KeyRound
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: '#fbbf24' }}
+                            />
+                          )}
+                          {colMeta.foreignKey && (
+                            <Link2
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--fk-link)' }}
+                            />
+                          )}
+                          {isLockedNonTarget && editableTargets.length > 0 && (
+                            <Lock
+                              className="h-2.5 w-2.5 shrink-0 opacity-60"
+                              style={{ color: 'var(--text-muted)' }}
+                            />
+                          )}
                           <span
-                            className="max-w-20 truncate text-[10px] font-normal"
-                            style={{ color: 'var(--text-muted)' }}
+                            className="truncate font-semibold leading-tight"
+                            style={{ color: 'var(--text-primary)' }}
                           >
-                            {compactType}
+                            {colMeta.name}
                           </span>
-                        )}
+                        </span>
+
                         {isSorted &&
                           (sort?.dir === 'asc' ? (
                             <ArrowUp
@@ -2753,6 +2853,57 @@ export function SmartResultGrid({
                             />
                           ))}
                       </span>
+
+                      {compactType && (
+                        <span
+                          className="max-w-full truncate font-mono text-[10px] font-medium leading-none"
+                          style={{ color: getColumnTypeColor(colMeta.dataType, isDark) }}
+                        >
+                          {compactType}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const existing = columnChecklistFilters[colIdx];
+                        if (existing) {
+                          setChecklistDraft(new Set(existing));
+                        } else {
+                          const allKeys = new Set<string>();
+                          for (const r of resultSet.rows) {
+                            allKeys.add(toCellFilterKey(r[colIdx]));
+                          }
+                          setChecklistDraft(allKeys);
+                        }
+                        setChecklistSearch('');
+                        setChecklistPopup({
+                          colIdx,
+                          x: Math.min(rect.left, Math.max(12, window.innerWidth - 310)),
+                          y: Math.min(rect.bottom + 4, Math.max(12, window.innerHeight - 380)),
+                        });
+                      }}
+                      title={
+                        language === 'id'
+                          ? `Filter nilai '${colMeta.name}'`
+                          : `Filter values for '${colMeta.name}'`
+                      }
+                      aria-label={`Filter ${colMeta.name}`}
+                      className={`mr-1 shrink-0 rounded p-0.5 transition-opacity hover:bg-[var(--bg-hover)] ${
+                        columnChecklistFilters[colIdx]
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover/hdr:opacity-75 hover:!opacity-100'
+                      }`}
+                      style={{
+                        color: columnChecklistFilters[colIdx]
+                          ? 'var(--accent-text)'
+                          : 'var(--text-muted)',
+                      }}
+                    >
+                      <Filter className="h-2.5 w-2.5" />
                     </button>
 
                     {/* Drag-to-resize & Double-click Auto-fit Divider */}
@@ -2766,6 +2917,105 @@ export function SmartResultGrid({
                   </div>
                 );
               })}
+              </div>
+
+              {showColumnFilters && (
+                <div
+                  className="flex border-t"
+                  style={{
+                    backgroundColor: 'var(--bg-panel)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <div
+                    className="sticky left-0 z-30 flex h-[28px] shrink-0 items-center justify-center border-r px-1"
+                    style={{
+                      width: `${GUTTER_WIDTH}px`,
+                      backgroundColor: 'var(--bg-panel)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    {activeColumnFilterCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setColumnFilters({});
+                          setColumnChecklistFilters({});
+                        }}
+                        title={t.resClearFilter}
+                        aria-label={t.resClearFilter}
+                        className="rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--status-err)' }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    ) : (
+                      <Filter className="h-3 w-3 opacity-40" style={{ color: 'var(--text-muted)' }} />
+                    )}
+                  </div>
+
+                  {orderedVisibleColIndices.map((colIdx) => {
+                    const colWidth = getColWidth(colIdx);
+                    const pinnedLeft = pinnedLeftOffsets.get(colIdx);
+                    const isPinned = pinnedLeft !== undefined;
+                    const val = columnFilters[colIdx] ?? '';
+
+                    return (
+                      <div
+                        key={`flt-${colIdx}`}
+                        className="flex h-[28px] shrink-0 items-center gap-1 border-r px-1.5"
+                        style={{
+                          width: `${colWidth}px`,
+                          position: isPinned ? 'sticky' : 'relative',
+                          left: isPinned ? `${pinnedLeft}px` : undefined,
+                          zIndex: isPinned ? 25 : undefined,
+                          backgroundColor: val.trim() ? 'var(--accent-soft)' : 'var(--bg-panel)',
+                          borderColor: isPinned
+                            ? 'var(--border-strong)'
+                            : 'var(--border-hairline)',
+                        }}
+                      >
+                        <input
+                          type="text"
+                          value={val}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setColumnFilters((prev) => {
+                              if (!nextVal) {
+                                const copy = { ...prev };
+                                delete copy[colIdx];
+                                return copy;
+                              }
+                              return { ...prev, [colIdx]: nextVal };
+                            });
+                          }}
+                          placeholder={language === 'id' ? 'Filter...' : 'Filter...'}
+                          aria-label={`Filter ${enrichedColumns[colIdx]?.name ?? ''}`}
+                          className="min-w-0 flex-1 bg-transparent font-mono text-[10.5px] focus:outline-none"
+                          style={{ color: 'var(--text-primary)' }}
+                        />
+                        {val && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setColumnFilters((prev) => {
+                                const copy = { ...prev };
+                                delete copy[colIdx];
+                                return copy;
+                              })
+                            }
+                            aria-label={t.resClearFilter}
+                            className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Staged Draft Insert Rows (Single-Table Mode) */}
@@ -3345,6 +3595,231 @@ export function SmartResultGrid({
         }
         onConfirmExecute={handleConfirmExecuteMutations}
       />
+
+      {checklistPopup && (() => {
+        const colIdx = checklistPopup.colIdx;
+        const colMeta = enrichedColumns[colIdx];
+        if (!colMeta) return null;
+
+        const counts = new Map<string, { label: string; isNull: boolean; count: number }>();
+        for (const row of resultSet.rows) {
+          const raw = row[colIdx];
+          const key = toCellFilterKey(raw);
+          const prev = counts.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            counts.set(key, {
+              label: key === NULL_FILTER_KEY ? nullText : String(raw),
+              isNull: key === NULL_FILTER_KEY,
+              count: 1,
+            });
+          }
+        }
+        const q = checklistSearch.trim().toLowerCase();
+        const entries = Array.from(counts.entries())
+          .filter(([, info]) => !q || info.label.toLowerCase().includes(q))
+          .sort((a, b) => a[1].label.localeCompare(b[1].label))
+          .slice(0, 500);
+        const allVisibleSelected =
+          entries.length > 0 && entries.every(([k]) => checklistDraft.has(k));
+
+        return (
+          <div
+            className="fixed inset-0 z-[120]"
+            onMouseDown={(e) => {
+              if (
+                checklistPopupRef.current &&
+                !checklistPopupRef.current.contains(e.target as Node)
+              ) {
+                setChecklistPopup(null);
+              }
+            }}
+          >
+            <div
+              ref={checklistPopupRef}
+              className="fixed flex w-[296px] flex-col overflow-hidden rounded-xl border shadow-2xl"
+              style={{
+                left: `${checklistPopup.x}px`,
+                top: `${checklistPopup.y}px`,
+                maxHeight: '360px',
+                backgroundColor: 'var(--bg-popover)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div
+                className="flex items-center justify-between border-b px-3 py-2 text-xs font-semibold"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <span className="truncate">
+                  {language === 'id'
+                    ? `Nilai Lokal Untuk '${colMeta.name}'`
+                    : `Local Values for '${colMeta.name}'`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChecklistPopup(null)}
+                  className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="border-b p-2" style={{ borderColor: 'var(--border-hairline)' }}>
+                <div
+                  className="flex items-center gap-1.5 rounded-md border px-2 py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={checklistSearch}
+                    onChange={(e) => setChecklistSearch(e.target.value)}
+                    placeholder={language === 'id' ? 'Cari nilai...' : 'Search values...'}
+                    className="min-w-0 flex-1 bg-transparent text-[11.5px] focus:outline-none"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                </div>
+              </div>
+
+              <div
+                className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={(e) => {
+                      const next = new Set(checklistDraft);
+                      for (const [k] of entries) {
+                        if (e.target.checked) next.add(k);
+                        else next.delete(k);
+                      }
+                      setChecklistDraft(next);
+                    }}
+                  />
+                  <span>{language === 'id' ? 'Nilai' : 'Value'}</span>
+                </label>
+                <span>{language === 'id' ? 'Jumlah' : 'Count'}</span>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto py-1">
+                {entries.length === 0 ? (
+                  <div
+                    className="py-6 text-center text-[11px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {language === 'id' ? 'Tidak ada nilai cocok.' : 'No matching values.'}
+                  </div>
+                ) : (
+                  entries.map(([key, info]) => {
+                    const checked = checklistDraft.has(key);
+                    return (
+                      <label
+                        key={key}
+                        className="flex cursor-pointer items-center justify-between gap-2 px-3 py-1 text-[11.5px] hover:bg-[var(--bg-hover)]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = new Set(checklistDraft);
+                              if (e.target.checked) next.add(key);
+                              else next.delete(key);
+                              setChecklistDraft(next);
+                            }}
+                          />
+                          <span
+                            className={`truncate font-mono ${info.isNull ? 'italic opacity-65' : ''}`}
+                          >
+                            {info.label}
+                          </span>
+                        </span>
+                        <span
+                          className="shrink-0 font-mono text-[10.5px]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {info.count}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              <div
+                className="flex items-center justify-between gap-2 border-t px-3 py-2"
+                style={{
+                  backgroundColor: 'var(--bg-panel)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setColumnChecklistFilters((prev) => {
+                      const copy = { ...prev };
+                      delete copy[colIdx];
+                      return copy;
+                    });
+                    setChecklistPopup(null);
+                  }}
+                  className="text-[11px] font-medium hover:underline"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {language === 'id' ? 'Bersihkan Filter' : 'Clear Filter'}
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setChecklistPopup(null)}
+                    className="rounded-md border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {language === 'id' ? 'Batal' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (checklistDraft.size === counts.size) {
+                        setColumnChecklistFilters((prev) => {
+                          const copy = { ...prev };
+                          delete copy[colIdx];
+                          return copy;
+                        });
+                      } else {
+                        setColumnChecklistFilters((prev) => ({
+                          ...prev,
+                          [colIdx]: Array.from(checklistDraft),
+                        }));
+                      }
+                      setChecklistPopup(null);
+                    }}
+                    className="dbvolt-btn-primary rounded-md px-2.5 py-1 text-[11px] font-medium"
+                  >
+                    {language === 'id' ? 'Terapkan Filter' : 'Apply Filter'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

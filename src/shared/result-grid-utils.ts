@@ -235,12 +235,92 @@ function compareCells(a: CellValue, b: CellValue, isNumericCol: boolean): number
   return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+export function getColumnTypeColor(dataType: string, isDark: boolean): string {
+  const dt = (dataType || '').toLowerCase();
+  if (/^(?:int|bigint|smallint|tinyint|decimal|numeric|float|real|money|double|number)/.test(dt)) {
+    return isDark ? '#5eead4' : '#0f766e';
+  }
+  if (/^(?:varchar|nvarchar|char|nchar|text|ntext|clob|string)/.test(dt)) {
+    return isDark ? '#86efac' : '#15803d';
+  }
+  if (/^(?:date|datetime|datetime2|smalldatetime|datetimeoffset|time|timestamp)/.test(dt)) {
+    return isDark ? '#fcd34d' : '#b45309';
+  }
+  if (/^(?:bit|bool|boolean)/.test(dt)) {
+    return isDark ? '#a5b4fc' : '#4338ca';
+  }
+  if (/^(?:json|jsonb|xml)/.test(dt)) {
+    return isDark ? '#7dd3fc' : '#0369a1';
+  }
+  if (/^(?:uniqueidentifier|uuid|binary|varbinary|blob|image)/.test(dt)) {
+    return isDark ? '#f9a8d4' : '#be185d';
+  }
+  return 'var(--text-muted)';
+}
+
+export const NULL_FILTER_KEY = '__DBVOLT_NULL__';
+
+export function toCellFilterKey(val: CellValue): string {
+  return val === null || val === undefined ? NULL_FILTER_KEY : String(val);
+}
+
+function matchesColumnFilter(val: CellValue, rawExpr: string): boolean {
+  const expr = rawExpr.trim();
+  if (!expr) return true;
+
+  const isNull = val === null || val === undefined;
+  const text = isNull ? 'null' : String(val);
+  const lower = text.toLowerCase();
+
+  if (expr.startsWith('!=')) {
+    const needle = expr.slice(2).trim().toLowerCase();
+    return text.trim().toLowerCase() !== needle;
+  }
+  if (expr.startsWith('=')) {
+    const needle = expr.slice(1).trim().toLowerCase();
+    return text.trim().toLowerCase() === needle;
+  }
+  if (expr.startsWith('!') && expr.length > 1) {
+    const needle = expr.slice(1).trim().toLowerCase();
+    return !lower.includes(needle);
+  }
+
+  const cmpMatch = expr.match(/^(>=|<=|>|<)\s*(.+)$/);
+  if (cmpMatch) {
+    if (isNull) return false;
+    const op = cmpMatch[1];
+    const rhsRaw = cmpMatch[2].trim();
+    const lhsNum = typeof val === 'number' ? val : Number(text);
+    const rhsNum = Number(rhsRaw);
+    const useNumeric =
+      text.trim() !== '' &&
+      rhsRaw !== '' &&
+      Number.isFinite(lhsNum) &&
+      Number.isFinite(rhsNum);
+    const cmp = useNumeric ? lhsNum - rhsNum : text.localeCompare(rhsRaw);
+    switch (op) {
+      case '>':
+        return cmp > 0;
+      case '>=':
+        return cmp >= 0;
+      case '<':
+        return cmp < 0;
+      case '<=':
+        return cmp <= 0;
+    }
+  }
+
+  return lower.includes(expr.toLowerCase());
+}
+
 export function filterAndSortResultRows(
   rows: CellValue[][],
   visibleColIndices: number[],
   columns: ColumnMeta[],
   filterText: string,
-  sort: ResultSortState
+  sort: ResultSortState,
+  columnFilters?: Record<number, string>,
+  columnChecklistFilters?: Record<number, string[]>
 ): number[] {
   const rawTrimmed = filterText.trim();
   const indices: number[] = [];
@@ -307,11 +387,51 @@ export function filterAndSortResultRows(
     }
   }
 
+  const activeColFilters: Array<[number, string]> = [];
+  if (columnFilters) {
+    for (const [key, val] of Object.entries(columnFilters)) {
+      const colIdx = Number(key);
+      if (Number.isInteger(colIdx) && colIdx >= 0 && colIdx < columns.length && val.trim()) {
+        activeColFilters.push([colIdx, val]);
+      }
+    }
+  }
+
+  const activeChecklistFilters: Array<[number, Set<string>]> = [];
+  if (columnChecklistFilters) {
+    for (const [key, vals] of Object.entries(columnChecklistFilters)) {
+      const colIdx = Number(key);
+      if (Number.isInteger(colIdx) && colIdx >= 0 && colIdx < columns.length && Array.isArray(vals)) {
+        activeChecklistFilters.push([colIdx, new Set(vals)]);
+      }
+    }
+  }
+
+  const finalIndices =
+    activeColFilters.length === 0 && activeChecklistFilters.length === 0
+      ? indices
+      : indices.filter((rIdx) => {
+          const row = rows[rIdx];
+          for (let f = 0; f < activeColFilters.length; f++) {
+            const [cIdx, expr] = activeColFilters[f];
+            if (!matchesColumnFilter(row[cIdx], expr)) {
+              return false;
+            }
+          }
+          for (let f = 0; f < activeChecklistFilters.length; f++) {
+            const [cIdx, allowed] = activeChecklistFilters[f];
+            if (!allowed.has(toCellFilterKey(row[cIdx]))) {
+              return false;
+            }
+          }
+          return true;
+        });
+
   if (sort && sort.colIdx >= 0 && sort.colIdx < columns.length) {
     const colIdx = sort.colIdx;
     const mult = sort.dir === 'asc' ? 1 : -1;
     const isNum = isNumericColumnType(columns[colIdx]?.dataType ?? '');
-    indices.sort((idxA, idxB) => {
+    finalIndices.sort((idxA, idxB) => {
       const va = rows[idxA]?.[colIdx] ?? null;
       const vb = rows[idxB]?.[colIdx] ?? null;
       if (va === null && vb === null) return idxA - idxB;
@@ -322,7 +442,7 @@ export function filterAndSortResultRows(
     });
   }
 
-  return indices;
+  return finalIndices;
 }
 
 function parseSafeNumericForAggregate(val: CellValue): number | null {

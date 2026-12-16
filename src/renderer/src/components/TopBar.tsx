@@ -16,7 +16,6 @@ import {
   FolderOpen,
   GitCompareArrows,
   HardDriveDownload,
-  Minus,
   Moon,
   MoreHorizontal,
   Repeat,
@@ -24,11 +23,9 @@ import {
   Search,
   Settings,
   Sparkles,
-  Square,
   Sun,
   Workflow,
   Wrench,
-  X,
 } from 'lucide-react';
 import {
   formatResultSetCsv,
@@ -752,9 +749,9 @@ export function TopBar(): React.JSX.Element {
           </button>
         </div>
 
-        {/* Seamless Windows Caption Controls */}
+        {/* macOS-style Traffic-Light Window Controls */}
         <div
-          className="flex h-full items-center border-l"
+          className="group/traffic flex h-full items-center gap-2 border-l px-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <button
@@ -762,10 +759,18 @@ export function TopBar(): React.JSX.Element {
             onClick={() => void window.dbvolt?.windowControls?.minimize()}
             aria-label={t.minimizeWindow}
             title={t.minimizeWindow}
-            className="flex h-full w-11 items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
+            className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-black/20 bg-[#febc2e] text-[#6b4400] shadow-inner transition-transform duration-150 hover:scale-110 hover:brightness-105 active:scale-95"
           >
-            <Minus className="h-3.5 w-3.5" />
+            <svg
+              viewBox="0 0 10 10"
+              className="h-2.5 w-2.5 opacity-0 transition-opacity duration-150 group-hover/traffic:opacity-100 group-focus-within/traffic:opacity-100"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            >
+              <path d="M2.2 5h5.6" />
+            </svg>
           </button>
 
           <button
@@ -773,10 +778,30 @@ export function TopBar(): React.JSX.Element {
             onClick={() => void handleToggleMaximize()}
             aria-label={maximized ? t.restoreWindow : t.maximizeWindow}
             title={maximized ? t.restoreWindow : t.maximizeWindow}
-            className="flex h-full w-11 items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
+            className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-black/20 bg-[#28c840] text-[#004d00] shadow-inner transition-transform duration-150 hover:scale-110 hover:brightness-105 active:scale-95"
           >
-            <Square className="h-3 w-3" />
+            {maximized ? (
+              <svg
+                viewBox="0 0 10 10"
+                className="h-2.5 w-2.5 opacity-80 transition-opacity duration-150 group-hover/traffic:opacity-100 group-focus-within/traffic:opacity-100"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.45"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M1.8 4.4H4.4V1.8" />
+                <path d="M8.2 5.6H5.6V8.2" />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 10 10"
+                className="h-2.5 w-2.5 opacity-0 transition-opacity duration-150 group-hover/traffic:opacity-100 group-focus-within/traffic:opacity-100"
+                fill="currentColor"
+              >
+                <path d="M2.2 2.2h3.3L2.2 5.5V2.2zm5.6 5.6H4.5l3.3-3.3v3.3z" />
+              </svg>
+            )}
           </button>
 
           <button
@@ -788,10 +813,18 @@ export function TopBar(): React.JSX.Element {
             }}
             aria-label={t.closeWindow}
             title={t.closeWindow}
-            className="flex h-full w-11 items-center justify-center transition-colors hover:bg-rose-600 hover:text-white"
-            style={{ color: 'var(--text-secondary)' }}
+            className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-black/20 bg-[#ff5f57] text-[#4d0000] shadow-inner transition-transform duration-150 hover:scale-110 hover:brightness-105 active:scale-95"
           >
-            <X className="h-4 w-4" />
+            <svg
+              viewBox="0 0 10 10"
+              className="h-2.5 w-2.5 opacity-0 transition-opacity duration-150 group-hover/traffic:opacity-100 group-focus-within/traffic:opacity-100"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            >
+              <path d="M2.7 2.7l4.6 4.6M7.3 2.7L2.7 7.3" />
+            </svg>
           </button>
         </div>
       </div>
