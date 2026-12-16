@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Table2,
   Workflow,
   X,
@@ -238,6 +239,18 @@ export function DiagramPane({ tab }: { tab: WorkspaceTab }): React.JSX.Element {
     setPositions(nextPos);
     setZoom(1);
     setPan({ x: 24, y: 24 });
+  };
+
+  const tidyLayout = (): void => {
+    const laidOut = computeDiagramLayout(filteredGraph.nodes, filteredGraph.edges);
+    const nextPos: Record<string, { x: number; y: number }> = {};
+    for (const n of laidOut) {
+      nextPos[n.id] = { x: n.x, y: n.y };
+    }
+    setPositions(nextPos);
+    requestAnimationFrame(() => {
+      fitView();
+    });
   };
 
   const handleMouseMove = (e: React.MouseEvent): void => {
@@ -510,6 +523,21 @@ ${nodeBoxes}
               <Plus className="h-3 w-3" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={tidyLayout}
+            title={language === 'id' ? 'Rapikan tata letak relasi' : 'Tidy relation layout'}
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              border: '1px solid var(--btn-primary-border)',
+              color: 'var(--accent-text)',
+            }}
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>{language === 'id' ? 'Rapikan' : 'Tidy'}</span>
+          </button>
 
           <button
             type="button"

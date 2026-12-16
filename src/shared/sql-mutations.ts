@@ -65,6 +65,11 @@ const LENGTH_CAPABLE_TYPES: Record<DbDialect, Set<string>> = {
     'time',
   ]),
   sqlite: new Set(['varchar', 'nvarchar', 'char', 'numeric', 'decimal']),
+  oracle: new Set(['varchar2', 'nvarchar2', 'char', 'nchar', 'number', 'raw', 'float', 'timestamp']),
+  mongodb: new Set(),
+  duckdb: new Set(['varchar', 'decimal', 'numeric']),
+  odbc: new Set(['varchar', 'nvarchar', 'char', 'decimal', 'numeric']),
+  clickhouse: new Set(['String', 'FixedString', 'Decimal']),
 };
 
 export function parseColumnDataType(rawType: string): { baseType: string; length: string } {
@@ -145,6 +150,11 @@ export function quoteIdent(dialect: DbDialect, identifier: string): string {
       return `\`${identifier.replace(/`/g, '``')}\``;
     case 'postgres':
     case 'sqlite':
+    case 'oracle':
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
       return `"${identifier.replace(/"/g, '""')}"`;
   }
 }

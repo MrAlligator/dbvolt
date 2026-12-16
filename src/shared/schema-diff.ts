@@ -93,6 +93,13 @@ function buildAlterColumnSql(
   switch (dialect) {
     case 'mssql':
       return [`ALTER TABLE ${qualifiedTable} ALTER COLUMN ${colIdent} ${typeStr} ${nullStr};`];
+    case 'oracle':
+      return [`ALTER TABLE ${qualifiedTable} MODIFY (${colIdent} ${typeStr} ${nullStr});`];
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return [`ALTER TABLE ${qualifiedTable} ALTER COLUMN ${colIdent} TYPE ${typeStr};`];
     case 'postgres':
       return [
         `ALTER TABLE ${qualifiedTable} ALTER COLUMN ${colIdent} TYPE ${typeStr};`,

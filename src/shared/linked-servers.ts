@@ -77,6 +77,13 @@ FROM INFORMATION_SCHEMA.TABLES
 WHERE UPPER(ENGINE) = 'FEDERATED'
 ORDER BY TABLE_SCHEMA ASC;`;
 
+    case 'oracle':
+      return `SELECT DB_LINK AS server_name, 'Oracle' AS product, '' AS provider, HOST AS data_source, USERNAME AS default_catalog FROM ALL_DB_LINKS ORDER BY DB_LINK ASC;`;
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return '';
     case 'sqlite':
       return `PRAGMA database_list;`;
   }
@@ -187,6 +194,12 @@ FROM INFORMATION_SCHEMA.TABLES
 WHERE UPPER(ENGINE) = 'FEDERATED' AND TABLE_SCHEMA = '${escSrv}'
 ORDER BY TABLE_NAME ASC;`;
 
+    case 'oracle':
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return '';
     case 'sqlite': {
       const qDb = quoteIdent('sqlite', serverName);
       return `SELECT
@@ -364,6 +377,13 @@ CREATE USER MAPPING FOR CURRENT_USER
   SERVER remote_pg_server
   OPTIONS (user 'postgres', password 'secret');
 `;
+    case 'oracle':
+      return `-- Create an Oracle Database Link\nCREATE DATABASE LINK my_link CONNECT TO remote_user IDENTIFIED BY "password" USING 'host:1521/ORCLPDB1';\n`;
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return '';
     case 'sqlite':
       return `-- Attach an external SQLite database file into the current session
 ATTACH DATABASE 'D:\\path\\to\\external.sqlite' AS external_db;
@@ -575,6 +595,13 @@ export function buildDropLinkedServerStatement(
       return `DROP SERVER IF EXISTS ${quoteIdent('postgres', serverName)} CASCADE;`;
     case 'mysql':
       return `DROP SERVER IF EXISTS ${quoteIdent('mysql', serverName)};`;
+    case 'oracle':
+      return `DROP DATABASE LINK ${quoteIdent('oracle', serverName)};`;
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return '';
     case 'sqlite':
       return `DETACH DATABASE ${quoteIdent('sqlite', serverName)};`;
   }

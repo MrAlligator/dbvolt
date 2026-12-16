@@ -29,10 +29,13 @@ import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { CustomSelect } from './CustomSelect';
 
-const DEFAULT_PORTS: Record<Exclude<DbDialect, 'sqlite'>, number> = {
+const DEFAULT_PORTS: Partial<Record<DbDialect, number>> = {
   mssql: 1433,
   postgres: 5432,
   mysql: 3306,
+  oracle: 1521,
+  mongodb: 27017,
+  clickhouse: 8123,
 };
 
 const COLOR_SWATCHES: Array<{ id: string; hex: string | undefined; label: string }> = [
@@ -82,6 +85,41 @@ const ENGINE_CARDS: EngineCardMeta[] = [
     accent: '#34d399',
     urlPlaceholder: 'sqlite://D:/data/app.sqlite',
   },
+  {
+    dialect: 'oracle',
+    label: 'Oracle',
+    portHint: 'Port 1521 · Thin Mode (No Client)',
+    accent: '#f87171',
+    urlPlaceholder: 'oracle://system:password@127.0.0.1:1521/ORCLPDB1',
+  },
+  {
+    dialect: 'mongodb',
+    label: 'MongoDB',
+    portHint: 'Port 27017 · Document & Atlas',
+    accent: '#47a248',
+    urlPlaceholder: 'mongodb://user:password@127.0.0.1:27017/admin',
+  },
+  {
+    dialect: 'duckdb',
+    label: 'DuckDB',
+    portHint: 'Local File · .duckdb / :memory:',
+    accent: '#fff000',
+    urlPlaceholder: 'duckdb://D:/data/analytics.duckdb',
+  },
+  {
+    dialect: 'clickhouse',
+    label: 'ClickHouse',
+    portHint: 'Port 8123 · OLAP Columnar',
+    accent: '#ffcc00',
+    urlPlaceholder: 'http://default:password@127.0.0.1:8123/default',
+  },
+  {
+    dialect: 'odbc',
+    label: 'Generic ODBC',
+    portHint: 'DSN / Connection String',
+    accent: '#94a3b8',
+    urlPlaceholder: 'DSN=MyDatabase;UID=user;PWD=password',
+  },
 ];
 
 function EngineGlyph({
@@ -93,16 +131,93 @@ function EngineGlyph({
   accent: string;
   size?: 'sm' | 'md';
 }): React.JSX.Element {
-  const cls = size === 'sm' ? 'h-4 w-4' : 'h-5 w-5';
+  const cls = size === 'sm' ? 'h-4 w-4 shrink-0' : 'h-5 w-5 shrink-0';
   switch (dialect) {
     case 'mssql':
-      return <Server className={cls} style={{ color: accent }} />;
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <ellipse cx="12" cy="6" rx="7.5" ry="3" stroke={accent} strokeWidth="1.8" />
+          <path d="M4.5 6v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6" stroke={accent} strokeWidth="1.8" />
+          <path d="M4.5 12v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6" stroke={accent} strokeWidth="1.8" />
+          <path d="M12 9.5l-2 3.5h2l-1 3.5 3-4h-2l1-3z" fill={accent} />
+        </svg>
+      );
     case 'postgres':
-      return <Database className={cls} style={{ color: accent }} />;
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <path
+            d="M12 3.5c-4.2 0-7 2.8-7 6.8 0 2.7 1.3 4.8 3.2 5.7.4 1.6.7 3.3 1.8 4.2.9.7 1.7.3 1.7-.9v-2.7c.4.1.9.1 1.3.1 3.8 0 6.5-2.6 6.5-6.4 0-4-2.8-6.8-7.5-6.8z"
+            stroke={accent}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <circle cx="9.6" cy="9.2" r="1" fill={accent} />
+          <path d="M15.2 10.5c1.1.3 1.8 1.2 1.8 2.4" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
     case 'mysql':
-      return <FileSpreadsheet className={cls} style={{ color: accent }} />;
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <path
+            d="M4 16.5c2.2-5 5.4-8.5 9.6-9.5 2.1-.5 4.2.2 5.4 1.7-1.4.2-2.6.9-3.2 2 1.5.5 2.7 1.6 3.2 3.2-1.8-.3-3.4.3-4.6 1.5-1.5 1.5-3.4 2.1-5.6 1.8-1.8-.2-3.4-.4-4.8-.7z"
+            stroke={accent}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <circle cx="14.5" cy="9.5" r="0.9" fill={accent} />
+        </svg>
+      );
     case 'sqlite':
-      return <HardDrive className={cls} style={{ color: accent }} />;
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <rect x="4" y="3.5" width="16" height="17" rx="3" stroke={accent} strokeWidth="1.8" />
+          <path d="M15.5 6.5c-4.2 1.8-6.8 5.2-7.5 10.5" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M9.5 10.5c2-.5 3.8-.3 5.2.6" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'oracle':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <rect x="3" y="7" width="18" height="10" rx="5" stroke={accent} strokeWidth="2.2" />
+        </svg>
+      );
+    case 'mongodb':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <path
+            d="M12 3c2.8 3.2 4.5 6.4 4.5 9.8 0 3.2-1.8 5.8-4.5 7.4-2.7-1.6-4.5-4.2-4.5-7.4C7.5 9.4 9.2 6.2 12 3z"
+            stroke={accent}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <path d="M12 7v14" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'duckdb':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" stroke={accent} strokeWidth="1.8" />
+          <circle cx="10.5" cy="12" r="3" fill={accent} />
+          <path d="M14.5 11h4v2h-4z" fill={accent} />
+        </svg>
+      );
+    case 'clickhouse':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <rect x="4" y="5" width="2.5" height="14" rx="1" fill={accent} />
+          <rect x="8.5" y="5" width="2.5" height="14" rx="1" fill={accent} />
+          <rect x="13" y="5" width="2.5" height="14" rx="1" fill={accent} />
+          <rect x="17.5" y="9" width="2.5" height="6" rx="1" fill={accent} />
+        </svg>
+      );
+    case 'odbc':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="none" aria-hidden="true">
+          <ellipse cx="12" cy="6.5" rx="7" ry="2.5" stroke={accent} strokeWidth="1.8" />
+          <path d="M5 6.5v5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-5" stroke={accent} strokeWidth="1.8" />
+          <path d="M5 11.5v5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-5" stroke={accent} strokeWidth="1.8" />
+        </svg>
+      );
   }
 }
 
@@ -371,7 +486,7 @@ export function ConnectionModal(): React.JSX.Element | null {
   };
 
   const handleTest = async (): Promise<void> => {
-    if (dialect === 'sqlite' && !sqlitePath.trim()) {
+    if ((dialect === 'sqlite' || dialect === 'duckdb') && !sqlitePath.trim()) {
       setTestResult({ ok: false, text: t.sqlitePathRequired });
       return;
     }
@@ -392,7 +507,7 @@ export function ConnectionModal(): React.JSX.Element | null {
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (dialect === 'sqlite' && !sqlitePath.trim()) {
+    if ((dialect === 'sqlite' || dialect === 'duckdb') && !sqlitePath.trim()) {
       setTestResult({ ok: false, text: t.sqlitePathRequired });
       return;
     }
@@ -784,7 +899,7 @@ export function ConnectionModal(): React.JSX.Element | null {
                     </div>
                   </div>
 
-                  {dialect === 'sqlite' ? (
+                  {dialect === 'sqlite' || dialect === 'duckdb' ? (
                     <div className="grid grid-cols-[140px_1fr] items-center gap-3">
                       <label
                         htmlFor="conn-sqlite-path"
@@ -1004,7 +1119,7 @@ export function ConnectionModal(): React.JSX.Element | null {
 
               {formTab === 'ssl' && (
                 <div className="space-y-3 py-1">
-                  {dialect === 'sqlite' ? (
+                  {dialect === 'sqlite' || dialect === 'duckdb' ? (
                     <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                       SQLite accesses local files directly and does not use network TLS / SSL sockets.
                     </p>

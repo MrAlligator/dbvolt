@@ -113,6 +113,15 @@ export function defaultNativeBackupExtension(
       return 'sqlite';
     case 'postgres':
       return format === 'custom' ? 'dump' : 'sql';
+    case 'oracle':
+      return 'dmp';
+    case 'mongodb':
+      return 'archive';
+    case 'duckdb':
+      return 'duckdb';
+    case 'odbc':
+    case 'clickhouse':
+      return 'sql';
     case 'mysql':
       return 'sql';
   }

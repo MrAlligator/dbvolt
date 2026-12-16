@@ -478,6 +478,46 @@ export class MssqlDriver implements DatabaseDriver {
       }
     }
 
+    try {
+      const fkReq = pool.request();
+      fkReq.arrayRowMode = true;
+      const fkRes = await fkReq.query(
+        `SELECT
+           s.name AS schema_name,
+           o.name AS table_name,
+           c.name AS col_name,
+           rs.name AS ref_schema,
+           ro.name AS ref_table,
+           rc.name AS ref_col,
+           fk.name AS fk_name
+         FROM ${dbQ}.sys.foreign_key_columns fkc
+         INNER JOIN ${dbQ}.sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+         INNER JOIN ${dbQ}.sys.objects o ON o.object_id = fkc.parent_object_id
+         INNER JOIN ${dbQ}.sys.schemas s ON s.schema_id = o.schema_id
+         INNER JOIN ${dbQ}.sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+         INNER JOIN ${dbQ}.sys.objects ro ON ro.object_id = fkc.referenced_object_id
+         INNER JOIN ${dbQ}.sys.schemas rs ON rs.schema_id = ro.schema_id
+         INNER JOIN ${dbQ}.sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id;`
+      );
+      for (const row of fkRes.recordsets?.[0] ?? []) {
+        const schemaName = String(row[0]);
+        const tableName = String(row[1]);
+        const colName = String(row[2]);
+        const entry = map.get(`${schemaName}.${tableName}`);
+        const col = entry?.columns.find((c) => c.name === colName);
+        if (col) {
+          col.foreignKey = {
+            referencedSchema: String(row[3]),
+            referencedTable: String(row[4]),
+            referencedColumn: String(row[5]),
+            constraintName: row[6] !== null && row[6] !== undefined ? String(row[6]) : '',
+          };
+        }
+      }
+    } catch {
+      // Non-fatal: schema bundle still works without FK edges if metadata query is restricted
+    }
+
     return {
       database: dbName,
       defaultSchema: 'dbo',

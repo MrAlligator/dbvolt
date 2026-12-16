@@ -8,6 +8,11 @@ export function quoteIdentifier(dialect: DbDialect, identifier: string): string 
       return `\`${identifier.replace(/`/g, '``')}\``;
     case 'postgres':
     case 'sqlite':
+    case 'oracle':
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
       return `"${identifier.replace(/"/g, '""')}"`;
   }
 }
@@ -41,6 +46,9 @@ export function buildTableScript(
     case 'SELECT_TOP_1000': {
       if (dialect === 'mssql') {
         return `SELECT TOP 1000 ${colList}\nFROM ${qualified};`;
+      }
+      if (dialect === 'oracle') {
+        return `SELECT ${colList}\nFROM ${qualified}\nFETCH FIRST 1000 ROWS ONLY;`;
       }
       return `SELECT ${colList}\nFROM ${qualified}\nLIMIT 1000;`;
     }

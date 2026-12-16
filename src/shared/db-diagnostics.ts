@@ -61,6 +61,12 @@ export function getSystemInfoItemsForDialect(dialect: DbDialect): DiagnosticKind
       return ['serverProperties', 'encodings', 'collations', 'extensions'];
     case 'sqlite':
       return ['serverProperties', 'encodings', 'collations', 'extensions'];
+    case 'oracle':
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return ['serverProperties', 'encodings', 'collations'];
   }
 }
 
@@ -574,6 +580,12 @@ export function buildKillSessionSql(
       return `SELECT pg_terminate_backend(${num});`;
     case 'mysql':
       return `KILL ${num};`;
+    case 'oracle':
+    case 'mongodb':
+    case 'duckdb':
+    case 'odbc':
+    case 'clickhouse':
+      return null;
   }
 }
 

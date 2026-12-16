@@ -15,6 +15,11 @@ import type { ConfigStore } from '../store/config-store';
 import type { DatabaseDriver, TabSession } from './driver';
 import { MssqlDriver } from './mssql-driver';
 import { MysqlDriver } from './mysql-driver';
+import { OracleDriver } from './oracle-driver';
+import { MongoDbDriver } from './mongodb-driver';
+import { ClickHouseDriver } from './clickhouse-driver';
+import { DuckDbDriver } from './duckdb-driver';
+import { OdbcDriver } from './odbc-driver';
 import { PostgresDriver } from './postgres-driver';
 import { SqliteDriver } from './sqlite-driver';
 import { openSshTunnel, type ActiveSshTunnel } from './ssh-tunnel';
@@ -37,6 +42,16 @@ function defaultDriverFactory(profile: ConnectionProfile, password?: string): Da
       return new MysqlDriver(profile, password);
     case 'sqlite':
       return new SqliteDriver(profile);
+    case 'oracle':
+      return new OracleDriver(profile, password);
+    case 'mongodb':
+      return new MongoDbDriver(profile, password);
+    case 'clickhouse':
+      return new ClickHouseDriver(profile, password);
+    case 'duckdb':
+      return new DuckDbDriver(profile);
+    case 'odbc':
+      return new OdbcDriver(profile, password);
   }
 }
 

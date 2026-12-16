@@ -32,6 +32,11 @@ const DIALECT_ICON_COLOR: Record<DbDialect, string> = {
   postgres: '#818cf8',
   mysql: '#38bdf8',
   sqlite: '#34d399',
+  oracle: '#f87171',
+  mongodb: '#47a248',
+  duckdb: '#fff000',
+  odbc: '#94a3b8',
+  clickhouse: '#ffcc00',
 };
 
 export function QueryTabs({

@@ -145,6 +145,11 @@ const BASE_TYPES_BY_DIALECT: Record<DbDialect, string[]> = {
     'blob',
   ],
   sqlite: ['INTEGER', 'TEXT', 'REAL', 'NUMERIC', 'BLOB'],
+  oracle: ['NUMBER', 'VARCHAR2', 'NVARCHAR2', 'CHAR', 'DATE', 'TIMESTAMP', 'CLOB', 'BLOB'],
+  mongodb: ['string', 'int', 'double', 'bool', 'date', 'objectId', 'array', 'object'],
+  duckdb: ['INTEGER', 'BIGINT', 'DOUBLE', 'VARCHAR', 'BOOLEAN', 'DATE', 'TIMESTAMP', 'JSON'],
+  odbc: ['INTEGER', 'BIGINT', 'DECIMAL', 'VARCHAR', 'CHAR', 'TEXT', 'DATE', 'TIMESTAMP'],
+  clickhouse: ['Int32', 'Int64', 'UInt64', 'Float64', 'String', 'Date', 'DateTime', 'Bool'],
 };
 
 function getBaseTypeColor(baseType: string, isDark: boolean): string {

@@ -1,4 +1,13 @@
-export type DbDialect = 'mssql' | 'postgres' | 'mysql' | 'sqlite';
+export type DbDialect =
+  | 'mssql'
+  | 'postgres'
+  | 'mysql'
+  | 'sqlite'
+  | 'oracle'
+  | 'mongodb'
+  | 'duckdb'
+  | 'odbc'
+  | 'clickhouse';
 
 export type UiTheme = 'midnight' | 'ocean' | 'daylight' | 'nord' | 'monokai' | 'warm-paper';
 

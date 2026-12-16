@@ -95,6 +95,11 @@ const SYSTEM_DATABASES_BY_DIALECT: Record<
   postgres: new Set(['template0', 'template1']),
   mysql: new Set(['information_schema', 'mysql', 'performance_schema', 'sys']),
   sqlite: new Set(),
+  oracle: new Set(['SYS', 'SYSTEM', 'OUTLN', 'DBSNMP', 'XDB', 'CTXSYS']),
+  mongodb: new Set(['admin', 'local', 'config']),
+  duckdb: new Set(['system', 'temp']),
+  odbc: new Set(),
+  clickhouse: new Set(['system', 'INFORMATION_SCHEMA', 'information_schema']),
 };
 
 export function pickPreferredDatabaseForConnection(

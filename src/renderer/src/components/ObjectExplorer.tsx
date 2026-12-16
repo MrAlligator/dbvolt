@@ -163,6 +163,11 @@ const DIALECT_DOT: Record<DbDialect, string> = {
   postgres: '#818cf8',
   mysql: '#38bdf8',
   sqlite: '#34d399',
+  oracle: '#f87171',
+  mongodb: '#47a248',
+  duckdb: '#fff000',
+  odbc: '#94a3b8',
+  clickhouse: '#ffcc00',
 };
 
 const DIALECT_SHORT_TAG: Record<DbDialect, string> = {
@@ -170,6 +175,11 @@ const DIALECT_SHORT_TAG: Record<DbDialect, string> = {
   postgres: 'PG',
   mysql: 'MY',
   sqlite: 'SL',
+  oracle: 'OR',
+  mongodb: 'MG',
+  duckdb: 'DK',
+  odbc: 'OD',
+  clickhouse: 'CH',
 };
 
 const ENV_BADGE: Record<
