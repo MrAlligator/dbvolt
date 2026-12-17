@@ -51,3 +51,34 @@ describe('DuckDbDriver (:memory:)', () => {
     }
   });
 });
+
+import { MongoDbDriver } from '../../src/main/db/mongodb-driver';
+import { ClickHouseDriver } from '../../src/main/db/clickhouse-driver';
+import { OdbcDriver } from '../../src/main/db/odbc-driver';
+
+describe('New engine drivers instantiation & dialect', () => {
+  it('initializes MongoDbDriver, ClickHouseDriver, and OdbcDriver with correct dialects', async () => {
+    const base = {
+      id: 'drv-test',
+      name: 'Test',
+      database: 'testdb',
+      readOnly: false,
+      ssl: false,
+      hasPassword: false,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const mongo = new MongoDbDriver({ ...base, dialect: 'mongodb', host: '127.0.0.1', port: 27017 });
+    const clickhouse = new ClickHouseDriver({ ...base, dialect: 'clickhouse', host: '127.0.0.1', port: 8123 });
+    const odbc = new OdbcDriver({ ...base, dialect: 'odbc', host: 'TestDSN' });
+
+    expect(mongo.dialect).toBe('mongodb');
+    expect(clickhouse.dialect).toBe('clickhouse');
+    expect(odbc.dialect).toBe('odbc');
+
+    expect(await odbc.listDatabases()).toEqual(['testdb']);
+    expect(await odbc.listSchemas('testdb')).toEqual(['default']);
+
+    await Promise.all([mongo.closePool(), clickhouse.closePool(), odbc.closePool()]);
+  });
+});

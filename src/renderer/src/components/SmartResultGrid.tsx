@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, {
   useCallback,
   useDeferredValue,
@@ -11,6 +12,9 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Copy,
+  Eye,
+  EyeOff,
   Braces,
   CheckCircle2,
   ChevronDown,
@@ -687,6 +691,11 @@ export function SmartResultGrid({
   const [hiddenColIndices, setHiddenColIndices] = useState<number[]>(
     () => initialCached?.hiddenColIndices ?? []
   );
+  const [colHeaderCtxMenu, setColHeaderCtxMenu] = useState<{
+    x: number;
+    y: number;
+    colIdx: number;
+  } | null>(null);
 
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(
     () => initialCached?.selectedTargetId ?? null
@@ -2789,6 +2798,11 @@ export function SmartResultGrid({
                 return (
                   <div
                     key={`hdr-${colIdx}`}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setColHeaderCtxMenu({ x: e.clientX, y: e.clientY, colIdx });
+                    }}
                     className="group/hdr relative flex shrink-0 items-center justify-between gap-1 border-r px-2.5 py-1.5"
                     style={{
                       width: `${colWidth}px`,
@@ -3624,9 +3638,9 @@ export function SmartResultGrid({
         const allVisibleSelected =
           entries.length > 0 && entries.every(([k]) => checklistDraft.has(k));
 
-        return (
+        return createPortal(
           <div
-            className="fixed inset-0 z-[120]"
+            className="fixed inset-0 z-[9999]"
             onMouseDown={(e) => {
               if (
                 checklistPopupRef.current &&
@@ -3816,6 +3830,137 @@ export function SmartResultGrid({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
+
+      {colHeaderCtxMenu && (() => {
+        const colMeta = enrichedColumns[colHeaderCtxMenu.colIdx];
+        if (!colMeta) return null;
+        const cIdx = colHeaderCtxMenu.colIdx;
+        const isPinnedCol = pinnedColIndices.includes(cIdx);
+        return (
+          <div
+            className="fixed inset-0 z-[9998]"
+            onClick={() => setColHeaderCtxMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setColHeaderCtxMenu(null);
+            }}
+          >
+            <div
+              role="menu"
+              onClick={(e) => e.stopPropagation()}
+              className="fixed z-[9999] w-56 rounded-xl py-1.5 shadow-2xl"
+              style={{
+                left: `${Math.max(8, Math.min(colHeaderCtxMenu.x, window.innerWidth - 236))}px`,
+                top: `${Math.max(8, Math.min(colHeaderCtxMenu.y, window.innerHeight - 280))}px`,
+                backgroundColor: 'var(--bg-popover)',
+                border: '1px solid var(--border-popover)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(colMeta.name).catch(() => undefined);
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin Nama Kolom' : 'Copy Column Name'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(`${colMeta.name} (${colMeta.dataType || 'unknown'})`)
+                    .catch(() => undefined);
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin Metadata Kolom' : 'Copy Column Metadata'}</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSort({ colIdx: cIdx, dir: 'asc' });
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <ArrowUp className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Urutkan Naik (A–Z)' : 'Sort Ascending (A–Z)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSort({ colIdx: cIdx, dir: 'desc' });
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <ArrowDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Urutkan Turun (Z–A)' : 'Sort Descending (Z–A)'}</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleTogglePinColumn(cIdx);
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Pin className="h-3.5 w-3.5 shrink-0" style={{ color: isPinnedCol ? '#fbbf24' : 'var(--text-muted)' }} />
+                <span>
+                  {isPinnedCol
+                    ? language === 'id'
+                      ? 'Lepas Beku Kolom'
+                      : 'Unfreeze Column'
+                    : language === 'id'
+                      ? 'Bekukan Kolom Ini'
+                      : 'Freeze Column'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHiddenColIndices((prev) => (prev.includes(cIdx) ? prev : [...prev, cIdx]));
+                  setColHeaderCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <EyeOff className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Sembunyikan Kolom Ini' : 'Hide Column'}</span>
+              </button>
+              {hiddenColIndices.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHiddenColIndices([]);
+                    setColHeaderCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <span>
+                    {language === 'id'
+                      ? `Tampilkan Semua Kolom (${hiddenColIndices.length})`
+                      : `Show All Columns (${hiddenColIndices.length})`}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         );

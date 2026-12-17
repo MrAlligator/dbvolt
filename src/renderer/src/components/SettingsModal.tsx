@@ -1259,7 +1259,102 @@ export function SettingsModal(): React.JSX.Element | null {
             )}
 
             {activeSection === 'ai' && (
-              <AiSettingsSection t={t} language={language} settingsOpen={settingsOpen} />
+              <>
+                <AiSettingsSection t={t} language={language} settingsOpen={settingsOpen} />
+                <div
+                  className="mt-6 rounded-xl p-4"
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <h4
+                      className="text-xs font-semibold uppercase tracking-wide"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {t.shortcutsSection}
+                    </h4>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {[
+                      {
+                        keys: ['F5', 'Ctrl+Enter'],
+                        label: language === 'id' ? 'Eksekusi Query / Statement' : 'Execute Query / Statement',
+                      },
+                      {
+                        keys: ['Ctrl+Shift+F'],
+                        label: language === 'id' ? 'Format SQL' : 'Format SQL',
+                      },
+                      {
+                        keys: ['Ctrl+F'],
+                        label: language === 'id' ? 'Cari di Editor' : 'Find in Editor',
+                      },
+                      {
+                        keys: ['Ctrl+H'],
+                        label: language === 'id' ? 'Cari & Ganti' : 'Find & Replace',
+                      },
+                      {
+                        keys: ['Ctrl+/'],
+                        label: language === 'id' ? 'Toggle Komentar Baris' : 'Toggle Line Comment',
+                      },
+                      {
+                        keys: ['Ctrl+Shift+A'],
+                        label: language === 'id' ? 'Toggle Komentar Blok' : 'Toggle Block Comment',
+                      },
+                      {
+                        keys: ['Alt+Click'],
+                        label: language === 'id' ? 'Multi-Cursor' : 'Multi-Cursor',
+                      },
+                      {
+                        keys: ['Ctrl+Space'],
+                        label: language === 'id' ? 'Tampilkan Autocomplete' : 'Trigger Autocomplete',
+                      },
+                      {
+                        keys: ['Ctrl+S'],
+                        label: language === 'id' ? 'Simpan Query / File' : 'Save Query / File',
+                      },
+                      {
+                        keys: ['Ctrl+N'],
+                        label: language === 'id' ? 'Tab Query Baru' : 'New Query Tab',
+                      },
+                      {
+                        keys: ['Ctrl+W'],
+                        label: language === 'id' ? 'Tutup Tab Aktif' : 'Close Active Tab',
+                      },
+                      {
+                        keys: ['Ctrl+P'],
+                        label: language === 'id' ? 'Command Palette' : 'Command Palette',
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
+                        style={{ backgroundColor: 'var(--bg-elevated)' }}
+                      >
+                        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                          {item.label}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {item.keys.map((k) => (
+                            <kbd
+                              key={k}
+                              className="rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-control)',
+                                border: '1px solid var(--border-hairline)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {k}
+                            </kbd>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
             )}
 
             {activeSection === 'updates' && (

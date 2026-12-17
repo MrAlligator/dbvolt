@@ -443,10 +443,10 @@ export function StackedResultsPane({
               className="cursor-pointer bg-transparent font-mono-tabular text-[11px] outline-none"
               style={{ color: 'inherit' }}
             >
-              <option value={0}>{t.autoRefreshOff}</option>
-              <option value={5}>5s</option>
-              <option value={10}>10s</option>
-              <option value={30}>30s</option>
+              <option value={0} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t.autoRefreshOff}</option>
+              <option value={5} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>5s</option>
+              <option value={10} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>10s</option>
+              <option value={30} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>30s</option>
             </select>
           </label>
           <button

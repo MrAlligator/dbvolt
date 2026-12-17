@@ -1,3 +1,5 @@
+import { toggleBlockComment } from '@codemirror/commands';
+import { createCompactSearchPanel } from '../utils/cm-search-panel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -1249,7 +1251,8 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           maxRenderedOptions: 45,
         }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        search({ top: true }),
+        EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+      search({ top: true, createPanel: createCompactSearchPanel }),
         highlightSelectionMatches(),
         sqlLangCompartment.current.of(
           sql({
@@ -1274,6 +1277,28 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             key: 'Shift-Alt-f',
             run: () => {
               formatRef.current();
+              return true;
+            },
+          },
+          {
+            key: 'Mod-Shift-a',
+            run: toggleBlockComment,
+          },
+          {
+            key: 'Shift-Alt-a',
+            run: toggleBlockComment,
+          },
+          {
+            key: 'Mod-h',
+            run: (view) => {
+              openSearchPanel(view);
+              requestAnimationFrame(() => {
+                const toggle = view.dom.querySelector('.cm-cs-toggle') as HTMLButtonElement | null;
+                const replaceRow = view.dom.querySelector('.cm-cs-replace-row') as HTMLElement | null;
+                if (toggle && replaceRow && replaceRow.style.display === 'none') {
+                  toggle.click();
+                }
+              });
               return true;
             },
           },
@@ -2133,31 +2158,32 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="relative z-30 flex shrink-0 items-center gap-1.5">
+          <ToolbarHoverTip label={t.findInEditorTooltip} shortcut="Ctrl+F">
+            <button
+              type="button"
+              aria-label={t.findInEditorTooltip}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const view = viewRef.current;
+                if (view) {
+                  openSearchPanel(view);
+                  view.focus();
+                }
+              }}
+              className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </ToolbarHoverTip>
+
           {/* Split SQL Format Button + Style & Auto-Format Popover */}
           <div ref={formatMenuRef} className="relative flex items-center">
-            <ToolbarHoverTip label={t.findInEditorTooltip} shortcut="Ctrl+F">
-              <button
-                type="button"
-                aria-label={t.findInEditorTooltip}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  const view = viewRef.current;
-                  if (view) {
-                    openSearchPanel(view);
-                    view.focus();
-                  }
-                }}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <Search className="h-3.5 w-3.5 shrink-0" />
-              </button>
-            </ToolbarHoverTip>
 
             <div
               className="flex h-7 items-center overflow-hidden rounded-md"
