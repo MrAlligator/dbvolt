@@ -164,3 +164,66 @@
     })
     .catch(() => undefined);
 })();
+
+// Auto-update Release Highlights from GitHub Releases API (with static fallback)
+(function loadLatestReleases() {
+  const grid = document.getElementById('changelog-grid');
+  const verBadge = document.getElementById('release-version');
+  if (!grid) return;
+
+  fetch('https://api.github.com/repos/MrAlligator/dbvolt/releases?per_page=3')
+    .then((res) => (res.ok ? res.json() : null))
+    .then((releases) => {
+      if (!Array.isArray(releases) || releases.length === 0) return;
+      if (verBadge && releases[0].tag_name) {
+        verBadge.textContent = releases[0].tag_name;
+      }
+
+      grid.innerHTML = '';
+      releases.slice(0, 3).forEach((rel, idx) => {
+        const card = document.createElement('article');
+        card.className = 'changelog-card';
+
+        const head = document.createElement('div');
+        head.className = 'changelog-head';
+
+        const ver = document.createElement('span');
+        ver.className = 'changelog-ver';
+        ver.textContent = rel.tag_name || rel.name || 'Release';
+        head.appendChild(ver);
+
+        if (idx === 0) {
+          const tag = document.createElement('span');
+          tag.className = 'changelog-tag';
+          tag.textContent = 'Latest';
+          head.appendChild(tag);
+        }
+
+        const ul = document.createElement('ul');
+        const lines = String(rel.body || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('- ') || l.startsWith('* '))
+          .map((l) => l.slice(2).replace(/\*\*/g, '').replace(/`/g, ''))
+          .slice(0, 3);
+
+        if (lines.length === 0) {
+          const li = document.createElement('li');
+          li.textContent = rel.name || 'See GitHub Releases for details.';
+          ul.appendChild(li);
+        } else {
+          lines.forEach((txt) => {
+            const li = document.createElement('li');
+            li.textContent = txt;
+            ul.appendChild(li);
+          });
+        }
+
+        card.append(head, ul);
+        grid.appendChild(card);
+      });
+    })
+    .catch(() => {
+      // Keep static fallback in index.html
+    });
+})();

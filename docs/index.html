@@ -70,7 +70,7 @@
         <div class="container hero-inner">
           <div class="hero-badge">
             <span class="badge-dot" aria-hidden="true"></span>
-            <span id="release-version">v0.2.0</span>
+            <span id="release-version">v0.2.1</span>
             <span class="badge-sep">•</span>
             <span data-i18n="heroBadgeText">Open Source · Windows, macOS &amp; Linux</span>
           </div>
@@ -367,11 +367,22 @@
             <p>Recent updates shipped in DBVolt. <a href="https://github.com/MrAlligator/dbvolt/releases" target="_blank" rel="noopener noreferrer">View all releases &rarr;</a></p>
           </div>
 
-          <div class="changelog-grid">
+          <div class="changelog-grid" id="changelog-grid">
+            <article class="changelog-card">
+              <div class="changelog-head">
+                <span class="changelog-ver">v0.2.1</span>
+                <span class="changelog-tag">Latest</span>
+              </div>
+              <ul>
+                <li>Compact DBx-style Find &amp; Replace panel (Ctrl+H)</li>
+                <li>Column header context menu &amp; portal filter fix</li>
+                <li>Keyboard Shortcuts list in Settings &amp; dark mode fixes</li>
+              </ul>
+            </article>
+
             <article class="changelog-card">
               <div class="changelog-head">
                 <span class="changelog-ver">v0.2.0</span>
-                <span class="changelog-tag">Latest</span>
               </div>
               <ul>
                 <li>Added MongoDB, DuckDB, ClickHouse, and Generic ODBC engines</li>
@@ -388,17 +399,6 @@
                 <li>Per-column Excel-style filtering &amp; data-type color coding</li>
                 <li>Restored SQL editor cursor &amp; scroll position across tabs</li>
                 <li>Auto-layout button for relational ER diagrams</li>
-              </ul>
-            </article>
-
-            <article class="changelog-card">
-              <div class="changelog-head">
-                <span class="changelog-ver">v0.1.6</span>
-              </div>
-              <ul>
-                <li>Object DDL hover preview in the SQL Editor</li>
-                <li>Refined window controls &amp; smoother startup splash</li>
-                <li>Live query execution timer &amp; incremental row loading</li>
               </ul>
             </article>
           </div>
