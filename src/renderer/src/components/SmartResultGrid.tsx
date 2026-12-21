@@ -3502,9 +3502,9 @@ export function SmartResultGrid({
       )}
 
       {/* Batch Fill Selected Cells Modal */}
-      {fillModal && activeTarget && (
+      {fillModal && activeTarget && createPortal(
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           onClick={() => setFillModal(null)}
@@ -3577,7 +3577,8 @@ export function SmartResultGrid({
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Pretty JSON / Long Text Viewer Modal */}
@@ -3841,7 +3842,7 @@ export function SmartResultGrid({
         if (!colMeta) return null;
         const cIdx = colHeaderCtxMenu.colIdx;
         const isPinnedCol = pinnedColIndices.includes(cIdx);
-        return (
+        return createPortal(
           <div
             className="fixed inset-0 z-[9998]"
             onClick={() => setColHeaderCtxMenu(null)}
@@ -3962,7 +3963,8 @@ export function SmartResultGrid({
                 </button>
               )}
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
     </div>

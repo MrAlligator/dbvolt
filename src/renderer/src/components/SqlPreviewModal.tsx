@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Copy, ExternalLink, Play, ShieldAlert, X } from 'lucide-react';
 import type { ConnectionEnvironment, UiLanguage } from '../../../shared/types';
 import { getTranslations } from '../i18n/translations';
@@ -33,7 +34,7 @@ export function SqlPreviewModal({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
   const combinedSql = statements.join('\n\n');
 
@@ -60,9 +61,9 @@ export function SqlPreviewModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sql-preview-title"
@@ -242,6 +243,7 @@ export function SqlPreviewModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
