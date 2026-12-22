@@ -12,6 +12,7 @@ import {
   PaintBucket,
   Pin,
   PinOff,
+  Plus,
 } from 'lucide-react';
 import type { CellValue } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
@@ -26,6 +27,7 @@ export interface ResultCellContextMenuProps {
   columnName: string;
   canEditCell: boolean;
   canSetNull: boolean;
+  canDuplicateRow?: boolean;
   multiSameColCount: number;
   isPinned: boolean;
   hasActiveFilter: boolean;
@@ -33,6 +35,7 @@ export interface ResultCellContextMenuProps {
   onClose: () => void;
   onEdit: () => void;
   onSetNull: () => void;
+  onDuplicateRow?: () => void;
   onFillSelected: () => void;
   onViewFull: () => void;
   onCopyCell: () => void;
@@ -53,6 +56,7 @@ export function ResultCellContextMenu({
   columnName,
   canEditCell,
   canSetNull,
+  canDuplicateRow = false,
   multiSameColCount,
   isPinned,
   hasActiveFilter,
@@ -60,6 +64,7 @@ export function ResultCellContextMenu({
   onClose,
   onEdit,
   onSetNull,
+  onDuplicateRow,
   onFillSelected,
   onViewFull,
   onCopyCell,
@@ -188,6 +193,21 @@ export function ResultCellContextMenu({
           <span>{t.objSetNull}</span>
         </span>
       </button>
+
+      {canDuplicateRow && onDuplicateRow && (
+        <button
+          type="button"
+          role="menuitem"
+          onMouseEnter={() => setRowSubOpen(false)}
+          onClick={() => run(onDuplicateRow)}
+          className={itemClass}
+        >
+          <span className="flex items-center gap-2">
+            <Plus className="h-3.5 w-3.5" style={{ color: '#34d399' }} />
+            <span className="truncate">{t.rowCtxDuplicateRow}</span>
+          </span>
+        </button>
+      )}
 
       <button
         type="button"

@@ -98,7 +98,9 @@ import { FkLookupPopover } from './FkLookupPopover';
 import { ResultCellContextMenu, type RowCopyFormat } from './ResultCellContextMenu';
 import { ResultExportMenu } from './ResultExportMenu';
 import { ResultChartView } from './ResultChartView';
+import { ResultRecordView } from './ResultRecordView';
 import { ResultSummaryView } from './ResultSummaryView';
+import { ResultTextView } from './ResultTextView';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
@@ -1173,7 +1175,7 @@ export function SmartResultGrid({
   }, [activeTargetDeletes, activeTargetUpdates, isSingleTableQuery, stagedInserts.length]);
 
   const [wordWrap, setWordWrap] = useState(gridWordWrapDefault);
-  const [viewMode, setViewMode] = useState<'grid' | 'chart' | 'summary'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'record' | 'text' | 'chart' | 'summary'>('grid');
 
   useEffect(() => {
     setWordWrap(gridWordWrapDefault);
@@ -1529,6 +1531,27 @@ export function SmartResultGrid({
         anchorRect: null,
       });
     }
+  };
+
+  const handleDuplicateRow = (origRowIdx: number): void => {
+    if (!isSingleTableQuery || !activeTarget) return;
+    const valuesByDbCol: Record<string, CellValue> = {};
+    enrichedColumns.forEach((col, cIdx) => {
+      const lin = editAnalysis.columns[cIdx];
+      if (
+        lin?.targetId !== activeTarget.id ||
+        !lin.dbColumnName ||
+        col.isAutoIncrement ||
+        col.isComputed
+      ) {
+        return;
+      }
+      valuesByDbCol[lin.dbColumnName] = getEffectiveCellValue(origRowIdx, cIdx).val;
+    });
+    const tempId = `rins-${Date.now()}-${stagedInserts.length + 1}`;
+    setStagedInserts((prev) => [{ tempId, valuesByDbCol }, ...prev]);
+    setSelectedDraftTempId(tempId);
+    scrollParentRef.current?.scrollTo({ top: 0 });
   };
 
   const handleToggleDeleteSelectedRow = (): void => {
@@ -2065,6 +2088,8 @@ export function SmartResultGrid({
             {(
               [
                 { id: 'grid', label: t.resultModeGrid },
+                { id: 'record', label: 'Record' },
+                { id: 'text', label: 'Text' },
                 { id: 'chart', label: t.resultModeChart },
                 { id: 'summary', label: t.resultModeSummary },
               ] as const
@@ -2656,7 +2681,29 @@ export function SmartResultGrid({
         </div>
       )}
 
-      {/* 2. Chart / Summary / Virtualized Grid Viewport */}
+      {/* 2. Chart / Summary / Record / Virtualized Grid Viewport */}
+      {!collapsed && viewMode === 'record' && (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <ResultRecordView
+            resultSet={exportSliceResultSet}
+            dialect={dialect}
+            language={language}
+            nullText={nullText}
+            initialRowIndex={focusCell?.displayRowIdx ?? 0}
+          />
+        </div>
+      )}
+
+      {!collapsed && viewMode === 'text' && (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <ResultTextView
+            resultSet={exportSliceResultSet}
+            language={language}
+            nullText={nullText}
+          />
+        </div>
+      )}
+
       {!collapsed && viewMode === 'chart' && (
         <div className="min-h-0 flex-1 overflow-auto">
           <ResultChartView resultSet={exportSliceResultSet} t={t} />
@@ -3393,6 +3440,8 @@ export function SmartResultGrid({
           columnName={enrichedColumns[cellCtxMenu.colIdx]?.name ?? ''}
           canEditCell={isCellEditable(cellCtxMenu.origRowIdx, cellCtxMenu.colIdx)}
           canSetNull={enrichedColumns[cellCtxMenu.colIdx]?.nullable !== false}
+          canDuplicateRow={isSingleTableQuery && Boolean(activeTarget)}
+          onDuplicateRow={() => handleDuplicateRow(cellCtxMenu.origRowIdx)}
           multiSameColCount={sameColEditableTargets.length}
           isPinned={pinnedSet.has(cellCtxMenu.colIdx)}
           hasActiveFilter={quickFilter.trim().length > 0}

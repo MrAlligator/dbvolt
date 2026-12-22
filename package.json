@@ -1,7 +1,7 @@
 {
   "name": "dbvolt",
   "productName": "DBVolt",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Lightweight native Windows SQL Studio for SQL Server, PostgreSQL, MySQL, and SQLite",
   "license": "MIT",
   "author": "DBVolt Contributors <noreply@users.noreply.github.com>",
