@@ -268,7 +268,10 @@ export class OdbcDriver implements DatabaseDriver {
 
         return { resultSets, messages, affectedRows, hasOpenTransaction: inTx };
       },
-      cancelCurrent: async () => {},
+      cancelCurrent: async () => {
+        // Missing from the package's type definitions
+        await (conn as (odbc.Connection & { cancel(): Promise<void> }) | null)?.cancel();
+      },
       hasOpenTransaction: () => inTx,
       rollbackAndClose: async () => {
         try {

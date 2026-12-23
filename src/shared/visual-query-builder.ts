@@ -1,4 +1,4 @@
-import { qualifyObject, quoteIdent } from './sql-mutations';
+import { buildLimitClause, qualifyObject, quoteIdent } from './sql-mutations';
 import type { DatabaseSchemaBundle, DbDialect } from './types';
 
 export type VisualJoinType = 'INNER' | 'LEFT' | 'RIGHT';
@@ -277,10 +277,6 @@ function buildWhereParts(
 /** UPDATE ... FROM lists joined tables in WHERE, so every join there behaves as INNER. */
 function usesUpdateFromSyntax(dialect: DbDialect): boolean {
   return dialect !== 'mysql' && dialect !== 'mssql';
-}
-
-function buildLimitClause(dialect: DbDialect, limit: number): string {
-  return dialect === 'oracle' ? `FETCH FIRST ${limit} ROWS ONLY` : `LIMIT ${limit}`;
 }
 
 /** Generates a read-only SELECT preview (Old vs New) for a Visual UPDATE spec. */

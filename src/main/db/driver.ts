@@ -35,6 +35,19 @@ export interface TabSession {
   rollbackAndClose(): Promise<void>;
 }
 
+export interface ObjectFilterArgs {
+  database: string;
+  schema: string;
+  table: string;
+  whereClause?: string;
+}
+
+export interface ObjectPageArgs extends ObjectFilterArgs {
+  page: number;
+  pageSize: number;
+  orderByClause?: string;
+}
+
 export interface DatabaseDriver {
   readonly dialect: DbDialect;
   testConnection(): Promise<{ ok: true; serverVersion: string }>;
@@ -57,6 +70,14 @@ export interface DatabaseDriver {
     value: CellValue
   ): Promise<BatchResultSet>;
   createTabSession(database?: string): Promise<TabSession>;
+  /** The explorer grid uses these only for MongoDB, which has no SQL. */
+  fetchObjectData?(args: ObjectPageArgs): Promise<BatchResultSet>;
+  countObjectRows?(args: ObjectFilterArgs): Promise<number>;
+  /** Used for ClickHouse, which has no transactions to run the statements in. */
+  applyTableMutations?(args: {
+    database: string;
+    statements: string[];
+  }): Promise<{ affectedRows: number }>;
   closePool(): Promise<void>;
 }
 

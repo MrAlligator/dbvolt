@@ -36,7 +36,7 @@ import {
   getSystemInfoItemsForDialect,
   type DiagnosticKind,
 } from '../../../shared/db-diagnostics';
-import { qualifyObject } from '../../../shared/sql-mutations';
+import { buildSelectRowsQuery, qualifyObject } from '../../../shared/sql-mutations';
 import type {
   ColumnMeta,
   ConnectionEnvironment,
@@ -1918,9 +1918,7 @@ export function ObjectExplorer(): React.JSX.Element {
                       });
                       const fullSelectSql =
                         obj.kind === 'table' || obj.kind === 'view'
-                          ? conn.dialect === 'mssql'
-                            ? `SELECT TOP (100) * FROM ${dragSql};`
-                            : `SELECT * FROM ${dragSql} LIMIT 100;`
+                          ? buildSelectRowsQuery(conn.dialect, schemaName, obj.name, 100)
                           : dragSql;
 
                       const dropKind =
@@ -3607,9 +3605,7 @@ export function ObjectExplorer(): React.JSX.Element {
                       sql: hit.dragSql,
                       fullQuerySql:
                         !hit.columnName && (hit.objectKind === 'table' || hit.objectKind === 'view')
-                          ? hit.dialect === 'mssql'
-                            ? `SELECT TOP (100) * FROM ${qualifyObject(hit.dialect, hit.schema, hit.objectName)};`
-                            : `SELECT * FROM ${qualifyObject(hit.dialect, hit.schema, hit.objectName)} LIMIT 100;`
+                          ? buildSelectRowsQuery(hit.dialect, hit.schema, hit.objectName, 100)
                           : hit.dragSql,
                     })
                   }

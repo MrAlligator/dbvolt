@@ -63,7 +63,7 @@ import {
   buildNewLinkedServerTemplateSql,
   LINKED_DEFAULT_CATALOG_SENTINEL,
 } from '../../../shared/linked-servers';
-import { qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
+import { buildLimitClause, qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
 import type {
   ColumnMeta,
   ConnectionEnvironment,
@@ -2128,9 +2128,11 @@ export function buildExplorerMenuEntries(
             connectionId: c.id,
             database: db,
             sql:
-              c.dialect === 'mssql'
+              c.dialect === 'mongodb'
+                ? `db.${table}.find({ "${column.name}": { "$ne": null } })`
+                : c.dialect === 'mssql'
                 ? `SELECT TOP (100) *\nFROM ${tblQual}\nWHERE ${colQual} IS NOT NULL;`
-                : `SELECT *\nFROM ${tblQual}\nWHERE ${colQual} IS NOT NULL\nLIMIT 100;`,
+                : `SELECT *\nFROM ${tblQual}\nWHERE ${colQual} IS NOT NULL\n${buildLimitClause(c.dialect, 100)};`,
           }),
       },
       {

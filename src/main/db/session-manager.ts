@@ -92,15 +92,33 @@ function extractSimpleFromTable(
   };
 }
 
+const DEAD_LINK_CLOSE_MS = 3000;
+
+/** Closing over a dead link can wait forever for a reply; give up after a moment. */
+async function settleQuickly(work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    work.catch(() => undefined),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, DEAD_LINK_CLOSE_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 export class SessionManager {
   private readonly metadataDrivers = new Map<string, DatabaseDriver>();
   private readonly tabSessions = new Map<string, PinnedTabEntry>();
   private readonly sshTunnels = new Map<string, ActiveSshTunnel>();
+  private readonly openingDrivers = new Map<string, Promise<DatabaseDriver>>();
+  /** Tabs whose open transaction was lost with the SSH tunnel and that must be told so. */
+  private readonly tabsWithLostTransaction = new Set<string>();
   private readonly driverFactory: (profile: ConnectionProfile, password?: string) => DatabaseDriver;
 
   constructor(
     private readonly store: ConfigStore,
-    driverFactory?: (profile: ConnectionProfile, password?: string) => DatabaseDriver
+    driverFactory?: (profile: ConnectionProfile, password?: string) => DatabaseDriver,
+    private readonly openTunnel: typeof openSshTunnel = openSshTunnel
   ) {
     this.driverFactory = driverFactory ?? defaultDriverFactory;
   }
@@ -139,7 +157,7 @@ export class SessionManager {
     let tunnel: ActiveSshTunnel | null = null;
     let effectiveProfile = tempProfile;
     if (tempProfile.sshEnabled && tempProfile.dialect !== 'sqlite') {
-      tunnel = await openSshTunnel(tempProfile);
+      tunnel = await this.openTunnel(tempProfile);
       effectiveProfile = { ...tempProfile, host: '127.0.0.1', port: tunnel.localPort };
     }
 
@@ -154,17 +172,53 @@ export class SessionManager {
     }
   }
 
+  /** Returns the shared driver, reconnecting first if its SSH tunnel has died. */
   async getMetadataDriver(connectionId: string): Promise<DatabaseDriver> {
+    const opening = this.openingDrivers.get(connectionId);
+    if (opening) return opening;
+
+    const tunnel = this.sshTunnels.get(connectionId);
+    const tunnelDied = tunnel !== undefined && !tunnel.isAlive();
     const existing = this.metadataDrivers.get(connectionId);
-    if (existing) {
+    if (existing && !tunnelDied) {
       return existing;
     }
+
+    const work = (async () => {
+      if (tunnelDied) await this.dropDeadConnection(connectionId);
+      return this.openMetadataDriver(connectionId);
+    })();
+    this.openingDrivers.set(connectionId, work);
+    try {
+      return await work;
+    } finally {
+      this.openingDrivers.delete(connectionId);
+    }
+  }
+
+  private async dropDeadConnection(connectionId: string): Promise<void> {
+    const driver = this.metadataDrivers.get(connectionId);
+    this.metadataDrivers.delete(connectionId);
+    this.sshTunnels.delete(connectionId);
+
+    const closing: Promise<void>[] = [];
+    for (const [tabId, entry] of [...this.tabSessions]) {
+      if (entry.connectionId !== connectionId) continue;
+      if (entry.session.hasOpenTransaction()) this.tabsWithLostTransaction.add(tabId);
+      this.tabSessions.delete(tabId);
+      closing.push(settleQuickly(entry.session.rollbackAndClose()));
+    }
+    await Promise.all(closing);
+    if (driver) await settleQuickly(driver.closePool());
+  }
+
+  private async openMetadataDriver(connectionId: string): Promise<DatabaseDriver> {
     const { profile, password } = this.store.getConnectionWithSecret(connectionId);
     let effectiveProfile = profile;
     if (profile.sshEnabled && profile.dialect !== 'sqlite') {
       let tunnel = this.sshTunnels.get(connectionId);
       if (!tunnel) {
-        tunnel = await openSshTunnel(profile);
+        tunnel = await this.openTunnel(profile);
         this.sshTunnels.set(connectionId, tunnel);
       }
       effectiveProfile = { ...profile, host: '127.0.0.1', port: tunnel.localPort };
@@ -181,6 +235,12 @@ export class SessionManager {
   ): Promise<{ entry: PinnedTabEntry; profile: ConnectionProfile; metaDriver: DatabaseDriver }> {
     const { profile } = this.store.getConnectionWithSecret(connectionId);
     const metaDriver = await this.getMetadataDriver(connectionId);
+    // Running the statement on the new session would commit it outside the lost transaction
+    if (this.tabsWithLostTransaction.delete(tabId)) {
+      throw new Error(
+        'The SSH tunnel was disconnected, so the open transaction was lost and its changes were rolled back. The connection is back. Nothing was run; start the transaction again.'
+      );
+    }
     const targetDb =
       requestedDb !== undefined
         ? requestedDb
@@ -400,6 +460,7 @@ export class SessionManager {
   }
 
   async closeTabSession(tabId: string): Promise<void> {
+    this.tabsWithLostTransaction.delete(tabId);
     const entry = this.tabSessions.get(tabId);
     if (!entry) return;
     this.tabSessions.delete(tabId);

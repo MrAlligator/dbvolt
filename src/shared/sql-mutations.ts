@@ -170,6 +170,25 @@ export function qualifyObject(dialect: DbDialect, schema: string, name: string):
   return `${quoteIdent(dialect, schema)}.${quoteIdent(dialect, name)}`;
 }
 
+export function buildLimitClause(dialect: DbDialect, limit: number): string {
+  return dialect === 'oracle' ? `FETCH FIRST ${limit} ROWS ONLY` : `LIMIT ${limit}`;
+}
+
+/** Ready-to-run query for a table's rows, or its first `limit` rows, in the engine's own syntax. */
+export function buildSelectRowsQuery(
+  dialect: DbDialect,
+  schema: string,
+  name: string,
+  limit?: number,
+  columnList = '*'
+): string {
+  if (dialect === 'mongodb') return `db.${name}.find({})`;
+  const qualified = qualifyObject(dialect, schema, name);
+  if (limit === undefined) return `SELECT ${columnList} FROM ${qualified};`;
+  if (dialect === 'mssql') return `SELECT TOP (${limit}) ${columnList} FROM ${qualified};`;
+  return `SELECT ${columnList} FROM ${qualified} ${buildLimitClause(dialect, limit)};`;
+}
+
 function stripLeadingKeyword(clause: string, kw: 'WHERE' | 'ORDER BY'): string {
   const trimmed = clause.trim().replace(/;+\s*$/, '');
   if (!trimmed) return '';
@@ -205,6 +224,9 @@ export function buildObjectDataQuery(args: {
   }
 
   const orderPart = orderClean ? ` ORDER BY ${orderClean}` : '';
+  if (dialect === 'oracle') {
+    return `SELECT * FROM ${qualified}${wherePart}${orderPart} OFFSET ${offset} ROWS FETCH NEXT ${pageSize} ROWS ONLY;`;
+  }
   const offsetPart = offset > 0 ? ` OFFSET ${offset}` : '';
   return `SELECT * FROM ${qualified}${wherePart}${orderPart} LIMIT ${pageSize}${offsetPart};`;
 }
@@ -356,7 +378,11 @@ export function buildDataMutationStatements(args: {
 
   for (const del of deletes) {
     const whereSql = buildKeyWhereClause(dialect, keyCols, del.keyValues, colTypeMap);
-    statements.push(`DELETE FROM ${qualified} WHERE ${whereSql};`);
+    statements.push(
+      dialect === 'clickhouse'
+        ? `ALTER TABLE ${qualified} DELETE WHERE ${whereSql};`
+        : `DELETE FROM ${qualified} WHERE ${whereSql};`
+    );
   }
 
   for (const upd of updates) {
@@ -373,7 +399,11 @@ export function buildDataMutationStatements(args: {
       })
       .join(', ');
     const whereSql = buildKeyWhereClause(dialect, keyCols, upd.keyValues, colTypeMap);
-    statements.push(`UPDATE ${qualified} SET ${setSql} WHERE ${whereSql};`);
+    statements.push(
+      dialect === 'clickhouse'
+        ? `ALTER TABLE ${qualified} UPDATE ${setSql} WHERE ${whereSql};`
+        : `UPDATE ${qualified} SET ${setSql} WHERE ${whereSql};`
+    );
   }
 
   for (const ins of inserts) {
@@ -386,6 +416,10 @@ export function buildDataMutationStatements(args: {
     if (definedCols.length === 0) {
       if (dialect === 'mysql') {
         statements.push(`INSERT INTO ${qualified} () VALUES ();`);
+      } else if (dialect === 'clickhouse' && columns.length > 0) {
+        statements.push(
+          `INSERT INTO ${qualified} (${quoteIdent(dialect, columns[0].name)}) VALUES (DEFAULT);`
+        );
       } else {
         statements.push(`INSERT INTO ${qualified} DEFAULT VALUES;`);
       }

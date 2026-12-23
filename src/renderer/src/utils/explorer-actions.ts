@@ -1,4 +1,10 @@
-import { formatSqlLiteral, qualifyObject, quoteIdent } from '../../../shared/sql-mutations';
+import {
+  buildLimitClause,
+  buildSelectRowsQuery,
+  formatSqlLiteral,
+  qualifyObject,
+  quoteIdent,
+} from '../../../shared/sql-mutations';
 import type { CellValue, ColumnMeta, DbDialect } from '../../../shared/types';
 
 export type CodeModelTarget = 'typescript' | 'csharp' | 'php' | 'go';
@@ -171,11 +177,15 @@ export function buildTableCrudScript(
       ? columns.map((c) => quoteIdent(dialect, c.name)).join(', ')
       : '*';
 
+  if (dialect === 'mongodb' && (mode === 'SELECT_TOP' || mode === 'SELECT_ALL')) {
+    return buildSelectRowsQuery(dialect, schema, table);
+  }
+
   if (mode === 'SELECT_TOP') {
     if (dialect === 'mssql') {
       return `SELECT TOP (1000) ${colList}\nFROM ${qualified};`;
     }
-    return `SELECT ${colList}\nFROM ${qualified}\nLIMIT 1000;`;
+    return `SELECT ${colList}\nFROM ${qualified}\n${buildLimitClause(dialect, 1000)};`;
   }
 
   if (mode === 'SELECT_ALL') {

@@ -281,6 +281,20 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         metaByLower.set(mc.name.toLowerCase(), mc);
       }
 
+      if (driver.dialect === 'mongodb' && driver.fetchObjectData) {
+        const data = await driver.fetchObjectData(req);
+        return {
+          sql: `db.${req.table}.find(${req.whereClause?.trim() || '{}'})`,
+          columns: (data.columns.length > 0 ? data.columns : metaCols).map((c) => ({
+            ...c,
+            ...metaByLower.get(c.name.toLowerCase()),
+            name: c.name,
+          })),
+          rows: data.rows,
+          elapsedMs: data.elapsedMs,
+        };
+      }
+
       const sql = buildObjectDataQuery({
         dialect: driver.dialect,
         schema: req.schema,
@@ -328,6 +342,9 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
     IPC_CHANNELS.EXPLORER_COUNT_OBJECT_ROWS,
     async (_evt, req: ObjectRowCountRequest): Promise<number> => {
       const driver = await deps.sessions.getMetadataDriver(req.connectionId);
+      if (driver.dialect === 'mongodb' && driver.countObjectRows) {
+        return driver.countObjectRows(req);
+      }
       const sql = buildObjectCountQuery({
         dialect: driver.dialect,
         schema: req.schema,
@@ -367,6 +384,17 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
       }
 
       const driver = await deps.sessions.getMetadataDriver(req.connectionId);
+      if (driver.dialect === 'mongodb') {
+        throw new Error('Editing MongoDB documents in the grid is not supported yet.');
+      }
+      if (driver.dialect === 'clickhouse' && driver.applyTableMutations) {
+        const applyStarted = performance.now();
+        const { affectedRows } = await driver.applyTableMutations(req);
+        return {
+          affectedRows,
+          elapsedMs: Math.round((performance.now() - applyStarted) * 10) / 10,
+        };
+      }
       const session = await driver.createTabSession(req.database);
       const useTx = req.transactional !== false;
       const beginSql =
@@ -378,7 +406,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
       const started = performance.now();
 
       try {
-        if (useTx) {
+        // Oracle starts a transaction by itself; BEGIN there opens a PL/SQL block
+        if (useTx && driver.dialect !== 'oracle') {
           const beginOut = await session.executeBatch(beginSql, {
             rowLimit: null,
             startLine: 1,

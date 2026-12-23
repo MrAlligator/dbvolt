@@ -4,6 +4,8 @@ import type { ConnectionProfile } from '../../shared/types';
 
 export interface ActiveSshTunnel {
   localPort: number;
+  /** False once the ssh process has ended, for example after the network dropped. */
+  isAlive(): boolean;
   close(): Promise<void>;
 }
 
@@ -30,6 +32,11 @@ export function buildSshCommandArgs(opts: {
     'StrictHostKeyChecking=accept-new',
     '-o',
     'ConnectTimeout=12',
+    // Without these ssh can hang on a dead link for hours instead of exiting
+    '-o',
+    'ServerAliveInterval=15',
+    '-o',
+    'ServerAliveCountMax=3',
   ];
   if (opts.sshKeyPath?.trim()) {
     args.push('-i', opts.sshKeyPath.trim());
@@ -124,6 +131,12 @@ function getDefaultPort(dialect: ConnectionProfile['dialect']): number {
       return 5432;
     case 'mysql':
       return 3306;
+    case 'oracle':
+      return 1521;
+    case 'clickhouse':
+      return 8123;
+    case 'mongodb':
+      return 27017;
     default:
       return 0;
   }
@@ -163,10 +176,14 @@ export async function openSshTunnel(profile: ConnectionProfile): Promise<ActiveS
 
   await waitForLocalPort(localPort, proc, stderrChunks);
 
+  const isAlive = (): boolean =>
+    proc.exitCode === null && proc.signalCode === null && !proc.killed;
+
   return {
     localPort,
+    isAlive,
     async close(): Promise<void> {
-      if (proc.exitCode !== null || proc.killed) return;
+      if (!isAlive()) return;
       proc.kill();
     },
   };

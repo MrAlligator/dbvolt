@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   BatchResultSet,
   CellValue,
@@ -17,11 +18,18 @@ import {
   type TabSession,
 } from './driver';
 
+interface ClickHouseRequest {
+  query: string;
+  query_id?: string;
+  abort_signal?: AbortSignal;
+  clickhouse_settings?: Record<string, string | number>;
+}
+
 interface ClickHouseClientLike {
-  query(args: { query: string; format?: string }): Promise<{
+  query(args: ClickHouseRequest & { format?: string }): Promise<{
     json<T = unknown>(): Promise<T>;
   }>;
-  command(args: { query: string }): Promise<unknown>;
+  command(args: ClickHouseRequest): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -30,9 +38,28 @@ interface ClickHouseJsonCompact {
   data?: unknown[][];
 }
 
+/** Splits a generated ALTER TABLE ... UPDATE/DELETE into its table and WHERE condition. */
+export function parseClickHouseRowMutation(
+  sql: string
+): { table: string; where: string } | null {
+  const ident = '"(?:[^"]|"")+"';
+  const head = new RegExp(`^ALTER TABLE (${ident}(?:\\.${ident})?) (?:UPDATE|DELETE) `).exec(sql);
+  if (!head) return null;
+  // Skips quoted text, so a value containing the word WHERE is not mistaken for the clause
+  const tokens = /'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|\bWHERE /g;
+  tokens.lastIndex = head[0].length;
+  for (let m = tokens.exec(sql); m; m = tokens.exec(sql)) {
+    if (m[0] === 'WHERE ') {
+      return { table: head[1], where: sql.slice(tokens.lastIndex).replace(/;\s*$/, '') };
+    }
+  }
+  return null;
+}
+
 export class ClickHouseDriver implements DatabaseDriver {
   public readonly dialect = 'clickhouse' as const;
-  private client: ClickHouseClientLike | null = null;
+  /** The database is fixed per client, so each one needs its own. */
+  private readonly clients = new Map<string, ClickHouseClientLike>();
 
   constructor(
     private readonly profile: ConnectionProfile,
@@ -40,7 +67,9 @@ export class ClickHouseDriver implements DatabaseDriver {
   ) {}
 
   private getClient(databaseOverride?: string): ClickHouseClientLike {
-    if (!this.client) {
+    const database = databaseOverride || this.profile.database || 'default';
+    let client = this.clients.get(database);
+    if (!client) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { createClient } = require('@clickhouse/client') as {
         createClient(cfg: Record<string, unknown>): ClickHouseClientLike;
@@ -48,14 +77,15 @@ export class ClickHouseDriver implements DatabaseDriver {
       const protocol = this.profile.ssl ? 'https' : 'http';
       const host = this.profile.host || '127.0.0.1';
       const port = this.profile.port || 8123;
-      this.client = createClient({
+      client = createClient({
         url: `${protocol}://${host}:${port}`,
         username: this.profile.username || 'default',
         password: this.password || '',
-        database: databaseOverride || this.profile.database || 'default',
+        database,
       });
+      this.clients.set(database, client);
     }
-    return this.client;
+    return client;
   }
 
   async testConnection(): Promise<{ ok: true; serverVersion: string }> {
@@ -157,10 +187,44 @@ export class ClickHouseDriver implements DatabaseDriver {
   }
 
   async applyTableMutations(args: { database: string; statements: string[] }): Promise<{ affectedRows: number }> {
+    const client = this.getClient(args.database);
+    // Primary keys are not unique in ClickHouse and nothing can be rolled back, so check that
+    // every edit hits exactly one row before changing anything.
     for (const stmt of args.statements) {
-      await this.getClient(args.database).command({ query: stmt });
+      const target = parseClickHouseRowMutation(stmt);
+      if (!target) continue;
+      const res = await client.query({
+        query: `SELECT count() FROM ${target.table} WHERE ${target.where}`,
+        format: 'JSONCompact',
+      });
+      const json = (await res.json()) as ClickHouseJsonCompact;
+      const matches = Number(json.data?.[0]?.[0] ?? 0);
+      if (matches === 1) continue;
+      throw new Error(
+        matches === 0
+          ? 'Nothing was saved: a row you edited no longer exists. Reload the table and try again.'
+          : `Nothing was saved: this edit would change ${matches} rows, because primary keys are not unique in ClickHouse. Use an ALTER TABLE ... UPDATE statement with a more specific filter instead.`
+      );
     }
-    return { affectedRows: args.statements.length };
+
+    let done = 0;
+    for (const stmt of args.statements) {
+      try {
+        await client.command({
+          query: stmt.replace(/;\s*$/, ''),
+          // Wait for the change, otherwise reloading the grid still shows the old values
+          clickhouse_settings: { mutations_sync: '1' },
+        });
+      } catch (err) {
+        if (done === 0) throw err;
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `${done} of ${args.statements.length} changes were saved before this error: ${reason}`
+        );
+      }
+      done++;
+    }
+    return { affectedRows: done };
   }
 
   async peekRowByColumn(
@@ -192,6 +256,7 @@ export class ClickHouseDriver implements DatabaseDriver {
   async createTabSession(database?: string): Promise<TabSession> {
     const dbName = database || this.profile.database || 'default';
     const client = this.getClient(dbName);
+    let running: { id: string; abort: AbortController } | null = null;
     return {
       async executeBatch(
         sql: string,
@@ -206,9 +271,16 @@ export class ClickHouseDriver implements DatabaseDriver {
           const clean = b.text.replace(/;+\s*$/, '').trim();
           if (!clean) continue;
           const started = performance.now();
+          const current = { id: randomUUID(), abort: new AbortController() };
+          const request = {
+            query: clean,
+            query_id: current.id,
+            abort_signal: current.abort.signal,
+          };
+          running = current;
           try {
             if (/^\s*(?:SELECT|SHOW|DESCRIBE|EXPLAIN|WITH)\b/i.test(clean)) {
-              const res = await client.query({ query: clean, format: 'JSONCompact' });
+              const res = await client.query({ ...request, format: 'JSONCompact' });
               const json = (await res.json()) as ClickHouseJsonCompact;
               const rows = json.data ?? [];
               const truncated = cap !== null && rows.length > cap;
@@ -221,7 +293,7 @@ export class ClickHouseDriver implements DatabaseDriver {
                 elapsedMs: Math.round(performance.now() - started),
               });
             } else {
-              await client.command({ query: clean });
+              await client.command(request);
             }
           } catch (err) {
             messages.push({
@@ -230,20 +302,30 @@ export class ClickHouseDriver implements DatabaseDriver {
               line: b.startLine,
               timestamp: new Date().toISOString(),
             });
+            if (current.abort.signal.aborted) break;
+          } finally {
+            running = null;
           }
         }
         return { resultSets, messages, affectedRows: 0, hasOpenTransaction: false, activeDatabase: dbName };
       },
-      async cancelCurrent(): Promise<void> {},
+      async cancelCurrent(): Promise<void> {
+        const target = running;
+        if (!target) return;
+        target.abort.abort();
+        // Dropping the request alone can leave the query running on the server
+        await client
+          .command({ query: `KILL QUERY WHERE query_id = '${target.id}' ASYNC` })
+          .catch(() => undefined);
+      },
       hasOpenTransaction: () => false,
       async rollbackAndClose(): Promise<void> {},
     };
   }
 
   async closePool(): Promise<void> {
-    if (this.client) {
-      await this.client.close().catch(() => undefined);
-      this.client = null;
-    }
+    const open = [...this.clients.values()];
+    this.clients.clear();
+    await Promise.all(open.map((client) => client.close().catch(() => undefined)));
   }
 }

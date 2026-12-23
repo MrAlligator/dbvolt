@@ -102,6 +102,13 @@ export interface NativeBackupPlan {
   commandPreview: string;
 }
 
+/** Engines that have a native backup plan below; the others only support the SQL dump. */
+export function supportsNativeBackup(dialect: DbDialect): boolean {
+  return (
+    dialect === 'mssql' || dialect === 'postgres' || dialect === 'mysql' || dialect === 'sqlite'
+  );
+}
+
 export function defaultNativeBackupExtension(
   dialect: DbDialect,
   format: NativeBackupFormat = 'custom'
@@ -153,6 +160,10 @@ export function buildNativeBackupPlan(opts: {
     compression = true,
     customCliPath,
   } = opts;
+
+  if (!supportsNativeBackup(profile.dialect)) {
+    throw new Error(`Native backup is not available for ${profile.dialect}.`);
+  }
 
   const trimmedOut = outputPath.trim();
   const trimmedDb = database.trim() || profile.database;

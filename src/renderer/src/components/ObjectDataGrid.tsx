@@ -46,6 +46,7 @@ import {
 } from '../../../shared/row-limit';
 import {
   buildDataMutationStatements,
+  buildSelectRowsQuery,
   quoteIdent,
 } from '../../../shared/sql-mutations';
 import type {
@@ -2451,7 +2452,7 @@ export function ObjectDataGrid({
               type="button"
               role="menuitem"
               onClick={() => {
-                const sql = `SELECT * FROM ${quoteIdent(connection.dialect, target.schema)}.${quoteIdent(connection.dialect, target.name)};`;
+                const sql = buildSelectRowsQuery(connection.dialect, target.schema, target.name);
                 void navigator.clipboard.writeText(sql).catch(() => undefined);
                 setEmptyCtxMenu(null);
               }}
@@ -2465,7 +2466,7 @@ export function ObjectDataGrid({
               type="button"
               role="menuitem"
               onClick={() => {
-                const sql = `SELECT * FROM ${quoteIdent(connection.dialect, target.schema)}.${quoteIdent(connection.dialect, target.name)};`;
+                const sql = buildSelectRowsQuery(connection.dialect, target.schema, target.name);
                 openNewTab({
                   title: `${target.name}.sql`,
                   connectionId: connection.id,

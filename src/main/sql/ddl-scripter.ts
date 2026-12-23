@@ -42,6 +42,10 @@ export function buildTableScript(
       ? columns.map((col) => quoteIdentifier(dialect, col.name)).join(', ')
       : '*';
 
+  if (dialect === 'mongodb' && (kind === 'SELECT_TOP_1000' || kind === 'SELECT')) {
+    return `db.${table}.find({})`;
+  }
+
   switch (kind) {
     case 'SELECT_TOP_1000': {
       if (dialect === 'mssql') {

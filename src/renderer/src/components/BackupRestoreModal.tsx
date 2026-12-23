@@ -18,6 +18,7 @@ import {
   buildTableDumpSql,
   defaultNativeBackupExtension,
   splitRestoreSqlBatches,
+  supportsNativeBackup,
   type NativeBackupFormat,
 } from '../../../shared/db-backup';
 import type { CellValue } from '../../../shared/types';
@@ -38,7 +39,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const language = useWorkspaceStore((s) => s.language);
 
-  const [mode, setMode] = useState<'backup' | 'restore' | 'native'>('backup');
+  const [selectedMode, setMode] = useState<'backup' | 'restore' | 'native'>('backup');
   const {
     connId,
     setConnId,
@@ -76,6 +77,8 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   const [nativeLogs, setNativeLogs] = useState<string[]>([]);
 
   const [running, setRunning] = useState(false);
+  const nativeSupported = !conn || supportsNativeBackup(conn.dialect);
+  const mode = selectedMode === 'native' && !nativeSupported ? 'backup' : selectedMode;
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -277,7 +280,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   };
 
   const nativePreview = useMemo(() => {
-    if (!conn || !effectiveDb) return '';
+    if (!conn || !effectiveDb || !supportsNativeBackup(conn.dialect)) return '';
     const ext = defaultNativeBackupExtension(conn.dialect, nativeFormat);
     const sampleOut =
       nativeOutputPath.trim() ||
@@ -393,11 +396,19 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                 <button
                   key={mId}
                   type="button"
+                  disabled={mId === 'native' && !nativeSupported}
+                  title={
+                    mId === 'native' && !nativeSupported
+                      ? language === 'id'
+                        ? 'Hanya untuk SQL Server, PostgreSQL, MySQL, dan SQLite. Pakai Backup / Dump.'
+                        : 'Only for SQL Server, PostgreSQL, MySQL and SQLite. Use Backup / Dump instead.'
+                      : undefined
+                  }
                   onClick={() => {
                     setMode(mId);
                     setStatus(null);
                   }}
-                  className="rounded-md px-2.5 py-1 font-medium"
+                  className="rounded-md px-2.5 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: mode === mId ? 'var(--accent-soft)' : 'transparent',
                     color: mode === mId ? 'var(--accent-text)' : 'var(--text-muted)',
