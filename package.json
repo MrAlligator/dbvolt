@@ -38,7 +38,7 @@
     "electron-updater": "^6.8.11",
     "lucide-react": "^0.511.0",
     "mongodb": "^7.10.0",
-    "mssql": "^11.0.1",
+    "mssql": "^12.8.9",
     "mysql2": "^3.14.0",
     "odbc": "^2.6.0",
     "oracledb": "^26.1.0",
@@ -48,17 +48,17 @@
     "zustand": "^5.0.3"
   },
   "optionalDependencies": {
-    "msnodesqlv8": "^4.5.0"
+    "msnodesqlv8": "^6.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
-    "@types/mssql": "^9.1.7",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^22.15.0",
     "@types/pg": "^8.11.14",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
-    "electron": "^35.2.0",
+    "electron": "^43.10.1",
     "electron-builder": "^26.0.12",
     "electron-vite": "^3.1.0",
     "tailwindcss": "^4.1.4",

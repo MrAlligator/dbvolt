@@ -23,6 +23,9 @@ extraResources:
     to: icon.ico
   - from: resources/icon.png
     to: icon.png
+# The native modules use Node-API, so the installed 64-bit files work as they are. CI turns this
+# on, because its 32-bit Windows and Intel Mac builds need modules for another architecture.
+npmRebuild: false
 asarUnpack:
   - "**/*.node"
   - "**/sqlite-worker.js"

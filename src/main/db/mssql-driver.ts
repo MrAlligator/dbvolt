@@ -127,14 +127,17 @@ export class MssqlDriver implements DatabaseDriver {
     private readonly deps: MssqlDriverDeps = {}
   ) {}
 
+  private trustsAnyCertificate(): boolean {
+    const { sslRejectUnauthorized, sslCaCert } = this.profile;
+    return sslRejectUnauthorized === false || (sslRejectUnauthorized === undefined && !sslCaCert);
+  }
+
   private buildSqlPoolConfig(databaseOverride?: string, singleSession = false): Record<string, unknown> {
     const { server, instanceName } = normalizeMssqlHost(this.profile.host);
     const dbName = databaseOverride || this.profile.database || 'master';
     const options: Record<string, unknown> = {
       encrypt: Boolean(this.profile.ssl),
-      trustServerCertificate:
-        this.profile.sslRejectUnauthorized === false ||
-        (this.profile.sslRejectUnauthorized === undefined && !this.profile.sslCaCert),
+      trustServerCertificate: this.trustsAnyCertificate(),
       ...(this.profile.sslCaCert ? { cryptoCredentialsDetails: { ca: this.profile.sslCaCert } } : {}),
       enableArithAbort: true,
     };
@@ -179,7 +182,8 @@ export class MssqlDriver implements DatabaseDriver {
         : host;
     const dbName = databaseOverride || this.profile.database || 'master';
     const encryptFlag = this.profile.ssl ? 'Yes' : 'Optional';
-    return `Driver={${driverName}};Server=${serverPart};Database=${dbName};Trusted_Connection=Yes;TrustServerCertificate=Yes;Encrypt=${encryptFlag};`;
+    const trustFlag = !this.profile.ssl || this.trustsAnyCertificate() ? 'Yes' : 'No';
+    return `Driver={${driverName}};Server=${serverPart};Database=${dbName};Trusted_Connection=Yes;TrustServerCertificate=${trustFlag};Encrypt=${encryptFlag};`;
   }
 
   private async openPool(databaseOverride?: string, singleSession = false): Promise<MssqlPoolLike> {
@@ -209,7 +213,7 @@ export class MssqlDriver implements DatabaseDriver {
         } catch (err) {
           lastErr = err;
           const msg = err instanceof Error ? err.message : String(err);
-          if (!/Data source name not found|IM002|driver/i.test(msg)) {
+          if (!/Data source name not found|IM00[23]|driver could not be loaded/i.test(msg)) {
             throw err;
           }
         }
