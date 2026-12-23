@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   BookText,
+  CircleHelp,
   Command,
   FilePlus2,
   FileSearch,
@@ -143,6 +144,15 @@ export function CommandPaletteModal(): React.JSX.Element | null {
         category: 'Tool',
         icon: <Settings className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />,
         run: () => setSettingsOpen(true),
+      },
+      {
+        id: 'cmd-guide',
+        title: language === 'id' ? 'Panduan Pengguna' : 'User Guide',
+        subtitle: language === 'id' ? 'Buka panduan di browser' : 'Open the guide in your browser',
+        category: 'Tool',
+        icon: <CircleHelp className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />,
+        // The main process opens external links in the default browser
+        run: () => void window.open('https://mralligator.github.io/dbvolt/guide.html'),
       },
     ];
 

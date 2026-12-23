@@ -48,6 +48,7 @@ export const IPC_CHANNELS = {
   WINDOW_IS_MAXIMIZED: 'window:isMaximized',
   WINDOW_CLOSE: 'window:close',
   WINDOW_RESTART: 'window:restart',
+  WINDOW_CONFIRM: 'window:confirm',
 
   UPDATER_CHECK: 'updater:check',
   UPDATER_DOWNLOAD: 'updater:download',

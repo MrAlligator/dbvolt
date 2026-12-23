@@ -28,6 +28,9 @@ import {
 } from '../utils/object-data-client';
 import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
 
+const ALL_ROWS = 0;
+const UNLIMITED_PAGE_SIZE = 2_000_000_000;
+
 export function BackupRestoreModal(): React.JSX.Element | null {
   const modal = useWorkspaceStore((s) => s.backupRestoreModal);
   const closeModal = useWorkspaceStore((s) => s.closeBackupRestoreModal);
@@ -56,7 +59,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
   const [includeSchema, setIncludeSchema] = useState(true);
   const [includeData, setIncludeData] = useState(true);
   const [dropIfExists, setDropIfExists] = useState(false);
-  const [rowLimitPerTable, setRowLimitPerTable] = useState(500);
+  const [rowLimitPerTable, setRowLimitPerTable] = useState(ALL_ROWS);
   const [dumpOutput, setDumpOutput] = useState('');
   const [progressText, setProgressText] = useState<string | null>(null);
 
@@ -129,6 +132,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
         }),
       ];
 
+      const truncatedTables: string[] = [];
       for (let i = 0; i < targetList.length; i++) {
         const tbl = targetList[i];
         setProgressText(
@@ -142,9 +146,19 @@ export function BackupRestoreModal(): React.JSX.Element | null {
             schema: tbl.schema,
             table: tbl.name,
             page: 1,
-            pageSize: rowLimitPerTable,
+            // One extra row tells us whether the limit cut the table short
+            pageSize:
+              rowLimitPerTable === ALL_ROWS ? UNLIMITED_PAGE_SIZE : rowLimitPerTable + 1,
+            binaryMode: 'hex',
           });
           rows = data.rows;
+          if (rowLimitPerTable !== ALL_ROWS && rows.length > rowLimitPerTable) {
+            rows = rows.slice(0, rowLimitPerTable);
+            truncatedTables.push(`${tbl.schema}.${tbl.name}`);
+            chunks.push(
+              `-- WARNING: ${tbl.schema}.${tbl.name} has more rows; only the first ${rowLimitPerTable} are included.`
+            );
+          }
         }
         chunks.push(
           buildTableDumpSql({
@@ -162,6 +176,17 @@ export function BackupRestoreModal(): React.JSX.Element | null {
       const combined = chunks.join('\n\n');
       setDumpOutput(combined);
       setProgressText(null);
+      if (truncatedTables.length > 0) {
+        const names = truncatedTables.join(', ');
+        setStatus({
+          ok: false,
+          text:
+            language === 'id'
+              ? `Dump TIDAK lengkap: ${names} melebihi ${rowLimitPerTable} baris. Pilih "Semua" untuk menyertakan semua baris.`
+              : `Dump is INCOMPLETE: ${names} exceed ${rowLimitPerTable} rows. Choose "All" to include every row.`,
+        });
+        return;
+      }
       setStatus({
         ok: true,
         text:
@@ -693,6 +718,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                       border: '1px solid var(--border-hairline)',
                     }}
                   >
+                    <option value={ALL_ROWS}>{language === 'id' ? 'Semua' : 'All'}</option>
                     {[500, 1000, 2500, 5000].map((n) => (
                       <option key={n} value={n}>
                         {n}

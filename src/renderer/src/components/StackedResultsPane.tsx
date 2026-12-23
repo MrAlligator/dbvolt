@@ -20,6 +20,7 @@ import {
   type EditorGroupId,
   type QueryResultTabItem,
 } from '../store/workspace-store';
+import { confirmDialog } from '../utils/confirm-dialog';
 import { hasDirtyResultGridForTab } from '../utils/result-grid-state-cache';
 import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { MultiDbCompareView } from './MultiDbCompareView';
@@ -159,12 +160,9 @@ export function StackedResultsPane({
   const handleCloseResultTab = (rtId: string): void => {
     if (
       hasDirtyResultGridForTab(activeTab.id, rtId) &&
-      typeof window !== 'undefined' &&
-      typeof window.confirm === 'function'
+      !confirmDialog(t.resDirtyOverwriteConfirm, t.cancel)
     ) {
-      if (!window.confirm(t.resDirtyOverwriteConfirm)) {
-        return;
-      }
+      return;
     }
     closeResultTab(activeTab.id, rtId);
   };

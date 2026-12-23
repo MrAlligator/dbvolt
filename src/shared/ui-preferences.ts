@@ -271,10 +271,11 @@ export function formatGridDateValue(
 ): string {
   const raw = String(val);
   if (mode === 'raw' || !raw) return raw;
-  const parsed = val instanceof Date ? val : new Date(raw);
+  const isDateOnly = PURE_DATE_ONLY_RE.test(raw.trim());
+  // JS reads a bare date as UTC midnight, which is the previous day west of Greenwich
+  const parsed = val instanceof Date ? val : new Date(isDateOnly ? `${raw.trim()}T00:00:00` : raw);
   if (Number.isNaN(parsed.getTime())) return raw;
 
-  const isDateOnly = PURE_DATE_ONLY_RE.test(raw.trim());
   if (mode === 'iso') {
     const pad = (n: number): string => String(n).padStart(2, '0');
     const yyyy = parsed.getFullYear();

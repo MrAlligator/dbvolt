@@ -46,6 +46,7 @@ import type {
 } from '../../../shared/types';
 import { getTranslations, type TranslationDictionary } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
+import { confirmDialog } from '../utils/confirm-dialog';
 import { useElementWidth } from '../utils/use-element-width';
 import {
   buildCreateDatabaseStatement,
@@ -540,7 +541,7 @@ export function ObjectExplorer(): React.JSX.Element {
         tab.connectionId === conn.id &&
         (tab.hasOpenTransaction || (tab.tabType === 'object' && tab.isDirty))
     );
-    if (hasOpenTxOrDirty && !window.confirm(t.ctxConfirmDisconnectTx)) {
+    if (hasOpenTxOrDirty && !confirmDialog(t.ctxConfirmDisconnectTx, t.cancel)) {
       return;
     }
     void runExplorerTask(`${t.ctxDisconnect} (${conn.name})...`, async () => {
@@ -858,6 +859,7 @@ export function ObjectExplorer(): React.JSX.Element {
             table,
             page,
             pageSize,
+            binaryMode: format === 'sql' ? 'hex' : 'preview',
           }),
         onProgress: (loadedRows) =>
           showStatus({

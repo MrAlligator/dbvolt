@@ -100,6 +100,8 @@ export interface ObjectDataFetchRequest {
   pageSize: number;
   whereClause?: string;
   orderByClause?: string;
+  /** Use 'hex' when rows will be written elsewhere (dump, transfer) so binary data stays complete. */
+  binaryMode?: 'preview' | 'hex';
 }
 
 export interface ObjectDataFetchResult {
@@ -312,6 +314,8 @@ export interface DbVoltApi {
     isMaximized(): Promise<boolean>;
     close(): Promise<void>;
     restart?(): Promise<void>;
+    /** Blocks until answered. Older preload builds do not have it. */
+    confirm?(message: string, cancelLabel: string): boolean;
   };
   updater?: {
     getState(): Promise<AppUpdateStatus>;

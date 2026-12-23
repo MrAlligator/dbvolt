@@ -96,12 +96,23 @@ export function parseCsvImportText(
   return { headers, rows };
 }
 
+/** Doubles hold 15 significant digits reliably; anything longer may be rounded. */
+function fitsDoublePrecision(numericText: string): boolean {
+  const mantissa = numericText.replace(/e.*$/i, '').replace(/[-+.]/g, '').replace(/^0+/, '');
+  return mantissa.length <= 15;
+}
+
 /** Parses a JSON array of objects into headers and tabular rows. */
 export function parseJsonImportText(raw: string): ParsedImportDataset {
   const clean = raw.replace(/^\uFEFF/, '').trim();
   if (!clean) return { headers: [], rows: [] };
 
-  const parsed: unknown = JSON.parse(clean);
+  // Numbers beyond double precision are kept as their original text instead of being rounded
+  const keepExactNumbers = (_key: string, value: unknown, ctx?: { source?: string }): unknown =>
+    typeof value === 'number' && ctx?.source && !fitsDoublePrecision(ctx.source)
+      ? ctx.source
+      : value;
+  const parsed: unknown = JSON.parse(clean, keepExactNumbers);
   if (!Array.isArray(parsed)) {
     throw new Error('JSON import expects an array of objects (e.g. [{"id": 1, "name": "A"}]).');
   }
@@ -158,7 +169,7 @@ function coerceImportCell(raw: CellValue, targetCol: ColumnMeta | undefined): Ce
   }
   if (targetCol && NUMERIC_RE.test(targetCol.dataType) && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
     const num = Number(trimmed);
-    if (Number.isFinite(num)) return num;
+    return fitsDoublePrecision(trimmed) && Number.isFinite(num) ? num : trimmed;
   }
   if (targetCol && BOOL_RE.test(targetCol.dataType)) {
     if (trimmed === '1' || trimmed.toLowerCase() === 'true') return true;

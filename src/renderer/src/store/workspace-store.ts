@@ -78,6 +78,7 @@ import {
   saveVaultQueryWithFallback,
 } from '../utils/saved-queries-client';
 import { getTranslations } from '../i18n/translations';
+import { confirmDialog } from '../utils/confirm-dialog';
 import { invalidateObjectViewCache } from '../utils/object-view-cache';
 import {
   buildResultGridCacheKey,
@@ -2692,13 +2693,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         countStagedMutationsInState(getResultGridState(gridKeyB)) > 0;
       if (
         isGridDirty &&
-        typeof window !== 'undefined' &&
-        typeof window.confirm === 'function'
+        !confirmDialog(
+          getTranslations(stateSnapshot.language).resDirtyOverwriteConfirm,
+          getTranslations(stateSnapshot.language).cancel
+        )
       ) {
-        const ok = window.confirm(
-          getTranslations(stateSnapshot.language).resDirtyOverwriteConfirm
-        );
-        if (!ok) return;
+        return;
       }
       clearResultGridStatesForPrefix(gridKeyA);
       clearResultGridStatesForPrefix(gridKeyB);
@@ -3074,11 +3074,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         if (
           !opts?.skipDirtyConfirm &&
           hasStagedEdits &&
-          typeof window !== 'undefined' &&
-          typeof window.confirm === 'function'
+          !confirmDialog(
+            getTranslations(state.language).resDirtyOverwriteConfirm,
+            getTranslations(state.language).cancel
+          )
         ) {
-          const ok = window.confirm(getTranslations(state.language).resDirtyOverwriteConfirm);
-          if (!ok) return;
+          return;
         }
         clearResultGridStatesForPrefix(`${tab.id}::${targetResultTabId}::`);
         clearResultGridStatesForPrefix(`${tab.id}::default::`);
@@ -3317,12 +3318,12 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         hasDirtyResultGridForTab(tabId, 'default');
       if (
         hasStagedEdits &&
-        typeof window !== 'undefined' &&
-        typeof window.confirm === 'function'
+        !confirmDialog(
+          getTranslations(state.language).resDirtyOverwriteConfirm,
+          getTranslations(state.language).cancel
+        )
       ) {
-        if (!window.confirm(getTranslations(state.language).resDirtyOverwriteConfirm)) {
-          return;
-        }
+        return;
       }
       if (targetRtId) {
         clearResultGridStatesForPrefix(`${tabId}::${targetRtId}::`);

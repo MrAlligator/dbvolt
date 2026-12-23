@@ -103,3 +103,106 @@ describe('visual-query-builder', () => {
     });
   });
 });
+
+import { buildVisualUpdatePreviewSql, type VisualUpdateAssignment } from '../../src/shared/visual-query-builder';
+
+describe('Visual UPDATE Builder', () => {
+  it('generates MSSQL UPDATE ... FROM ... JOIN ... WHERE IN and a safe SELECT preview', () => {
+    const spec = {
+      dialect: 'mssql' as const,
+      mode: 'update' as const,
+      tables: [
+        { id: 't1', schema: 'dbo', name: 'TPPICJO_Detail', alias: 'jod' },
+        { id: 't2', schema: 'dbo', name: 'TPPICJo_Header', alias: 'joh' },
+        { id: 't3', schema: 'dbo', name: 'TPPICItemFormula_Header', alias: 'tfh' },
+      ],
+      joins: [
+        {
+          id: 'j1',
+          joinType: 'INNER' as const,
+          leftTableId: 't2',
+          leftCol: 'Jo_Code',
+          rightTableId: 't1',
+          rightCol: 'Jo_Code',
+        },
+        {
+          id: 'j2',
+          joinType: 'INNER' as const,
+          leftTableId: 't3',
+          leftCol: 'Formula_number',
+          rightTableId: 't1',
+          rightCol: 'Formula_Number',
+        },
+      ],
+      selectedColumns: [],
+      updateTargetTableId: 't1',
+      updateAssignments: [
+        {
+          id: 's1',
+          targetColumn: 'Qty_FGStock',
+          mode: 'expression' as const,
+          value: 'ROUND(tfh.StdQty * joh.tot_aduk, 3)',
+        },
+        {
+          id: 's2',
+          targetColumn: 'qty_FGStock_Left',
+          mode: 'column' as const,
+          value: '',
+          sourceTableId: 't3',
+          sourceColumn: 'StdQty',
+        },
+      ],
+      wheres: [
+        {
+          id: 'w1',
+          tableId: 't2',
+          column: 'Jo_Code',
+          op: 'IN' as const,
+          value: 'JOD7412612-0086901\nJOD7412612-0086892',
+          logic: 'AND' as const,
+        },
+      ],
+      orders: [],
+    };
+
+    const sql = buildVisualQuerySql(spec);
+    expect(sql).toContain('UPDATE [jod]');
+    expect(sql).toContain('[Qty_FGStock] = ROUND(tfh.StdQty * joh.tot_aduk, 3)');
+    expect(sql).toContain('[qty_FGStock_Left] = [tfh].[StdQty]');
+    expect(sql).toContain("WHERE [joh].[Jo_Code] IN ('JOD7412612-0086901', 'JOD7412612-0086892');");
+
+    const preview = buildVisualUpdatePreviewSql(spec);
+    expect(preview).toContain('SELECT TOP 100');
+    expect(preview).toContain('[jod].[Qty_FGStock] AS [Qty_FGStock_old]');
+    expect(preview).toContain('ROUND(tfh.StdQty * joh.tot_aduk, 3) AS [Qty_FGStock_new]');
+  });
+});
+
+describe('Visual UPDATE Builder with unfinished SET rows', () => {
+  const build = (updateAssignments: VisualUpdateAssignment[]): string =>
+    buildVisualQuerySql({
+      dialect: 'sqlite',
+      mode: 'update',
+      tables: [{ id: 't1', schema: 'main', name: 'orders', alias: 'o' }],
+      joins: [],
+      selectedColumns: [],
+      wheres: [],
+      orders: [],
+      updateAssignments,
+    });
+  const done: VisualUpdateAssignment = { id: 'a', targetColumn: 'status', mode: 'literal', value: 'paid' };
+
+  it('writes no UPDATE while a SET row has no column', () => {
+    expect(build([done, { id: 'b', targetColumn: '', mode: 'expression', value: '' }])).toMatch(/^-- Choose/);
+  });
+
+  it('writes no UPDATE while a source column is missing or its table was removed', () => {
+    const row: VisualUpdateAssignment = { id: 'b', targetColumn: 'note', mode: 'column', value: '' };
+    expect(build([row])).toMatch(/^-- Choose/);
+    expect(build([{ ...row, sourceTableId: 'gone', sourceColumn: 'x' }])).toMatch(/^-- Choose/);
+  });
+
+  it('writes the UPDATE once every row is complete', () => {
+    expect(build([done])).toContain("\"status\" = 'paid'");
+  });
+});

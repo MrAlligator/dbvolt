@@ -17,13 +17,18 @@ import {
 import {
   allocateTableAlias,
   buildVisualQuerySql,
+  buildVisualUpdatePreviewSql,
+  isUpdateAssignmentReady,
   suggestAutoJoins,
   type VisualJoinType,
   type VisualQueryColumn,
   type VisualQueryJoin,
+  type VisualQueryMode,
   type VisualQueryOrder,
   type VisualQueryTable,
   type VisualQueryWhere,
+  type VisualSetValueMode,
+  type VisualUpdateAssignment,
   type VisualWhereOp,
 } from '../../../shared/visual-query-builder';
 import type { SchemaBundleObject } from '../../../shared/types';
@@ -73,13 +78,16 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
   const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const [queryMode, setQueryMode] = useState<VisualQueryMode>('select');
   const [canvasTables, setCanvasTables] = useState<VisualQueryTable[]>([]);
   const [selectedCols, setSelectedCols] = useState<VisualQueryColumn[]>([]);
   const [joins, setJoins] = useState<VisualQueryJoin[]>([]);
   const [wheres, setWheres] = useState<VisualQueryWhere[]>([]);
   const [orders, setOrders] = useState<VisualQueryOrder[]>([]);
   const [limit, setLimit] = useState<number | null>(100);
-  const [clauseTab, setClauseTab] = useState<'joins' | 'where' | 'order'>('joins');
+  const [updateTargetTableId, setUpdateTargetTableId] = useState<string>('');
+  const [updateAssignments, setUpdateAssignments] = useState<VisualUpdateAssignment[]>([]);
+  const [clauseTab, setClauseTab] = useState<'set' | 'joins' | 'where' | 'order'>('joins');
   const [copiedSql, setCopiedSql] = useState(false);
 
   const dialect = conn?.dialect ?? 'mssql';
@@ -135,6 +143,16 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
     setJoins((prev) => prev.filter((j) => j.leftTableId !== tableId && j.rightTableId !== tableId));
     setWheres((prev) => prev.filter((w) => w.tableId !== tableId));
     setOrders((prev) => prev.filter((o) => o.tableId !== tableId));
+    // SET rows belong to the target table, so they must not carry over to the next one
+    setUpdateAssignments((prev) =>
+      tableId === effectiveUpdateTargetTable?.id
+        ? []
+        : prev.map((a) =>
+            a.sourceTableId === tableId
+              ? { ...a, sourceTableId: undefined, sourceColumn: undefined }
+              : a
+          )
+    );
   };
 
   const toggleColumn = (tableId: string, column: string): void => {
@@ -158,19 +176,54 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
     return list;
   }, [canvasTables, bundle]);
 
-  const generatedSql = useMemo(
+  const effectiveUpdateTargetTable = useMemo(
     () =>
-      buildVisualQuerySql({
-        dialect,
-        tables: canvasTables,
-        joins,
-        selectedColumns: selectedCols,
-        wheres,
-        orders,
-        limit,
-      }),
-    [dialect, canvasTables, joins, selectedCols, wheres, orders, limit]
+      canvasTables.find((t) => t.id === updateTargetTableId) ?? canvasTables[0] ?? null,
+    [canvasTables, updateTargetTableId]
   );
+
+  const targetTableCols = useMemo(() => {
+    if (!effectiveUpdateTargetTable) return [];
+    return getObjectForCanvasTable(effectiveUpdateTargetTable)?.columns ?? [];
+  }, [effectiveUpdateTargetTable, bundle]);
+
+  const visualSpec = useMemo(
+    () => ({
+      dialect,
+      mode: queryMode,
+      tables: canvasTables,
+      joins,
+      selectedColumns: selectedCols,
+      wheres,
+      orders,
+      limit,
+      updateTargetTableId: effectiveUpdateTargetTable?.id,
+      updateAssignments,
+    }),
+    [
+      dialect,
+      queryMode,
+      canvasTables,
+      joins,
+      selectedCols,
+      wheres,
+      orders,
+      limit,
+      effectiveUpdateTargetTable?.id,
+      updateAssignments,
+    ]
+  );
+
+  const generatedSql = useMemo(() => buildVisualQuerySql(visualSpec), [visualSpec]);
+  const previewImpactSql = useMemo(
+    () => (queryMode === 'update' ? buildVisualUpdatePreviewSql(visualSpec) : ''),
+    [queryMode, visualSpec]
+  );
+
+  const updateIncomplete =
+    queryMode === 'update' &&
+    (updateAssignments.length === 0 ||
+      !updateAssignments.every((a) => isUpdateAssignmentReady(a, canvasTables)));
 
   if (!modal.open) return null;
 
@@ -199,15 +252,59 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <Workflow className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
             <div>
               <h2 className="text-sm font-semibold">Visual Query Builder</h2>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {language === 'id'
-                  ? 'Pilih tabel, centang kolom, susun JOIN / WHERE / ORDER BY secara visual.'
-                  : 'Pick tables, check columns, and build JOIN / WHERE / ORDER BY visually.'}
+                {queryMode === 'update'
+                  ? language === 'id'
+                    ? 'Pilih tabel target, tambahkan JOIN, atur kolom SET & filter WHERE tanpa mengetik SQL.'
+                    : 'Pick target table, configure JOINs, SET fields & WHERE filters visually.'
+                  : language === 'id'
+                    ? 'Pilih tabel, centang kolom, susun JOIN / WHERE / ORDER BY secara visual.'
+                    : 'Pick tables, check columns, and build JOIN / WHERE / ORDER BY visually.'}
               </p>
+            </div>
+            <div
+              className="ml-2 flex items-center gap-0.5 rounded-lg p-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              {(
+                [
+                  { id: 'select', label: 'SELECT' },
+                  { id: 'update', label: 'UPDATE' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setQueryMode(m.id);
+                    if (m.id === 'update') {
+                      setClauseTab('set');
+                    } else if (clauseTab === 'set') {
+                      setClauseTab('joins');
+                    }
+                  }}
+                  className="rounded-md px-2.5 py-1 transition-colors"
+                  style={{
+                    backgroundColor:
+                      queryMode === m.id ? 'var(--tab-active-bg)' : 'transparent',
+                    color:
+                      queryMode === m.id
+                        ? m.id === 'update'
+                          ? 'var(--status-warn)'
+                          : 'var(--accent-text)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
           </div>
           <button
@@ -241,6 +338,8 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                   setJoins([]);
                   setWheres([]);
                   setOrders([]);
+                  setUpdateAssignments([]);
+                  setUpdateTargetTableId('');
                 }}
                 className="w-full rounded-lg px-2 py-1 text-xs outline-none"
                 style={{
@@ -265,6 +364,8 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                   setJoins([]);
                   setWheres([]);
                   setOrders([]);
+                  setUpdateAssignments([]);
+                  setUpdateTargetTableId('');
                 }}
                 className="w-full rounded-lg px-2 py-1 font-mono text-xs outline-none"
                 style={{
@@ -449,11 +550,17 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
               >
                 <div className="flex items-center gap-1">
                   {(
-                    [
-                      ['joins', `JOIN (${joins.length})`],
-                      ['where', `WHERE (${wheres.length})`],
-                      ['order', `ORDER & LIMIT`],
-                    ] as const
+                    queryMode === 'update'
+                      ? ([
+                          ['set', `SET (${updateAssignments.length})`],
+                          ['joins', `JOIN (${joins.length})`],
+                          ['where', `WHERE (${wheres.length})`],
+                        ] as const)
+                      : ([
+                          ['joins', `JOIN (${joins.length})`],
+                          ['where', `WHERE (${wheres.length})`],
+                          ['order', `ORDER & LIMIT`],
+                        ] as const)
                   ).map(([id, label]) => (
                     <button
                       key={id}
@@ -468,7 +575,52 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                       {label}
                     </button>
                   ))}
+                  {queryMode === 'update' && canvasTables.length > 0 && (
+                    <div className="ml-2 flex items-center gap-1.5 text-[11px]">
+                      <span style={{ color: 'var(--text-muted)' }}>Target:</span>
+                      <select
+                        value={effectiveUpdateTargetTable?.id ?? ''}
+                        onChange={(e) => {
+                          setUpdateTargetTableId(e.target.value);
+                          setUpdateAssignments([]);
+                        }}
+                        className="rounded px-1.5 py-0.5 font-mono text-[11px] outline-none"
+                        style={{
+                          backgroundColor: 'var(--bg-control)',
+                          border: '1px solid var(--border-hairline)',
+                          color: 'var(--status-warn)',
+                        }}
+                      >
+                        {canvasTables.map((tbl) => (
+                          <option key={tbl.id} value={tbl.id}>
+                            {tbl.name} ({tbl.alias})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
+
+                {clauseTab === 'set' && targetTableCols.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpdateAssignments((prev) => [
+                        ...prev,
+                        {
+                          id: `set-${Date.now()}-${prev.length + 1}`,
+                          targetColumn: '',
+                          mode: 'expression',
+                          value: '',
+                        },
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    <Plus className="h-3 w-3" /> {language === 'id' ? 'Tambah Kolom SET' : 'Add SET Field'}
+                  </button>
+                )}
 
                 {clauseTab === 'joins' && canvasTables.length >= 2 && (
                   <button
@@ -545,6 +697,190 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
               </div>
 
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5 text-xs">
+                {clauseTab === 'set' &&
+                  (canvasTables.length === 0 ? (
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {language === 'id'
+                        ? 'Tambahkan minimal 1 tabel dari panel kiri untuk mengatur kolom UPDATE.'
+                        : 'Add at least 1 table from the left panel to configure SET fields.'}
+                    </div>
+                  ) : updateAssignments.length === 0 ? (
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {language === 'id'
+                        ? 'Belum ada kolom yang diubah. Klik + Tambah Kolom SET.'
+                        : 'No SET fields yet. Click + Add SET Field.'}
+                    </div>
+                  ) : (
+                    updateAssignments.map((a) => (
+                      <div key={a.id} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <select
+                          value={a.targetColumn}
+                          onChange={(e) =>
+                            setUpdateAssignments((prev) =>
+                              prev.map((x) =>
+                                x.id === a.id ? { ...x, targetColumn: e.target.value } : x
+                              )
+                            )
+                          }
+                          aria-label={language === 'id' ? 'Kolom yang diubah' : 'Column to update'}
+                          className="rounded px-1.5 py-1 font-mono outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-control)',
+                            border: `1px solid var(${a.targetColumn ? '--border-hairline' : '--status-warn'})`,
+                          }}
+                        >
+                          <option value="" disabled>
+                            {language === 'id' ? 'Pilih kolom' : 'Choose column'}
+                          </option>
+                          {targetTableCols.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <span>=</span>
+
+                        <select
+                          value={a.mode}
+                          onChange={(e) =>
+                            setUpdateAssignments((prev) =>
+                              prev.map((x) =>
+                                x.id === a.id
+                                  ? { ...x, mode: e.target.value as VisualSetValueMode }
+                                  : x
+                              )
+                            )
+                          }
+                          className="rounded px-1.5 py-1 outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-control)',
+                            border: '1px solid var(--border-hairline)',
+                          }}
+                        >
+                          <option value="expression">
+                            {language === 'id' ? 'Rumus / Ekspresi' : 'Formula / Expr'}
+                          </option>
+                          <option value="column">
+                            {language === 'id' ? 'Kolom Tabel' : 'Table Column'}
+                          </option>
+                          <option value="literal">
+                            {language === 'id' ? 'Nilai Tetap' : 'Fixed Value'}
+                          </option>
+                        </select>
+
+                        {a.mode === 'column' ? (
+                          <select
+                            value={a.sourceColumn ? `${a.sourceTableId}::${a.sourceColumn}` : ''}
+                            onChange={(e) => {
+                              const [tid, col] = e.target.value.split('::');
+                              setUpdateAssignments((prev) =>
+                                prev.map((x) =>
+                                  x.id === a.id
+                                    ? { ...x, sourceTableId: tid, sourceColumn: col }
+                                    : x
+                                )
+                              );
+                            }}
+                            aria-label={language === 'id' ? 'Kolom sumber' : 'Source column'}
+                            className="rounded px-1.5 py-1 font-mono outline-none"
+                            style={{
+                              backgroundColor: 'var(--bg-control)',
+                              border: `1px solid var(${a.sourceColumn ? '--border-hairline' : '--status-warn'})`,
+                            }}
+                          >
+                            <option value="" disabled>
+                              {language === 'id' ? 'Pilih kolom' : 'Choose column'}
+                            </option>
+                            {allColsForSelect.map((c) => (
+                              <option
+                                key={`${c.tableId}::${c.column}`}
+                                value={`${c.tableId}::${c.column}`}
+                              >
+                                {c.alias}.{c.column}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <>
+                            <input
+                              type="text"
+                              value={a.value}
+                              onChange={(e) =>
+                                setUpdateAssignments((prev) =>
+                                  prev.map((x) =>
+                                    x.id === a.id ? { ...x, value: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder={
+                                a.mode === 'expression'
+                                  ? 'ROUND(tfh.StdQty * joh.tot_aduk, 3)'
+                                  : 'Value or NULL'
+                              }
+                              className="min-w-[200px] flex-1 rounded px-2 py-1 font-mono outline-none"
+                              style={{
+                                backgroundColor: 'var(--bg-control)',
+                                border: '1px solid var(--border-hairline)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                            {a.mode === 'expression' && allColsForSelect.length > 0 && (
+                              <select
+                                value=""
+                                onChange={(e) => {
+                                  if (!e.target.value) return;
+                                  const insertToken = e.target.value;
+                                  setUpdateAssignments((prev) =>
+                                    prev.map((x) =>
+                                      x.id === a.id
+                                        ? {
+                                            ...x,
+                                            value: x.value
+                                              ? `${x.value}${insertToken}`
+                                              : insertToken,
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                className="max-w-[140px] rounded px-1.5 py-1 font-mono text-[10.5px] outline-none"
+                                style={{
+                                  backgroundColor: 'var(--bg-control)',
+                                  border: '1px solid var(--border-hairline)',
+                                  color: 'var(--text-muted)',
+                                }}
+                                title={language === 'id' ? 'Sisipkan kolom atau fungsi' : 'Insert column or function'}
+                              >
+                                <option value="">+ Col / Fn</option>
+                                <option value="ROUND(, 3)">ROUND(..., 3)</option>
+                                {allColsForSelect.map((c) => (
+                                  <option
+                                    key={`ins-${c.tableId}::${c.column}`}
+                                    value={`${c.alias}.${c.column}`}
+                                  >
+                                    {c.alias}.{c.column}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUpdateAssignments((prev) => prev.filter((x) => x.id !== a.id))
+                          }
+                          className="rounded p-1 hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--status-err)' }}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))
+                  ))}
+
                 {clauseTab === 'joins' &&
                   (joins.length === 0 ? (
                     <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -859,7 +1195,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                   {activeTab && (!activeTab.tabType || activeTab.tabType === 'query') && (
                     <button
                       type="button"
-                      disabled={canvasTables.length === 0}
+                      disabled={canvasTables.length === 0 || updateIncomplete}
                       onClick={() => {
                         insertSqlIntoActiveTab(generatedSql);
                         closeModal();
@@ -875,12 +1211,44 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                     </button>
                   )}
 
+                  {queryMode === 'update' && (
+                    <button
+                      type="button"
+                      disabled={canvasTables.length === 0 || updateIncomplete}
+                      onClick={() => {
+                        openNewTab({
+                          title: `preview_update_${effectiveUpdateTargetTable?.name ?? 'table'}.sql`,
+                          connectionId: connId || null,
+                          database: effectiveDb || null,
+                          sql: previewImpactSql,
+                        });
+                        closeModal();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--bg-control)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--status-warn)',
+                      }}
+                      title={
+                        language === 'id'
+                          ? 'Buka query SELECT (nilai lama vs baru) sebelum menjalankan UPDATE'
+                          : 'Open a safe SELECT preview (old vs new values) before running UPDATE'
+                      }
+                    >
+                      <span>{language === 'id' ? 'Preview Impact (SELECT)' : 'Preview Impact (SELECT)'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    disabled={canvasTables.length === 0}
+                    disabled={canvasTables.length === 0 || updateIncomplete}
                     onClick={() => {
                       openNewTab({
-                        title: `visual_query.sql`,
+                        title:
+                          queryMode === 'update'
+                            ? `update_${effectiveUpdateTargetTable?.name ?? 'table'}.sql`
+                            : `visual_query.sql`,
                         connectionId: connId || null,
                         database: effectiveDb || null,
                         sql: generatedSql,

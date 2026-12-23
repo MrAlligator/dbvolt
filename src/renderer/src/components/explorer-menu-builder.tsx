@@ -74,6 +74,7 @@ import type {
 } from '../../../shared/types';
 import type { TranslationDictionary } from '../i18n/translations';
 import type { ObjectDetailSection, ObjectTabTarget, WorkspaceTab } from '../store/workspace-store';
+import { confirmDialog } from '../utils/confirm-dialog';
 import {
   buildCloneTableStatement,
   buildDdlActionStatement,
@@ -750,7 +751,7 @@ export function buildExplorerMenuEntries(
         icon: <Trash2 className="h-3.5 w-3.5" />,
         danger: true,
         onSelect: () => {
-          if (typeof window === 'undefined' || window.confirm(t.ctxConfirmDeleteConn)) {
+          if (confirmDialog(t.ctxConfirmDeleteConn, t.cancel)) {
             void deps.deleteConnection(c.id);
           }
         },

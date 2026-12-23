@@ -10,13 +10,13 @@ import type {
   DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
-  RowLimitOption,
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { quoteIdentifier } from '../sql/ddl-scripter';
 import { splitSqlBatches } from '../sql/batch-lexer';
-import type { BatchExecutionOutput, DatabaseDriver, TabSession } from './driver';
+import type { BinaryCellMode } from '../../shared/binary-cell';
+import type { BatchExecutionOptions, BatchExecutionOutput, DatabaseDriver, TabSession } from './driver';
 
 interface WorkerRowsResponse {
   id: number;
@@ -148,13 +148,15 @@ class SqliteWorkerConnection {
   async execStatement(
     sql: string,
     params: Array<string | number | null> = [],
-    rowLimit: number | null = null
+    rowLimit: number | null = null,
+    binaryMode?: BinaryCellMode
   ): Promise<WorkerRowsResponse | WorkerCommandResponse> {
     const res = await this.send({
       type: 'execStatement',
       sql,
       params,
       rowLimit,
+      binaryMode,
     });
     return res as WorkerRowsResponse | WorkerCommandResponse;
   }
@@ -389,7 +391,7 @@ export class SqliteDriver implements DatabaseDriver {
     return {
       async executeBatch(
         sql: string,
-        options: { rowLimit: RowLimitOption; startLine: number }
+        options: BatchExecutionOptions
       ): Promise<BatchExecutionOutput> {
         const statements = splitSqlBatches(sql, 'sqlite', options.startLine);
         const resultSets: BatchResultSet[] = [];
@@ -399,7 +401,12 @@ export class SqliteDriver implements DatabaseDriver {
         for (let idx = 0; idx < statements.length; idx++) {
           const stmt = statements[idx];
           try {
-            const out = await conn.execStatement(stmt.text, [], options.rowLimit);
+            const out = await conn.execStatement(
+              stmt.text,
+              [],
+              options.rowLimit,
+              options.binaryMode
+            );
             if (out.kind === 'rows') {
               // Attach FK metadata when columns identify a known source table
               const distinctTables = new Set(

@@ -7,14 +7,15 @@ import type {
   DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
-  RowLimitOption,
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { isWriteSqlStatement } from '../../shared/sql-safety';
 import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
 import {
   serializeCellValue,
+  type BatchExecutionOptions,
   type BatchExecutionOutput,
   type DatabaseDriver,
   type TabSession,
@@ -73,6 +74,23 @@ function stripLeadingSqlComments(sql: string): string {
   return s;
 }
 
+// date, timestamp, timestamptz and their array types. node-postgres turns these into JS Dates in
+// the local time zone, which shifts plain dates; keep the text PostgreSQL sent instead.
+const PG_DATE_TIME_OIDS = new Set([1082, 1114, 1184, 1115, 1182, 1185]);
+
+export const pgTypeOverrides = {
+  getTypeParser(oid: number, format?: string): (value: string) => unknown {
+    if (PG_DATE_TIME_OIDS.has(oid) && format !== 'binary') {
+      return (value) => value;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const pg = require('pg') as {
+      types: { getTypeParser(o: number, f?: string): (value: string) => unknown };
+    };
+    return pg.types.getTypeParser(oid, format);
+  },
+};
+
 const PG_OID_LABELS: Record<number, string> = {
   16: 'bool',
   20: 'int8',
@@ -128,6 +146,7 @@ export class PostgresDriver implements DatabaseDriver {
             ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
           }
         : false,
+      types: pgTypeOverrides,
       max: 2,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 15000,
@@ -468,6 +487,7 @@ export class PostgresDriver implements DatabaseDriver {
             ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
           }
         : false,
+        types: pgTypeOverrides,
         connectionTimeoutMillis: 15000,
       });
       await dedicated.connect();
@@ -476,6 +496,13 @@ export class PostgresDriver implements DatabaseDriver {
     }
 
     client.on?.('error', () => undefined);
+    if (this.profile.readOnly) {
+      try {
+        await client.query('SET default_transaction_read_only = on');
+      } catch {
+        // PostgreSQL-compatible servers may lack this setting; SessionManager still checks the SQL
+      }
+    }
     let openTransaction = false;
     const createQuery =
       this.deps.createQuery ??
@@ -492,7 +519,7 @@ export class PostgresDriver implements DatabaseDriver {
     return {
       async executeBatch(
         sql: string,
-        options: { rowLimit: RowLimitOption; startLine: number }
+        options: BatchExecutionOptions
       ): Promise<BatchExecutionOutput> {
         const messages: QueryMessage[] = [];
         const onNotice = (notice: { message?: string }): void => {
@@ -514,10 +541,14 @@ export class PostgresDriver implements DatabaseDriver {
           cap !== null &&
           Boolean(createQuery) &&
           extractSqlStatementsWithRanges(sql, 'postgres').length <= 1;
+        // Cancelling aborts the whole open transaction and undoes the statement itself, so past
+        // the row limit those cases just discard the remaining rows.
+        const canCancelAtLimit = !openTransaction && !isWriteSqlStatement(sql, 'postgres');
 
         try {
           if (canStreamEarly && createQuery) {
             let limitCancelTriggered = false;
+            let limitCancel: Promise<unknown> | null = null;
             let activeFields: PgFieldLike[] = [];
             const streamedRows: CellValue[][] = [];
             let truncated = false;
@@ -530,9 +561,9 @@ export class PostgresDriver implements DatabaseDriver {
                 }
                 if (cap !== null && streamedRows.length >= cap) {
                   truncated = true;
-                  if (!limitCancelTriggered && client.processID) {
+                  if (canCancelAtLimit && !limitCancelTriggered && client.processID) {
                     limitCancelTriggered = true;
-                    void controlPool
+                    limitCancel = controlPool
                       .query('SELECT pg_cancel_backend($1)', [client.processID])
                       .catch(() => undefined);
                   }
@@ -541,7 +572,7 @@ export class PostgresDriver implements DatabaseDriver {
                 const cells = Array.isArray(rawRow)
                   ? rawRow
                   : Object.values((rawRow ?? {}) as Record<string, unknown>);
-                streamedRows.push(cells.map((c) => serializeCellValue(c)));
+                streamedRows.push(cells.map((c) => serializeCellValue(c, options.binaryMode)));
               });
               q.on('error', (err: unknown) => {
                 const anyErr = err as { code?: string; message?: string };
@@ -565,6 +596,8 @@ export class PostgresDriver implements DatabaseDriver {
               });
               (client as unknown as { query(submittable: EventEmitter): EventEmitter }).query(q);
             });
+            // A late cancel signal would otherwise hit the next statement on this session
+            await limitCancel;
 
             const elapsedMs = Math.round(performance.now() - started);
             if (activeFields.length > 0) {
@@ -597,7 +630,7 @@ export class PostgresDriver implements DatabaseDriver {
                     name: f.name,
                     dataType: (f.dataTypeID && PG_OID_LABELS[f.dataTypeID]) || 'text',
                   })),
-                  rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                  rows: sliced.map((r) => r.map((c) => serializeCellValue(c, options.binaryMode))),
                   truncated,
                   elapsedMs,
                 });

@@ -8,6 +8,7 @@ import {
   resolveWindowIconPath,
 } from './branding';
 import { SessionManager } from './db/session-manager';
+import { IPC_CHANNELS } from '../shared/ipc-channels';
 import { registerIpcHandlers } from './ipc';
 import { createElectronCredentialVault } from './security/credential-vault';
 import { ConfigStore } from './store/config-store';
@@ -266,6 +267,28 @@ void app.whenReady().then(() => {
         app.exit(0);
       },
     },
+  });
+
+  // The renderer waits for returnValue, while queries in this process keep running
+  ipcMain.on(IPC_CHANNELS.WINDOW_CONFIRM, (event, message: unknown, cancelLabel: unknown) => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      title: APP_DISPLAY_NAME,
+      message: String(message),
+      buttons: ['OK', String(cancelLabel || 'Cancel')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    };
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    void (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)).then(
+      (res) => {
+        event.returnValue = res.response === 0;
+      },
+      () => {
+        event.returnValue = false;
+      }
+    );
   });
 
   mainWindow = createMainWindow();

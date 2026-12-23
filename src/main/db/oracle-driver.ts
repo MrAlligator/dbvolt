@@ -48,6 +48,18 @@ export interface OracleDriverDeps {
 
 const OUT_FORMAT_ARRAY = 4001;
 
+/** node-oracledb returns DATE/TIMESTAMP as local-time JS Dates; keep that wall-clock time. */
+export function serializeOracleValue(raw: unknown): CellValue {
+  if (!(raw instanceof Date) || Number.isNaN(raw.getTime())) return serializeCellValue(raw);
+  const pad = (n: number, len = 2): string => String(n).padStart(len, '0');
+  const ms = raw.getMilliseconds();
+  return (
+    `${pad(raw.getFullYear(), 4)}-${pad(raw.getMonth() + 1)}-${pad(raw.getDate())} ` +
+    `${pad(raw.getHours())}:${pad(raw.getMinutes())}:${pad(raw.getSeconds())}` +
+    (ms > 0 ? `.${pad(ms, 3)}` : '')
+  );
+}
+
 export class OracleDriver implements DatabaseDriver {
   public readonly dialect = 'oracle' as const;
   private metadataConn: OracleConnectionLike | null = null;
@@ -305,7 +317,7 @@ export class OracleDriver implements DatabaseDriver {
         name: m.name,
         dataType: (m.dbTypeName ?? 'varchar2').toLowerCase(),
       })),
-      rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+      rows: sliced.map((r) => r.map((c) => serializeOracleValue(c))),
       truncated,
       elapsedMs,
       sourceTable: { schema: args.schema, table: args.table },
@@ -371,7 +383,7 @@ export class OracleDriver implements DatabaseDriver {
         name: m.name,
         dataType: (m.dbTypeName ?? 'varchar2').toLowerCase(),
       })),
-      rows: (res.rows ?? []).map((r) => r.map((c) => serializeCellValue(c))),
+      rows: (res.rows ?? []).map((r) => r.map((c) => serializeOracleValue(c))),
       truncated: false,
       elapsedMs,
       sourceTable: { schema, table },
@@ -425,7 +437,7 @@ export class OracleDriver implements DatabaseDriver {
                   name: m.name,
                   dataType: (m.dbTypeName ?? 'varchar2').toLowerCase(),
                 })),
-                rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                rows: sliced.map((r) => r.map((c) => serializeOracleValue(c))),
                 truncated,
                 elapsedMs,
               });

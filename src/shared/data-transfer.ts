@@ -1,4 +1,5 @@
-import { formatResultSetSqlInsert } from './export-formatters';
+import { assertNoIncompleteBinary } from './binary-cell';
+import { formatResultSetSqlInsert, formatSqlValueLiteral } from './export-formatters';
 import { qualifyObject, quoteIdent } from './sql-mutations';
 import type { BatchResultSet, CellValue, ColumnMeta, DbDialect } from './types';
 
@@ -6,18 +7,6 @@ export interface ColumnMappingEntry {
   sourceCol: string;
   targetCol: string;
   enabled: boolean;
-}
-
-function formatLiteral(val: CellValue, dialect: DbDialect): string {
-  if (val === null || val === undefined) return 'NULL';
-  if (typeof val === 'number') {
-    return Number.isFinite(val) ? String(val) : 'NULL';
-  }
-  if (typeof val === 'boolean') {
-    if (dialect === 'postgres') return val ? 'TRUE' : 'FALSE';
-    return val ? '1' : '0';
-  }
-  return `'${String(val).replace(/'/g, "''")}'`;
 }
 
 function normalizeCellKey(val: CellValue): string {
@@ -56,10 +45,14 @@ export function buildTransferInsertStatements(opts: {
 }): string[] {
   if (opts.rows.length === 0 || opts.targetColumns.length === 0) return [];
   const batchSize = Math.max(1, opts.batchSize ?? 100);
-  const tableName =
-    opts.targetDialect === 'sqlite'
-      ? opts.targetTable
-      : `${opts.targetSchema}.${opts.targetTable}`;
+  const qualifiedTableName = qualifyObject(
+    opts.targetDialect,
+    opts.targetDialect === 'sqlite' ? '' : opts.targetSchema,
+    opts.targetTable
+  );
+  for (const row of opts.rows) {
+    row.forEach((val, idx) => assertNoIncompleteBinary(val, opts.targetColumns[idx] ?? '?'));
+  }
 
   const statements: string[] = [];
   for (let i = 0; i < opts.rows.length; i += batchSize) {
@@ -74,7 +67,7 @@ export function buildTransferInsertStatements(opts: {
     statements.push(
       formatResultSetSqlInsert(rs, {
         dialect: opts.targetDialect,
-        tableName,
+        qualifiedTableName,
         batchSize,
       })
     );
@@ -159,7 +152,7 @@ export function buildSyncDiffStatements(opts: {
       const tVal = existing[idx] ?? null;
       if (normalizeCellKey(sVal) !== normalizeCellKey(tVal)) {
         changedAssignments.push(
-          `${quoteIdent(targetDialect, mappedColumns[idx])} = ${formatLiteral(sVal, targetDialect)}`
+          `${quoteIdent(targetDialect, mappedColumns[idx])} = ${formatSqlValueLiteral(sVal, targetDialect)}`
         );
       }
     }
@@ -175,7 +168,7 @@ export function buildSyncDiffStatements(opts: {
         const val = sr[idx] ?? null;
         return val === null || val === undefined
           ? `${col} IS NULL`
-          : `${col} = ${formatLiteral(val, targetDialect)}`;
+          : `${col} = ${formatSqlValueLiteral(val, targetDialect)}`;
       })
       .join(' AND ');
 

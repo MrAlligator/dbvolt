@@ -67,6 +67,7 @@ import {
   useWorkspaceStore,
   type ObjectTabTarget,
 } from '../store/workspace-store';
+import { confirmDialog } from '../utils/confirm-dialog';
 import {
   applyObjectMutationsWithFallback,
   countObjectRowsWithFallback,
@@ -384,7 +385,7 @@ export function ObjectDataGrid({
 
   const confirmProceedIfDirty = (): boolean => {
     if (!isDirty) return true;
-    return window.confirm(t.objDirtyReloadConfirm);
+    return confirmDialog(t.objDirtyReloadConfirm, t.cancel);
   };
 
   const fetchData = async (opts?: {

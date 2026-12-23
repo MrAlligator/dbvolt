@@ -6,6 +6,7 @@ import type {
   ColumnMeta,
   ConnectionProfile,
   DatabaseSchemaBundle,
+  QueryMessage,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { serializeCellValue, type DatabaseDriver, type TabSession } from './driver';
@@ -187,40 +188,97 @@ export class OdbcDriver implements DatabaseDriver {
   }
 
   async createTabSession(): Promise<TabSession> {
+    // One connection per tab: a pooled connection per query would lose transactions
+    let conn: odbc.Connection | null = null;
+    let inTx = false;
+
+    const dropConnection = async (): Promise<void> => {
+      const stale = conn;
+      conn = null;
+      inTx = false;
+      await stale?.close().catch(() => undefined);
+    };
+
     return {
       executeBatch: async (sql, options) => {
-        const pool = await this.getPool();
-        const conn = await pool.connect();
+        const resultSets: BatchResultSet[] = [];
+        const messages: QueryMessage[] = [];
+        let affectedRows = 0;
         const start = performance.now();
+        const elapsed = (): number => Math.round(performance.now() - start);
+        const info = (text: string): void => {
+          messages.push({ level: 'info', text, timestamp: new Date().toISOString() });
+        };
+
         try {
-          const res = await conn.query(sql);
-          const rowObjs = Array.isArray(res) ? (res as Record<string, unknown>[]) : [];
-          const colNames = res.columns?.map((c) => c.name) ?? (rowObjs[0] ? Object.keys(rowObjs[0]) : []);
-          const allRows: CellValue[][] = rowObjs.map((r) => colNames.map((c) => serializeCellValue(r[c])));
-          const limit = typeof options.rowLimit === 'number' ? options.rowLimit : allRows.length;
-          const truncated = allRows.length > limit;
-          const slicedRows = truncated ? allRows.slice(0, limit) : allRows;
-          const elapsed = Math.round(performance.now() - start);
-          const resultSet: BatchResultSet = {
-            index: 0,
-            columns: colNames.map((name) => ({ name, dataType: 'unknown' })),
-            rows: slicedRows,
-            truncated,
-            elapsedMs: elapsed,
-          };
-          return {
-            resultSets: colNames.length > 0 ? [resultSet] : [],
-            messages: [{ level: 'info', text: `${allRows.length} row(s) returned in ${elapsed} ms`, timestamp: new Date().toISOString() }],
-            affectedRows: allRows.length,
-            hasOpenTransaction: false,
-          };
-        } finally {
-          await conn.close();
+          conn ??= await (await this.getPool()).connect();
+          const command = sql.trim().replace(/;+\s*$/, '');
+
+          // Transaction syntax differs per database, so use the ODBC API instead of the SQL text
+          if (/^(?:BEGIN(?:\s+(?:TRAN|TRANSACTION|WORK))?|START\s+TRANSACTION)$/i.test(command)) {
+            await conn.beginTransaction();
+            inTx = true;
+            info('Transaction started.');
+          } else if (inTx && /^COMMIT(?:\s+(?:TRAN|TRANSACTION|WORK))?$/i.test(command)) {
+            await conn.commit();
+            inTx = false;
+            info('Transaction committed.');
+          } else if (inTx && /^ROLLBACK(?:\s+(?:TRAN|TRANSACTION|WORK))?$/i.test(command)) {
+            await conn.rollback();
+            inTx = false;
+            info('Transaction rolled back.');
+          } else {
+            const res = await conn.query(sql);
+            const rowObjs = Array.isArray(res) ? (res as Record<string, unknown>[]) : [];
+            const colNames = res.columns?.map((c) => c.name) ?? (rowObjs[0] ? Object.keys(rowObjs[0]) : []);
+            const rows: CellValue[][] = rowObjs.map((r) =>
+              colNames.map((c) => serializeCellValue(r[c], options.binaryMode)),
+            );
+            const limit = options.rowLimit ?? rows.length;
+            if (colNames.length > 0) {
+              resultSets.push({
+                index: 0,
+                columns: colNames.map((name) => ({ name, dataType: 'unknown' })),
+                rows: rows.slice(0, limit),
+                truncated: rows.length > limit,
+                elapsedMs: elapsed(),
+              });
+              info(`${rows.length} row(s) returned in ${elapsed()} ms`);
+            } else {
+              affectedRows = Math.max(0, res.count ?? 0);
+              info(`${affectedRows} row(s) affected in ${elapsed()} ms`);
+            }
+          }
+        } catch (err) {
+          const states = (err as { odbcErrors?: Array<{ state?: string }> }).odbcErrors ?? [];
+          messages.push({
+            level: 'error',
+            text: [
+              err instanceof Error ? err.message : String(err),
+              ...states.map((e) => (e as { message?: string }).message ?? ''),
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            line: options.startLine,
+            timestamp: new Date().toISOString(),
+          });
+          // SQLSTATE class 08 means the link is gone; reconnect on the next run
+          if (states.some((e) => e.state?.startsWith('08'))) await dropConnection();
         }
+
+        return { resultSets, messages, affectedRows, hasOpenTransaction: inTx };
       },
       cancelCurrent: async () => {},
-      hasOpenTransaction: () => false,
-      rollbackAndClose: async () => {},
+      hasOpenTransaction: () => inTx,
+      rollbackAndClose: async () => {
+        try {
+          if (inTx) await conn?.rollback();
+        } catch {
+          // Closing the connection discards the transaction anyway
+        } finally {
+          await dropConnection();
+        }
+      },
     };
   }
 

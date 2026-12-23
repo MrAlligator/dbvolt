@@ -39,7 +39,7 @@ export async function executeNativeBackup(opts: {
         database: req.database,
         sql: plan.sql,
         rowLimit: null,
-      });
+      }, { allowOnReadOnly: true });
       for (const msg of res.messages) {
         onLog?.(msg.text);
       }

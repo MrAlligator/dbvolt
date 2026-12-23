@@ -149,7 +149,14 @@ export function DataTransferModal(): React.JSX.Element | null {
         page: 1,
         pageSize: rowLimit,
         whereClause: whereClause.trim() || undefined,
+        binaryMode: 'hex',
       });
+      const sourceLimitNote =
+        srcData.rows.length >= rowLimit
+          ? language === 'id'
+            ? ` · PERINGATAN: dibatasi ${rowLimit} baris, sisa baris Source mungkin tidak ikut`
+            : ` · WARNING: limited to ${rowLimit} rows, remaining Source rows may be left out`
+          : '';
 
       const srcColIdx = new Map<string, number>();
       srcData.columns.forEach((c, idx) => srcColIdx.set(c.name.toLowerCase(), idx));
@@ -175,8 +182,8 @@ export function DataTransferModal(): React.JSX.Element | null {
         setPreviewSql(stmts.join('\n\n') || '-- 0 rows fetched from Source.');
         setSummaryText(
           language === 'id'
-            ? `Siap transfer ${projectedSrcRows.length} baris ke ${tgtObj.schema}.${tgtObj.name}`
-            : `Ready to transfer ${projectedSrcRows.length} row(s) to ${tgtObj.schema}.${tgtObj.name}`
+            ? `Siap transfer ${projectedSrcRows.length} baris ke ${tgtObj.schema}.${tgtObj.name}${sourceLimitNote}`
+            : `Ready to transfer ${projectedSrcRows.length} row(s) to ${tgtObj.schema}.${tgtObj.name}${sourceLimitNote}`
         );
       } else {
         const pkCols = (tgtObj.columns ?? [])
@@ -198,6 +205,7 @@ export function DataTransferModal(): React.JSX.Element | null {
           table: tgtObj.name,
           page: 1,
           pageSize: targetPageSize,
+          binaryMode: 'hex',
         });
         const targetTruncated = tgtData.rows.length >= targetPageSize;
         const tgtColIdx = new Map<string, number>();
@@ -228,7 +236,7 @@ export function DataTransferModal(): React.JSX.Element | null {
             : ` · WARNING: Target reached ${targetPageSize}-row limit (rows beyond page 1 may produce duplicate INSERTs)`
           : '';
         setSummaryText(
-          `INSERT: ${diff.summary.toInsert} · UPDATE: ${diff.summary.toUpdate} · Unchanged: ${diff.summary.unchanged}${truncationNote}`
+          `INSERT: ${diff.summary.toInsert} · UPDATE: ${diff.summary.toUpdate} · Unchanged: ${diff.summary.unchanged}${sourceLimitNote}${truncationNote}`
         );
         if (targetTruncated) {
           setStatus({

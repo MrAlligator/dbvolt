@@ -1,4 +1,5 @@
 import type { SQLInputValue } from 'node:sqlite';
+import type { BinaryCellMode } from '../../shared/binary-cell';
 
 // CommonJS require avoids MODULE_TYPELESS_PACKAGE_JSON warnings in Node worker_threads
 // while remaining compatible with electron-vite main bundling.
@@ -18,6 +19,7 @@ interface WorkerRequest {
   sql?: string;
   params?: Array<string | number | null>;
   rowLimit?: number | null;
+  binaryMode?: BinaryCellMode;
 }
 
 interface RawColMeta {
@@ -43,10 +45,14 @@ if (!init.readOnly) {
 let inTransaction = false;
 let closed = false;
 
+// Same marker as encodeBinaryCell() in shared/binary-cell.ts. Kept inline because this file is
+// unpacked from the asar on its own and cannot load shared chunks at runtime.
+const BINARY_CELL_PREFIX = '\u0000dbvolt-bin:';
+
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
 
-function normalizeValue(raw: unknown): string | number | boolean | null {
+function normalizeValue(raw: unknown, binaryMode?: BinaryCellMode): string | number | boolean | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'boolean' || typeof raw === 'string') return raw;
   if (typeof raw === 'number') {
@@ -62,6 +68,7 @@ function normalizeValue(raw: unknown): string | number | boolean | null {
   }
   if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
     const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    if (binaryMode === 'hex') return BINARY_CELL_PREFIX + buf.toString('hex');
     const hex = buf.subarray(0, 8).toString('hex');
     const suffix = buf.byteLength > 8 ? '...' : '';
     return `[0x${hex}${suffix} (${buf.byteLength} bytes)]`;
@@ -153,7 +160,7 @@ parentPort?.on('message', (msg: WorkerRequest) => {
             truncated = true;
             break;
           }
-          rows.push(arr.map((cell) => normalizeValue(cell)));
+          rows.push(arr.map((cell) => normalizeValue(cell, msg.binaryMode)));
         }
 
         updateTransactionFlagAfterSuccess(sql);

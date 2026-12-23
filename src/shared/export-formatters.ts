@@ -1,3 +1,5 @@
+import { readBinaryCell } from './binary-cell';
+import { formatSqlLiteral } from './sql-mutations';
 import type { BatchResultSet, CellValue, ColumnMeta, DbDialect } from './types';
 
 function escapeCsvField(raw: string): string {
@@ -147,24 +149,22 @@ function quoteTablePath(dialect: DbDialect, rawPath: string): string {
   return parts.map((p) => quoteSqlIdent(dialect, p)).join('.');
 }
 
-function formatSqlValueLiteral(val: CellValue, dialect: DbDialect): string {
-  if (val === null || val === undefined) {
-    return 'NULL';
-  }
-  if (typeof val === 'boolean') {
-    if (dialect === 'postgres') return val ? 'TRUE' : 'FALSE';
+export function formatSqlValueLiteral(val: CellValue, dialect: DbDialect): string {
+  if (typeof val === 'boolean' && dialect !== 'postgres') {
     return val ? '1' : '0';
   }
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    return String(val);
-  }
-  const str = String(val);
-  return `'${str.replace(/'/g, "''")}'`;
+  return formatSqlLiteral(dialect, val);
 }
 
 export function formatResultSetSqlInsert(
   result: BatchResultSet,
-  opts?: { dialect?: DbDialect; tableName?: string; batchSize?: number }
+  opts?: {
+    dialect?: DbDialect;
+    tableName?: string;
+    /** Already quoted name, for tables whose own name contains a dot. */
+    qualifiedTableName?: string;
+    batchSize?: number;
+  }
 ): string {
   const dialect: DbDialect = opts?.dialect ?? 'mssql';
   const rawTable =
@@ -172,7 +172,7 @@ export function formatResultSetSqlInsert(
     (result.sourceTable
       ? `${result.sourceTable.schema}.${result.sourceTable.table}`
       : 'exported_rows');
-  const targetTable = quoteTablePath(dialect, rawTable);
+  const targetTable = opts?.qualifiedTableName ?? quoteTablePath(dialect, rawTable);
   const colList = result.columns.map((c) => quoteSqlIdent(dialect, c.name)).join(', ');
 
   if (result.rows.length === 0) {
@@ -236,7 +236,9 @@ export function formatResultSetSqlUpdate(
   const setIndices = nonPkIndices.length > 0 ? nonPkIndices : pkIndices;
 
   const statements = result.rows.map((row) => {
+    // Setting a column whose bytes were never loaded would wipe it
     const setPart = setIndices
+      .filter((idx) => readBinaryCell(row[idx] ?? null) !== 'incomplete')
       .map(
         (idx) =>
           `${quoteSqlIdent(dialect, result.columns[idx].name)} = ${formatSqlValueLiteral(
@@ -256,6 +258,7 @@ export function formatResultSetSqlUpdate(
       })
       .join(' AND ');
 
+    if (!setPart) return `-- Skipped row: binary data not loaded (${wherePart})`;
     return `UPDATE ${targetTable} SET ${setPart} WHERE ${wherePart};`;
   });
 

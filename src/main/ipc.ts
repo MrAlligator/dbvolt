@@ -4,12 +4,14 @@ import {
   buildObjectCountQuery,
   buildObjectDataQuery,
 } from '../shared/sql-mutations';
+import { isWriteSqlStatement } from '../shared/sql-safety';
 import type {
   ApplyMutationsRequest,
   ApplyMutationsResult,
   CellValue,
   ColumnMeta,
   ConnectionInput,
+  DbDialect,
   NativeBackupRequest,
   ObjectDataFetchRequest,
   ObjectDataFetchResult,
@@ -52,6 +54,16 @@ export interface IpcDependencies {
 }
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies): void {
+  // WHERE / ORDER BY filters are free text, so they need the same read-only guard as queries
+  const assertReadAllowed = (connectionId: string, sql: string, dialect: DbDialect): void => {
+    const profile = deps.store.listConnections().find((c) => c.id === connectionId);
+    if (profile?.readOnly && isWriteSqlStatement(sql, dialect)) {
+      throw new Error(
+        `Connection "${profile.name}" is marked Read-Only. Write/DDL statements are blocked.`
+      );
+    }
+  };
+
   const normalizeSqlPath = (p: string): string => {
     const abs = resolve(p);
     return process.platform === 'win32' ? abs.toLowerCase() : abs;
@@ -278,6 +290,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         whereClause: req.whereClause,
         orderByClause: req.orderByClause,
       });
+      assertReadAllowed(req.connectionId, sql, driver.dialect);
 
       const session = await driver.createTabSession(req.database);
       const started = performance.now();
@@ -285,6 +298,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         const out = await session.executeBatch(sql, {
           rowLimit: null,
           startLine: 1,
+          binaryMode: req.binaryMode,
         });
         const errMsg = out.messages.find((m) => m.level === 'error');
         if (errMsg) {
@@ -320,6 +334,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
         table: req.table,
         whereClause: req.whereClause,
       });
+      assertReadAllowed(req.connectionId, sql, driver.dialect);
 
       const session = await driver.createTabSession(req.database);
       try {

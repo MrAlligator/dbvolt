@@ -1,4 +1,6 @@
-import { DuckDBInstance } from '@duckdb/node-api';
+import { DuckDBBlobValue, DuckDBInstance, type DuckDBConnection } from '@duckdb/node-api';
+import type { BinaryCellMode } from '../../shared/binary-cell';
+import { splitSqlBatches } from '../sql/batch-lexer';
 import { quoteIdentifier } from '../sql/ddl-scripter';
 import type {
   BatchResultSet,
@@ -6,9 +8,38 @@ import type {
   ColumnMeta,
   ConnectionProfile,
   DatabaseSchemaBundle,
+  QueryMessage,
   SchemaObjectSummary,
 } from '../../shared/types';
 import { serializeCellValue, type DatabaseDriver, type TabSession } from './driver';
+
+interface DuckDbRows {
+  columns: string[];
+  columnTypes: string[];
+  rows: CellValue[][];
+  rowsChanged: number;
+}
+
+function serializeDuckDbValue(raw: unknown, binaryMode?: BinaryCellMode): CellValue {
+  if (raw instanceof DuckDBBlobValue) return serializeCellValue(raw.bytes, binaryMode);
+  // DATE, DECIMAL, LIST and friends are wrapper objects whose toString() is valid DuckDB text
+  if (raw !== null && typeof raw === 'object') return String(raw);
+  return serializeCellValue(raw, binaryMode);
+}
+
+async function runOn(
+  conn: DuckDBConnection,
+  sql: string,
+  binaryMode?: BinaryCellMode,
+): Promise<DuckDbRows> {
+  const reader = await conn.runAndReadAll(sql);
+  return {
+    columns: reader.columnNames(),
+    columnTypes: reader.columnTypes().map((t) => String(t)),
+    rows: reader.getRows().map((row) => row.map((cell) => serializeDuckDbValue(cell, binaryMode))),
+    rowsChanged: reader.rowsChanged,
+  };
+}
 
 export class DuckDbDriver implements DatabaseDriver {
   readonly dialect = 'duckdb' as const;
@@ -19,21 +50,19 @@ export class DuckDbDriver implements DatabaseDriver {
   private async getInstance(): Promise<DuckDBInstance> {
     if (!this.instancePromise) {
       const dbPath = this.profile.sqlitePath?.trim() || this.profile.database?.trim() || ':memory:';
-      this.instancePromise = DuckDBInstance.create(dbPath);
+      this.instancePromise =
+        this.profile.readOnly && dbPath !== ':memory:'
+          ? DuckDBInstance.create(dbPath, { access_mode: 'READ_ONLY' })
+          : DuckDBInstance.create(dbPath);
     }
     return this.instancePromise;
   }
 
-  private async runQuery(sql: string): Promise<{ columns: string[]; columnTypes: string[]; rows: CellValue[][] }> {
+  private async runQuery(sql: string): Promise<DuckDbRows> {
     const instance = await this.getInstance();
     const conn = await instance.connect();
     try {
-      const reader = await conn.runAndReadAll(sql);
-      const columns = reader.columnNames();
-      const columnTypes = reader.columnTypes().map((t) => String(t));
-      const rawRows = reader.getRows();
-      const rows: CellValue[][] = rawRows.map((rowArr) => rowArr.map((cell) => serializeCellValue(cell)));
-      return { columns, columnTypes, rows };
+      return await runOn(conn, sql);
     } finally {
       conn.closeSync();
     }
@@ -153,39 +182,65 @@ export class DuckDbDriver implements DatabaseDriver {
   }
 
   async createTabSession(): Promise<TabSession> {
+    // One connection per tab: transactions and temp tables live on the connection
+    const conn = await (await this.getInstance()).connect();
     let inTx = false;
     return {
       executeBatch: async (sql, options) => {
-        const start = performance.now();
-        const res = await this.runQuery(sql);
-        const limit = typeof options.rowLimit === 'number' ? options.rowLimit : res.rows.length;
-        const truncated = res.rows.length > limit;
-        const slicedRows = truncated ? res.rows.slice(0, limit) : res.rows;
-        const elapsed = Math.round(performance.now() - start);
-        const resultSet: BatchResultSet = {
-          index: 0,
-          columns: res.columns.map((name, i) => ({ name, dataType: res.columnTypes[i] ?? 'unknown' })),
-          rows: slicedRows,
-          truncated,
-          elapsedMs: elapsed,
-        };
-        return {
-          resultSets: res.columns.length > 0 ? [resultSet] : [],
-          messages: [{ level: 'info', text: `${res.rows.length} row(s) returned in ${elapsed} ms`, timestamp: new Date().toISOString() }],
-          affectedRows: res.rows.length,
-          hasOpenTransaction: inTx,
-        };
+        const resultSets: BatchResultSet[] = [];
+        const messages: QueryMessage[] = [];
+        let affectedRows = 0;
+
+        for (const stmt of splitSqlBatches(sql, 'duckdb', options.startLine)) {
+          const start = performance.now();
+          const endsTx = /^\s*(?:COMMIT|END|ROLLBACK|ABORT)\b/i.test(stmt.text);
+          try {
+            const res = await runOn(conn, stmt.text, options.binaryMode);
+            if (/^\s*(?:BEGIN|START\s+TRANSACTION)\b/i.test(stmt.text)) inTx = true;
+            else if (endsTx) inTx = false;
+
+            const elapsedMs = Math.round(performance.now() - start);
+            affectedRows += res.rowsChanged;
+            if (res.columns.length > 0) {
+              const limit = options.rowLimit ?? res.rows.length;
+              resultSets.push({
+                index: resultSets.length,
+                columns: res.columns.map((name, i) => ({ name, dataType: res.columnTypes[i] ?? 'unknown' })),
+                rows: res.rows.slice(0, limit),
+                truncated: res.rows.length > limit,
+                elapsedMs,
+              });
+            }
+            messages.push({
+              level: 'info',
+              text: `${res.rows.length} row(s) returned in ${elapsedMs} ms`,
+              timestamp: new Date().toISOString(),
+            });
+          } catch (err) {
+            // A failed COMMIT has already rolled the transaction back
+            if (endsTx) inTx = false;
+            messages.push({
+              level: 'error',
+              text: err instanceof Error ? err.message : String(err),
+              line: stmt.startLine,
+              timestamp: new Date().toISOString(),
+            });
+            break;
+          }
+        }
+
+        return { resultSets, messages, affectedRows, hasOpenTransaction: inTx };
       },
-      cancelCurrent: async () => {},
+      cancelCurrent: async () => conn.interrupt(),
       hasOpenTransaction: () => inTx,
       rollbackAndClose: async () => {
-        if (inTx) {
-          try {
-            await this.runQuery('ROLLBACK');
-          } catch {
-            // ignore
-          }
+        try {
+          if (inTx) await conn.run('ROLLBACK');
+        } catch {
+          // Closing the connection discards the transaction anyway
+        } finally {
           inTx = false;
+          conn.closeSync();
         }
       },
     };

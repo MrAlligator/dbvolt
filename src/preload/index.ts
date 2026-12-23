@@ -66,6 +66,8 @@ const api: DbVoltApi = {
     isMaximized: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_MAXIMIZED),
     close: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CLOSE),
     restart: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_RESTART),
+    confirm: (message, cancelLabel) =>
+      ipcRenderer.sendSync(IPC_CHANNELS.WINDOW_CONFIRM, message, cancelLabel) === true,
   },
   updater: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_STATE),

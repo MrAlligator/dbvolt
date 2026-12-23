@@ -1,7 +1,7 @@
 {
   "name": "dbvolt",
   "productName": "DBVolt",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Lightweight native Windows SQL Studio for SQL Server, PostgreSQL, MySQL, and SQLite",
   "license": "MIT",
   "author": "DBVolt Contributors <noreply@users.noreply.github.com>",
@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",
+    "guide:record": "node scripts/record-guide.mjs",
     "package:win": "electron-vite build && electron-builder --win --dir",
     "dist:win": "electron-vite build && electron-builder --win",
     "dist:mac": "electron-vite build && electron-builder --mac",

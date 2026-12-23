@@ -9,6 +9,14 @@ import type {
   SchemaObjectSummary,
 } from '../../shared/types';
 
+import { encodeBinaryCell, type BinaryCellMode } from '../../shared/binary-cell';
+
+export interface BatchExecutionOptions {
+  rowLimit: RowLimitOption;
+  startLine: number;
+  binaryMode?: BinaryCellMode;
+}
+
 export interface BatchExecutionOutput {
   resultSets: BatchResultSet[];
   messages: QueryMessage[];
@@ -20,7 +28,7 @@ export interface BatchExecutionOutput {
 export interface TabSession {
   executeBatch(
     sql: string,
-    options: { rowLimit: RowLimitOption; startLine: number }
+    options: BatchExecutionOptions
   ): Promise<BatchExecutionOutput>;
   cancelCurrent(): Promise<void>;
   hasOpenTransaction(): boolean;
@@ -55,7 +63,7 @@ export interface DatabaseDriver {
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 
-export function serializeCellValue(raw: unknown): CellValue {
+export function serializeCellValue(raw: unknown, binaryMode: BinaryCellMode = 'preview'): CellValue {
   if (raw === null || raw === undefined) {
     return null;
   }
@@ -80,8 +88,11 @@ export function serializeCellValue(raw: unknown): CellValue {
   if (raw instanceof Date) {
     return raw.toISOString();
   }
-  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
-    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+    if (binaryMode === 'hex') {
+      return encodeBinaryCell(buf.toString('hex'));
+    }
     const previewHex = buf.subarray(0, 8).toString('hex');
     const ellipsis = buf.byteLength > 8 ? '...' : '';
     return `[0x${previewHex}${ellipsis} (${buf.byteLength} bytes)]`;

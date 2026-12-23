@@ -7,15 +7,16 @@ import type {
   DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
-  RowLimitOption,
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { isWriteSqlStatement } from '../../shared/sql-safety';
 import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { mapErrorLine } from '../sql/batch-lexer';
 import { quoteIdentifier } from '../sql/ddl-scripter';
 import {
   serializeCellValue,
+  type BatchExecutionOptions,
   type BatchExecutionOutput,
   type DatabaseDriver,
   type TabSession,
@@ -380,6 +381,13 @@ export class MysqlDriver implements DatabaseDriver {
     const activeDb = database || this.profile.database;
     const conn = await this.openConnection(activeDb);
     const openKillConn = (): Promise<MysqlConnectionLike> => this.openConnection(activeDb);
+    if (this.profile.readOnly) {
+      try {
+        await conn.query('SET SESSION TRANSACTION READ ONLY');
+      } catch {
+        // Unsupported before MySQL 5.6; SessionManager still checks the SQL
+      }
+    }
     let openTransaction = false;
     let currentDb = activeDb;
 
@@ -397,7 +405,7 @@ export class MysqlDriver implements DatabaseDriver {
     return {
       async executeBatch(
         sql: string,
-        options: { rowLimit: RowLimitOption; startLine: number }
+        options: BatchExecutionOptions
       ): Promise<BatchExecutionOutput> {
         const resultSets: BatchResultSet[] = [];
         const messages: QueryMessage[] = [];
@@ -412,7 +420,10 @@ export class MysqlDriver implements DatabaseDriver {
 
         try {
           if (canStreamEarly && rawConn) {
+            // Killing CALL or INSERT ... RETURNING would leave the work half done
+            const canCancelAtLimit = !isWriteSqlStatement(sql, 'mysql');
             let limitCancelTriggered = false;
+            let limitCancel: Promise<unknown> | null = null;
             await new Promise<void>((resolve, reject) => {
               const q = rawConn.query({ sql, rowsAsArray: true });
               q.on('fields', (rawCols: MysqlFieldPacketLike[]) => {
@@ -435,13 +446,13 @@ export class MysqlDriver implements DatabaseDriver {
                   if (!currentSet) return;
                   if (cap !== null && currentSet.rows.length >= cap) {
                     currentSet.truncated = true;
-                    if (!limitCancelTriggered) {
+                    if (canCancelAtLimit && !limitCancelTriggered) {
                       limitCancelTriggered = true;
-                      void cancelQuery().catch(() => undefined);
+                      limitCancel = cancelQuery().catch(() => undefined);
                     }
                     return;
                   }
-                  currentSet.rows.push(row.map((c) => serializeCellValue(c)));
+                  currentSet.rows.push(row.map((c) => serializeCellValue(c, options.binaryMode)));
                 } else {
                   const hdr = row as MysqlResultHeaderLike | undefined;
                   if (typeof hdr?.affectedRows === 'number') {
@@ -464,6 +475,8 @@ export class MysqlDriver implements DatabaseDriver {
               });
               q.on('end', () => resolve());
             });
+            // A late KILL would otherwise hit the next statement on this session
+            await limitCancel;
             const elapsedMs = Math.round(performance.now() - started);
             for (const rs of resultSets) {
               rs.elapsedMs = elapsedMs;
@@ -493,7 +506,7 @@ export class MysqlDriver implements DatabaseDriver {
                       name: f.name,
                       dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
                     })),
-                    rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                    rows: sliced.map((r) => r.map((c) => serializeCellValue(c, options.binaryMode))),
                     truncated,
                     elapsedMs,
                   });
@@ -516,7 +529,7 @@ export class MysqlDriver implements DatabaseDriver {
                   name: f.name,
                   dataType: (f.columnType && MYSQL_TYPE_NAMES[f.columnType]) || 'varchar',
                 })),
-                rows: sliced.map((r) => r.map((c) => serializeCellValue(c))),
+                rows: sliced.map((r) => r.map((c) => serializeCellValue(c, options.binaryMode))),
                 truncated,
                 elapsedMs,
               });

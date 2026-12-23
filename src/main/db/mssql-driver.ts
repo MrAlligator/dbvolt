@@ -7,15 +7,16 @@ import type {
   DatabaseSchemaBundle,
   ForeignKeyRef,
   QueryMessage,
-  RowLimitOption,
   SchemaBundleObject,
   SchemaObjectSummary,
 } from '../../shared/types';
+import { isWriteSqlStatement } from '../../shared/sql-safety';
 import { extractSqlStatementsWithRanges } from '../../shared/sql-statements';
 import { mapErrorLine } from '../sql/batch-lexer';
 import { buildTableScript, quoteIdentifier } from '../sql/ddl-scripter';
 import {
   serializeCellValue,
+  type BatchExecutionOptions,
   type BatchExecutionOutput,
   type DatabaseDriver,
   type TabSession,
@@ -606,7 +607,7 @@ export class MssqlDriver implements DatabaseDriver {
     return {
       async executeBatch(
         sql: string,
-        options: { rowLimit: RowLimitOption; startLine: number }
+        options: BatchExecutionOptions
       ): Promise<BatchExecutionOutput> {
         const req = pool.request() as MssqlRequestLike & { _isBatch?: boolean };
         req.arrayRowMode = true;
@@ -617,8 +618,12 @@ export class MssqlDriver implements DatabaseDriver {
         activeReq = req;
 
         const cap = options.rowLimit;
+        // Cancelling a write or procedure stops it halfway, and can roll back an open transaction
         const canCancelEarly =
-          cap !== null && extractSqlStatementsWithRanges(sql, 'mssql').length <= 1;
+          cap !== null &&
+          !openTransaction &&
+          !isWriteSqlStatement(sql, 'mssql') &&
+          extractSqlStatementsWithRanges(sql, 'mssql').length <= 1;
         let limitCancelTriggered = false;
         let streamError: unknown = null;
         const streamedSets: BatchResultSet[] = [];
@@ -666,7 +671,7 @@ export class MssqlDriver implements DatabaseDriver {
             return;
           }
           const cells = Array.isArray(rawRow) ? rawRow : Object.values(rawRow ?? {});
-          currentSet.rows.push(cells.map((cell) => serializeCellValue(cell)));
+          currentSet.rows.push(cells.map((cell) => serializeCellValue(cell, options.binaryMode)));
         });
 
         req.on('error', (err: unknown) => {
@@ -717,7 +722,7 @@ export class MssqlDriver implements DatabaseDriver {
                   name: c.name,
                   dataType: extractMssqlTypeName(c),
                 })),
-                rows: sliced.map((row) => row.map((cell) => serializeCellValue(cell))),
+                rows: sliced.map((row) => row.map((cell) => serializeCellValue(cell, options.binaryMode))),
                 truncated,
                 elapsedMs,
               });

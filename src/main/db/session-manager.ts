@@ -225,14 +225,18 @@ export class SessionManager {
     return { entry, profile, metaDriver };
   }
 
-  async executeTabQuery(req: QueryExecutionRequest): Promise<QueryExecutionResult> {
+  /** `allowOnReadOnly` is for app-built statements such as BACKUP, never for user SQL. */
+  async executeTabQuery(
+    req: QueryExecutionRequest,
+    opts: { allowOnReadOnly?: boolean } = {}
+  ): Promise<QueryExecutionResult> {
     const overallStarted = performance.now();
     const { entry, profile, metaDriver } = await this.ensurePinnedTabSession(
       req.tabId,
       req.connectionId,
       req.database
     );
-    if (profile.readOnly && isWriteSqlStatement(req.sql, profile.dialect)) {
+    if (profile.readOnly && !opts.allowOnReadOnly && isWriteSqlStatement(req.sql, profile.dialect)) {
       throw new Error(
         `Connection "${profile.name}" is marked Read-Only. Write/DDL statements are blocked.`
       );
@@ -409,6 +413,10 @@ export class SessionManager {
   }): Promise<ExplainPlanResult> {
     const started = performance.now();
     const { profile } = this.store.getConnectionWithSecret(req.connectionId);
+    // EXPLAIN only covers the first statement; the database would execute the rest for real
+    if (splitSqlBatches(req.sql, profile.dialect).length > 1) {
+      throw new Error('Explain Plan works on one statement at a time. Select a single statement first.');
+    }
     const metaDriver = await this.getMetadataDriver(req.connectionId);
     const targetDb =
       req.database !== undefined

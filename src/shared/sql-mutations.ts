@@ -1,3 +1,4 @@
+import { assertNoIncompleteBinary, formatBinaryLiteral, readBinaryCell } from './binary-cell';
 import type { CellValue, ColumnMeta, DbDialect, SchemaObjectSummary } from './types';
 
 export interface StructureColumnDraft {
@@ -241,8 +242,16 @@ export function formatSqlLiteral(
     return `'${String(value)}'`;
   }
 
+  const binary = readBinaryCell(value);
+  if (binary === 'incomplete') {
+    return 'NULL /* binary data not loaded */';
+  }
+  if (binary) {
+    return formatBinaryLiteral(dialect, binary.hex);
+  }
+
   const str = String(value);
-  if (dialect === 'mysql') {
+  if (dialect === 'mysql' || dialect === 'clickhouse') {
     const escaped = str.replace(/\\/g, '\\\\').replace(/'/g, "''");
     return `'${escaped}'`;
   }
@@ -333,6 +342,14 @@ export function buildDataMutationStatements(args: {
   for (const col of columns) {
     colTypeMap.set(col.name.toLowerCase(), col.dataType);
     canonicalColNameMap.set(col.name.toLowerCase(), col.name);
+  }
+
+  for (const rec of [
+    ...deletes.map((d) => d.keyValues),
+    ...updates.flatMap((u) => [u.keyValues, u.changesByCol]),
+    ...inserts.map((i) => i.valuesByCol),
+  ]) {
+    for (const [col, val] of Object.entries(rec)) assertNoIncompleteBinary(val, col);
   }
 
   const statements: string[] = [];
