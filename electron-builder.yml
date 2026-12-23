@@ -23,8 +23,8 @@ extraResources:
     to: icon.ico
   - from: resources/icon.png
     to: icon.png
-# The native modules use Node-API, so the installed 64-bit files work as they are. CI turns this
-# on, because its 32-bit Windows and Intel Mac builds need modules for another architecture.
+# The native modules use Node-API, so the installed files work as they are. CI turns this on for
+# macOS only, because the Intel build is made on an ARM runner.
 npmRebuild: false
 asarUnpack:
   - "**/*.node"
@@ -36,7 +36,6 @@ win:
     - target: nsis
       arch:
         - x64
-        - ia32
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
