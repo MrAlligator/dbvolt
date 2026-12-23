@@ -52,6 +52,8 @@ jobs:
           npm test
 
       - name: Build installer
+        # PowerShell would split -c.npmRebuild at the dot
+        shell: bash
         # A manual run only builds; it must never touch an existing release
         run: ${{ matrix.dist_cmd }} ${{ github.ref_type != 'tag' && '--publish never' || '' }}
         env:
