@@ -9,9 +9,17 @@ function escapeCsvField(raw: string): string {
   return raw;
 }
 
+/** Text that Excel would run as a formula. Phone numbers and plain numbers are left alone. */
+function isSpreadsheetFormula(text: string): boolean {
+  return /^[=+\-@\t\r]/.test(text) && !/^[+-][\d\s.,()-]*$/.test(text);
+}
+
 function cellToCsvString(val: CellValue): string {
   if (val === null || val === undefined) {
     return '';
+  }
+  if (typeof val === 'string' && isSpreadsheetFormula(val)) {
+    return escapeCsvField(`'${val}`);
   }
   return escapeCsvField(String(val));
 }

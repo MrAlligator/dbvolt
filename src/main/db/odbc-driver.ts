@@ -57,6 +57,10 @@ export class OdbcDriver implements DatabaseDriver {
         throw new Error('ODBC DSN or connection parameters are required.');
       }
       this.poolPromise = odbc.pool(connStr);
+      // A failed attempt must not be reused, nor block closing or deleting the connection
+      this.poolPromise.catch(() => {
+        this.poolPromise = null;
+      });
     }
     return this.poolPromise;
   }
@@ -287,9 +291,9 @@ export class OdbcDriver implements DatabaseDriver {
 
   async closePool(): Promise<void> {
     if (this.poolPromise) {
-      const pool = await this.poolPromise;
-      await pool.close();
+      const pool = await this.poolPromise.catch(() => null);
       this.poolPromise = null;
+      await pool?.close();
     }
   }
 }

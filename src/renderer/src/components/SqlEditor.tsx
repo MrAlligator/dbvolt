@@ -94,6 +94,7 @@ import { LiveQueryTimer } from './LiveQueryTimer';
 import { MultiDbRunPopover } from './MultiDbRunPopover';
 import { RowLimitControl } from './RowLimitControl';
 import { SqlEditorContextMenu } from './SqlEditorContextMenu';
+import { canOpenAsVisualQuery } from '../../../shared/sql-to-visual-query';
 
 const DIALECT_DOT: Record<DbDialect, string> = {
   mssql: '#60a5fa',
@@ -2449,6 +2450,18 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             database: activeTab.database,
             sql: ctxMenu.targetSql,
             title: `Diagram: ${activeTab.title.replace(/\.sql$/i, '')}`,
+          });
+        }}
+        canOpenInBuilder={
+          ctxMenu.open &&
+          Boolean(activeTab.connectionId) &&
+          canOpenAsVisualQuery(ctxMenu.targetSql, activeDialectRef.current)
+        }
+        onOpenInBuilder={() => {
+          getWorkspaceStore().getState().openVisualQueryBuilderModal({
+            connectionId: activeTab.connectionId ?? undefined,
+            database: effectiveDb || activeTab.database || undefined,
+            source: { tabId: activeTab.id, from: ctxMenu.from, sql: ctxMenu.targetSql },
           });
         }}
         onExplainPlan={() => {

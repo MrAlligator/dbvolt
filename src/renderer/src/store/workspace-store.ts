@@ -260,6 +260,12 @@ export interface ForeignKeyPeekState {
   result: BatchResultSet | null;
 }
 
+export interface VisualQuerySource {
+  tabId: string;
+  from: number;
+  sql: string;
+}
+
 export interface WorkspaceState {
   theme: UiTheme;
   language: UiLanguage;
@@ -310,6 +316,8 @@ export interface WorkspaceState {
     open: boolean;
     connectionId?: string;
     database?: string;
+    /** Statement to load into the builder, and where it sits so it can be replaced */
+    source?: VisualQuerySource;
   };
   dataTransferModal: {
     open: boolean;
@@ -456,7 +464,11 @@ export interface WorkspaceState {
   closeSchemaSyncModal(): void;
   openDataDictionaryModal(opts?: { connectionId?: string; database?: string }): void;
   closeDataDictionaryModal(): void;
-  openVisualQueryBuilderModal(opts?: { connectionId?: string; database?: string }): void;
+  openVisualQueryBuilderModal(opts?: {
+    connectionId?: string;
+    database?: string;
+    source?: VisualQuerySource;
+  }): void;
   closeVisualQueryBuilderModal(): void;
   openDataTransferModal(opts?: { connectionId?: string; database?: string }): void;
   closeDataTransferModal(): void;
@@ -609,6 +621,8 @@ export interface WorkspaceState {
   explainTabQuery(tabId: string, opts?: { explicitSql?: string }): Promise<void>;
   clearQueryHistory(): Promise<void>;
   insertSqlIntoActiveTab(sql: string): void;
+  /** Returns false when the statement is no longer where it was. */
+  replaceSqlInTab(source: VisualQuerySource, sql: string): boolean;
   reRunResultTab(
     tabId: string,
     resultTabId?: string | null,
@@ -1542,6 +1556,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           open: true,
           connectionId: opts?.connectionId,
           database: opts?.database,
+          source: opts?.source,
         },
       });
     },
@@ -4467,6 +4482,16 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
         await api.history.clear();
       }
       set({ queryHistory: [] });
+    },
+
+    replaceSqlInTab(source: VisualQuerySource, sql: string): boolean {
+      const tab = get().tabs.find((t) => t.id === source.tabId);
+      const end = source.from + source.sql.length;
+      if (!tab || tab.sql.slice(source.from, end) !== source.sql) return false;
+      const rest = tab.sql.slice(end);
+      const next = /^\s*;/.test(rest) ? sql.replace(/;\s*$/, '') : sql;
+      get().updateTabSql(tab.id, tab.sql.slice(0, source.from) + next + rest);
+      return true;
     },
 
     insertSqlIntoActiveTab(sql: string): void {

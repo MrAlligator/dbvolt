@@ -590,7 +590,7 @@ export function TopBar(): React.JSX.Element {
                   {
                     icon: Workflow,
                     label: 'Visual Query Builder',
-                    onClick: openVisualQueryBuilderModal,
+                    onClick: () => openVisualQueryBuilderModal(),
                   },
                   {
                     icon: Repeat,

@@ -90,7 +90,8 @@ export function parseCsvImportText(
 
   const headers = records[0].map((h, idx) => h.trim() || `col_${idx + 1}`);
   const rows: CellValue[][] = records.slice(1).map((rec) =>
-    headers.map((_, idx) => (rec[idx] !== undefined ? rec[idx] : null))
+    // CSV exports put ' in front of text that a spreadsheet would run as a formula
+    headers.map((_, idx) => (rec[idx] !== undefined ? rec[idx].replace(/^'(?=[=+\-@\t\r])/, '') : null))
   );
 
   return { headers, rows };

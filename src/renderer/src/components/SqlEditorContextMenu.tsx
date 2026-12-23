@@ -16,6 +16,7 @@ import {
   PlusSquare,
   Scissors,
   Sparkles,
+  TableProperties,
   Workflow,
 } from 'lucide-react';
 import { convertSqlToCode, type SqlCodeTarget } from '../../../shared/sql-to-code';
@@ -35,6 +36,8 @@ export interface SqlEditorContextMenuProps {
   onRunMultiDb: () => void;
   onRunRowCount: () => void;
   onShowDiagram: () => void;
+  canOpenInBuilder: boolean;
+  onOpenInBuilder: () => void;
   onExplainPlan: () => void;
   onAskAi: () => void;
   onCut: () => void;
@@ -62,6 +65,8 @@ export function SqlEditorContextMenu({
   onRunMultiDb,
   onRunRowCount,
   onShowDiagram,
+  canOpenInBuilder,
+  onOpenInBuilder,
   onExplainPlan,
   onAskAi,
   onCut,
@@ -263,6 +268,20 @@ export function SqlEditorContextMenu({
         <span className="flex items-center gap-2">
           <Workflow className="h-3.5 w-3.5" style={{ color: '#38bdf8' }} />
           <span className="truncate">{t.showDiagramMenu}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        disabled={!canOpenInBuilder}
+        onMouseEnter={() => setCodeSubOpen(false)}
+        onClick={() => runAndClose(onOpenInBuilder)}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <TableProperties className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+          <span className="truncate">{t.editorCtxOpenInBuilder}</span>
         </span>
       </button>
 

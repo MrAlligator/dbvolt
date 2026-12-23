@@ -64,7 +64,7 @@ You can also open it from the app: press `Ctrl+P` and choose **User Guide**. The
 Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
 - **Schema Sync (Structure Diff):** Compare tables, columns, indexes, and constraints between two databases and generate ordered `CREATE` / `ALTER` / `DROP` migration scripts.
 - **Data Transfer & PK Diff Sync:** Transfer rows across connections/dialects or compute `INSERT` / `UPDATE` diffs by Primary Key (with automatic truncation warnings).
-- **Visual Query Builder:** Pick tables, auto-detect `JOIN` relationships, and build a `SELECT` or `UPDATE`. For an `UPDATE`, preview the old and new values before you run it.
+- **Visual Query Builder:** Pick tables, auto-detect `JOIN` relationships, and build a `SELECT` or `UPDATE`. For an `UPDATE`, preview the old and new values before you run it. Right-click a query in the editor to open it in the builder.
 - **ER Diagram Viewer:** Interactive entity-relationship diagrams from sidebar tables or directly from `JOIN` queries (showing selected columns).
 - **Data Import Wizard:** Parse and map **CSV** or **JSON** files into target tables with column auto-mapping.
 - **Backup / Dump & Restore:** Generate `.sql` schema + data dumps and restore SQL scripts transactionally, or use the native `pg_dump` / `mysqldump` tools for full PostgreSQL and MySQL backups.
@@ -104,7 +104,7 @@ Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
 
 ### Prerequisites
 - **Node.js** 20+ and **npm**
-- Windows 10/11 (primary target; see [Cross-Platform Builds](#building-installers))
+- Windows 10/11, 64-bit (primary target; see [Cross-Platform Builds](#building-installers))
 
 ### Setup & Run
 ```powershell

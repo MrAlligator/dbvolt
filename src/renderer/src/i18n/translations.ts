@@ -669,6 +669,7 @@ export interface TranslationDictionary {
   autoRefreshLabel: string;
   wordWrapToggleBtn: string;
   showDiagramMenu: string;
+  editorCtxOpenInBuilder: string;
   diagramTabPrefix: string;
   diagramConnectedOnly: string;
   diagramAllSchemaTables: string;
@@ -1427,6 +1428,7 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoRefreshLabel: 'Auto-refresh',
     wordWrapToggleBtn: 'Wrap cell text',
     showDiagramMenu: 'Show Diagram',
+    editorCtxOpenInBuilder: 'Edit in Visual Query Builder',
     diagramTabPrefix: 'Diagram',
     diagramConnectedOnly: 'Connected',
     diagramAllSchemaTables: 'All Tables',
@@ -2186,6 +2188,7 @@ export const TRANSLATIONS: Record<UiLanguage, TranslationDictionary> = {
     autoRefreshLabel: 'Segarkan otomatis',
     wordWrapToggleBtn: 'Bungkus teks sel',
     showDiagramMenu: 'Lihat Diagram',
+    editorCtxOpenInBuilder: 'Ubah di Visual Query Builder',
     diagramTabPrefix: 'Diagram',
     diagramConnectedOnly: 'Terhubung',
     diagramAllSchemaTables: 'Semua Tabel',

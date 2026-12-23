@@ -8,6 +8,7 @@ import {
   Link2,
   Loader2,
   Plus,
+  Replace,
   Search,
   Table2,
   Trash2,
@@ -31,6 +32,10 @@ import {
   type VisualUpdateAssignment,
   type VisualWhereOp,
 } from '../../../shared/visual-query-builder';
+import {
+  parseSqlToVisualQuery,
+  type VisualParseProblem,
+} from '../../../shared/sql-to-visual-query';
 import type { SchemaBundleObject } from '../../../shared/types';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { useDatabaseTargetPicker } from '../utils/use-database-target-picker';
@@ -56,6 +61,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabId = useWorkspaceStore((s) => s.activeTabId);
   const insertSqlIntoActiveTab = useWorkspaceStore((s) => s.insertSqlIntoActiveTab);
+  const replaceSqlInTab = useWorkspaceStore((s) => s.replaceSqlInTab);
   const openNewTab = useWorkspaceStore((s) => s.openNewTab);
   const language = useWorkspaceStore((s) => s.language);
 
@@ -92,11 +98,50 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
 
   const dialect = conn?.dialect ?? 'mssql';
 
+  const source = modal.source;
+  const [sourceState, setSourceState] = useState<'pending' | 'loaded' | 'failed'>('pending');
+  const [sourceNote, setSourceNote] = useState<VisualParseProblem | null>(null);
+
+  useEffect(() => {
+    if (!source || !bundle || sourceState !== 'pending') return;
+    const parsed = parseSqlToVisualQuery(source.sql, dialect, bundle);
+    if (!parsed.ok) {
+      setSourceNote(parsed.reason);
+      setSourceState('failed');
+      return;
+    }
+    const { spec } = parsed;
+    setQueryMode(spec.mode ?? 'select');
+    setCanvasTables(spec.tables);
+    setSelectedCols(spec.selectedColumns);
+    setJoins(spec.joins);
+    setWheres(spec.wheres);
+    setOrders(spec.orders);
+    setLimit(spec.limit ?? null);
+    setUpdateTargetTableId(spec.updateTargetTableId ?? '');
+    setUpdateAssignments(spec.updateAssignments ?? []);
+    setClauseTab(spec.mode === 'update' ? 'set' : spec.joins.length > 0 ? 'joins' : 'where');
+    if (parsed.droppedComments) {
+      setSourceNote({
+        en: 'Comments inside the query are not kept if you replace the original.',
+        id: 'Komentar di dalam query tidak ikut tersimpan jika query asli diganti.',
+      });
+    }
+    setSourceState('loaded');
+  }, [source, bundle, dialect, sourceState]);
+
   useEffect(() => {
     if (!modal.open || !connId || !effectiveDb || bundle) return;
     setLoading(true);
     void loadSchemaBundle(connId, effectiveDb)
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        if (!source) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        setSourceNote({
+          en: `Could not read the tables of this database: ${detail}`,
+          id: `Daftar tabel database ini tidak bisa dibaca: ${detail}`,
+        });
+      })
       .finally(() => setLoading(false));
   }, [modal.open, connId, effectiveDb, bundle, loadSchemaBundle]);
 
@@ -107,12 +152,25 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
     return objs.filter((o) => `${o.schema}.${o.name}`.toLowerCase().includes(q));
   }, [bundle, searchText]);
 
-  const getObjectForCanvasTable = (tbl: VisualQueryTable): SchemaBundleObject | undefined =>
-    bundle?.objects.find(
+  const getObjectForCanvasTable = (
+    tbl: VisualQueryTable
+  ): Pick<SchemaBundleObject, 'columns'> | undefined => {
+    if (tbl.subquery) {
+      return {
+        columns: tbl.subquery.columns.map((name) => ({
+          name,
+          dataType: '',
+          nullable: true,
+          isPrimaryKey: false,
+        })),
+      };
+    }
+    return bundle?.objects.find(
       (o) =>
         o.schema.toLowerCase() === tbl.schema.toLowerCase() &&
         o.name.toLowerCase() === tbl.name.toLowerCase()
     );
+  };
 
   const addTableToCanvas = (obj: SchemaBundleObject): void => {
     const used = new Set(canvasTables.map((t) => t.alias));
@@ -178,7 +236,9 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
 
   const effectiveUpdateTargetTable = useMemo(
     () =>
-      canvasTables.find((t) => t.id === updateTargetTableId) ?? canvasTables[0] ?? null,
+      canvasTables.find((t) => t.id === updateTargetTableId) ??
+      canvasTables.find((t) => !t.subquery) ??
+      null,
     [canvasTables, updateTargetTableId]
   );
 
@@ -219,6 +279,10 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
     () => (queryMode === 'update' ? buildVisualUpdatePreviewSql(visualSpec) : ''),
     [queryMode, visualSpec]
   );
+
+  // A loaded query can carry a limit that is not one of the presets
+  const presets: Array<number | null> = [100, 500, 1000, null];
+  const limitChoices = presets.includes(limit) ? presets : [limit, ...presets];
 
   const updateIncomplete =
     queryMode === 'update' &&
@@ -316,6 +380,16 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {sourceNote && (
+          <div
+            role="status"
+            className="border-b px-5 py-2 text-xs break-words"
+            style={{ borderColor: 'var(--border-hairline)', color: 'var(--status-warn)' }}
+          >
+            {language === 'id' ? sourceNote.id : sourceNote.en}
+          </div>
+        )}
 
         {/* Main Workspace */}
         <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
@@ -473,7 +547,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                         >
                           <div className="flex min-w-0 items-center gap-1.5 font-mono">
                             <span className="truncate font-semibold">
-                              {tbl.schema}.{tbl.name}
+                              {tbl.subquery ? 'Subquery' : `${tbl.schema}.${tbl.name}`}
                             </span>
                             <span
                               className="shrink-0 rounded px-1 py-0.2 text-[10px]"
@@ -496,10 +570,22 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                         </div>
 
                         <div className="max-h-48 space-y-0.5 overflow-y-auto p-1.5 text-[11px]">
+                          {selectedCols.some((c) => c.tableId === tbl.id && c.column === '*') && (
+                            <label className="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 hover:bg-[var(--bg-hover)]">
+                              <input
+                                type="checkbox"
+                                checked
+                                onChange={() => toggleColumn(tbl.id, '*')}
+                              />
+                              <span className="font-mono">COUNT(*)</span>
+                            </label>
+                          )}
                           {cols.map((col) => {
-                            const checked = selectedCols.some(
+                            const chosen = selectedCols.filter(
                               (c) => c.tableId === tbl.id && c.column === col.name
                             );
+                            const checked = chosen.length > 0;
+                            const aggregates = chosen.flatMap((c) => c.agg || []).join(', ');
                             return (
                               <label
                                 key={col.name}
@@ -518,6 +604,14 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                                     <Link2 className="h-3 w-3 shrink-0 text-sky-400" />
                                   )}
                                   <span className="truncate font-mono">{col.name}</span>
+                                  {aggregates && (
+                                    <span
+                                      className="shrink-0 text-[10px]"
+                                      style={{ color: 'var(--accent-text)' }}
+                                    >
+                                      {aggregates}
+                                    </span>
+                                  )}
                                 </span>
                                 <span
                                   className="shrink-0 font-mono text-[10px]"
@@ -529,6 +623,17 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                             );
                           })}
                         </div>
+                        {tbl.subquery && (
+                          <pre
+                            className="max-h-32 overflow-auto border-t p-2 font-mono text-[10px] leading-relaxed"
+                            style={{
+                              borderColor: 'var(--border-hairline)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            {tbl.subquery.sql}
+                          </pre>
+                        )}
                       </div>
                     );
                   })}
@@ -591,7 +696,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                           color: 'var(--status-warn)',
                         }}
                       >
-                        {canvasTables.map((tbl) => (
+                        {canvasTables.filter((tbl) => !tbl.subquery).map((tbl) => (
                           <option key={tbl.id} value={tbl.id}>
                             {tbl.name} ({tbl.alias})
                           </option>
@@ -1085,7 +1190,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                   <div className="space-y-2 text-[11px]">
                     <div className="flex items-center gap-2">
                       <span style={{ color: 'var(--text-muted)' }}>Row Limit:</span>
-                      {[100, 500, 1000, null].map((lim) => (
+                      {limitChoices.map((lim) => (
                         <button
                           key={String(lim)}
                           type="button"
@@ -1191,6 +1296,32 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
                     {copiedSql ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                     <span>{copiedSql ? 'Copied' : 'Copy'}</span>
                   </button>
+
+                  {source && sourceState === 'loaded' && connId === modal.connectionId && (
+                    <button
+                      type="button"
+                      disabled={canvasTables.length === 0 || updateIncomplete}
+                      onClick={() => {
+                        if (replaceSqlInTab(source, generatedSql)) {
+                          closeModal();
+                          return;
+                        }
+                        setSourceNote({
+                          en: 'The original query has changed, so it was not replaced. Use Insert instead.',
+                          id: 'Query asli sudah berubah, jadi tidak diganti. Gunakan Sisipkan.',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--accent-text)',
+                      }}
+                    >
+                      <Replace className="h-3 w-3" />
+                      <span>{language === 'id' ? 'Ganti Query Asli' : 'Replace Original'}</span>
+                    </button>
+                  )}
 
                   {activeTab && (!activeTab.tabType || activeTab.tabType === 'query') && (
                     <button

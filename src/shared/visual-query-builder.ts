@@ -22,6 +22,8 @@ export interface VisualQueryTable {
   schema: string;
   name: string;
   alias: string;
+  /** Set when the table is a subquery: its SQL is kept as written */
+  subquery?: { sql: string; columns: string[] };
 }
 
 export interface VisualQueryJoin {
@@ -35,6 +37,7 @@ export interface VisualQueryJoin {
 
 export interface VisualQueryColumn {
   tableId: string;
+  /** '*' only together with COUNT */
   column: string;
   alias?: string;
   agg?: VisualAggFn;
@@ -82,7 +85,7 @@ export interface VisualQuerySpec {
 const NUMERIC_LITERAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const QUOTED_LITERAL_RE = /^'(?:[^']|'')*'$/;
 
-function formatLiteralForWhere(raw: string, op: VisualWhereOp): string {
+export function formatLiteralForWhere(raw: string, op: VisualWhereOp): string {
   const trimmed = raw.trim();
   if (op === 'IN') {
     const inner = trimmed.replace(/^\((.*)\)$/, '$1');
@@ -179,7 +182,7 @@ export function suggestAutoJoins(
   return joins;
 }
 
-function formatLiteralForSet(raw: string): string {
+export function formatLiteralForSet(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toUpperCase() === 'NULL') return 'NULL';
   if (NUMERIC_LITERAL_RE.test(trimmed)) return trimmed;
@@ -215,6 +218,10 @@ function buildUpdateRhs(
   return formatLiteralForSet(a.value);
 }
 
+function tableSource(dialect: DbDialect, t: VisualQueryTable): string {
+  return t.subquery ? `(\n${t.subquery.sql}\n)` : qualifyObject(dialect, t.schema, t.name);
+}
+
 function buildJoinLines(
   dialect: DbDialect,
   baseTable: VisualQueryTable,
@@ -222,38 +229,42 @@ function buildJoinLines(
   joins: VisualQueryJoin[],
   tableMap: Map<string, VisualQueryTable>
 ): string[] {
-  const joinedTableIds = new Set<string>([baseTable.id]);
-  const joinLines: string[] = [];
+  const joinedAt = new Map<string, number>([[baseTable.id, -1]]);
+  const lines: Array<{ head: string; conditions: string[] }> = [];
+  const add = (joinType: string, table: VisualQueryTable): void => {
+    joinedAt.set(table.id, lines.length);
+    lines.push({
+      head: `${joinType} JOIN ${tableSource(dialect, table)} ${quoteIdent(dialect, table.alias)}`,
+      conditions: [],
+    });
+  };
 
-  for (const j of joins) {
-    const left = tableMap.get(j.leftTableId);
-    const right = tableMap.get(j.rightTableId);
-    if (!left || !right) continue;
-    const target = !joinedTableIds.has(right.id) ? right : left;
-    joinedTableIds.add(target.id);
-    joinLines.push(
-      `${j.joinType} JOIN ${qualifyObject(dialect, target.schema, target.name)} ${quoteIdent(
-        dialect,
-        target.alias
-      )}\n  ON ${quoteIdent(dialect, left.alias)}.${quoteIdent(dialect, j.leftCol)} = ${quoteIdent(
+  const pending = joins.filter((j) => tableMap.has(j.leftTableId) && tableMap.has(j.rightTableId));
+  while (pending.length > 0) {
+    // A join can only be written once one of its two tables is already part of the statement
+    const next = pending.findIndex((j) => joinedAt.has(j.leftTableId) || joinedAt.has(j.rightTableId));
+    const [j] = pending.splice(Math.max(next, 0), 1);
+    const left = tableMap.get(j.leftTableId)!;
+    const right = tableMap.get(j.rightTableId)!;
+    if (next === -1) add('CROSS', left);
+    if (!joinedAt.has(right.id)) add(j.joinType, right);
+    else if (!joinedAt.has(left.id)) add(j.joinType, left);
+    // When both are present already, this is one more condition for the later of the two
+    const line = lines[Math.max(joinedAt.get(left.id)!, joinedAt.get(right.id)!)];
+    line?.conditions.push(
+      `${quoteIdent(dialect, left.alias)}.${quoteIdent(dialect, j.leftCol)} = ${quoteIdent(
         dialect,
         right.alias
       )}.${quoteIdent(dialect, j.rightCol)}`
     );
   }
 
-  for (const tbl of tables) {
-    if (!joinedTableIds.has(tbl.id)) {
-      joinLines.push(
-        `CROSS JOIN ${qualifyObject(dialect, tbl.schema, tbl.name)} ${quoteIdent(
-          dialect,
-          tbl.alias
-        )}`
-      );
-      joinedTableIds.add(tbl.id);
-    }
+  for (const table of tables) {
+    if (!joinedAt.has(table.id)) add('CROSS', table);
   }
-  return joinLines;
+  return lines.map(({ head, conditions }) =>
+    conditions.length > 0 ? `${head}\n  ON ${conditions.join('\n  AND ')}` : head
+  );
 }
 
 function buildWhereParts(
@@ -315,7 +326,7 @@ export function buildVisualUpdatePreviewSql(spec: VisualQuerySpec): string {
   const lines: string[] = [
     `SELECT ${topClause}`.trimEnd(),
     selectItems.join(',\n'),
-    `FROM ${qualifyObject(dialect, targetTable.schema, targetTable.name)} ${quoteIdent(
+    `FROM ${tableSource(dialect, targetTable)} ${quoteIdent(
       dialect,
       targetTable.alias
     )}`,
@@ -364,7 +375,7 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
           )}`
       );
       const lines: string[] = [
-        `UPDATE ${qualifyObject(dialect, targetTable.schema, targetTable.name)} ${quoteIdent(
+        `UPDATE ${tableSource(dialect, targetTable)} ${quoteIdent(
           dialect,
           targetTable.alias
         )}`,
@@ -385,7 +396,7 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
         `UPDATE ${quoteIdent(dialect, targetTable.alias)}`,
         'SET',
         setItems.join(',\n'),
-        `FROM ${qualifyObject(dialect, targetTable.schema, targetTable.name)} ${quoteIdent(
+        `FROM ${tableSource(dialect, targetTable)} ${quoteIdent(
           dialect,
           targetTable.alias
         )}`,
@@ -400,8 +411,10 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
       (a) => `  ${quoteIdent(dialect, a.targetColumn)} = ${buildUpdateRhs(dialect, a, tableMap)}`
     );
     const otherTables = spec.tables.filter((t) => t.id !== targetTable.id);
+    // SQLite accepts an alias here only with AS, Oracle only without it
+    const as = dialect === 'sqlite' ? 'AS ' : '';
     const lines: string[] = [
-      `UPDATE ${qualifyObject(dialect, targetTable.schema, targetTable.name)} ${quoteIdent(
+      `UPDATE ${tableSource(dialect, targetTable)} ${as}${quoteIdent(
         dialect,
         targetTable.alias
       )}`,
@@ -410,7 +423,7 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
     ];
     if (otherTables.length > 0) {
       const fromTables = otherTables.map(
-        (t) => `${qualifyObject(dialect, t.schema, t.name)} ${quoteIdent(dialect, t.alias)}`
+        (t) => `${tableSource(dialect, t)} ${quoteIdent(dialect, t.alias)}`
       );
       lines.push(`FROM ${fromTables.join(', ')}`);
       const joinConds = spec.joins
@@ -453,7 +466,7 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
             const tbl = tableMap.get(col.tableId);
             if (!tbl) return null;
             const ref = `${quoteIdent(dialect, tbl.alias)}.${quoteIdent(dialect, col.column)}`;
-            const expr = col.agg ? `${col.agg}(${ref})` : ref;
+            const expr = col.agg ? `${col.agg}(${col.column === '*' ? '*' : ref})` : ref;
             if (hasAnyAgg && !col.agg) {
               nonAggGroupExprs.push(ref);
             }
@@ -466,7 +479,7 @@ export function buildVisualQuerySql(spec: VisualQuerySpec): string {
       : spec.tables.map((tbl) => `  ${quoteIdent(dialect, tbl.alias)}.*`);
 
   const baseTable = spec.tables[0];
-  const fromLine = `FROM ${qualifyObject(dialect, baseTable.schema, baseTable.name)} ${quoteIdent(
+  const fromLine = `FROM ${tableSource(dialect, baseTable)} ${quoteIdent(
     dialect,
     baseTable.alias
   )}`;
