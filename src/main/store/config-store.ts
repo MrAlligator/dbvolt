@@ -77,6 +77,19 @@ interface SavedQueryRow {
   updated_at: string;
 }
 
+/** A saved key may only go to the service it was entered for. */
+export function isSameAiEndpoint(
+  a: { provider: string; baseUrl: string },
+  b: { provider: string; baseUrl: string }
+): boolean {
+  if (a.provider !== b.provider) return false;
+  try {
+    return new URL(a.baseUrl.trim()).origin === new URL(b.baseUrl.trim()).origin;
+  } catch {
+    return a.baseUrl.trim() === b.baseUrl.trim();
+  }
+}
+
 export class ConfigStore {
   private readonly db: DatabaseSync;
   private readonly vault: CredentialVault;
@@ -670,7 +683,11 @@ export class ConfigStore {
     let encryptedKey: string | null = null;
     if (input.apiKey && input.apiKey.trim()) {
       encryptedKey = this.vault.encrypt(input.apiKey.trim());
-    } else if (input.keepExistingApiKey !== false && existing?.encrypted_api_key) {
+    } else if (
+      input.keepExistingApiKey !== false &&
+      existing?.encrypted_api_key &&
+      isSameAiEndpoint(this.getAiSettings(), input)
+    ) {
       encryptedKey = existing.encrypted_api_key;
     }
 

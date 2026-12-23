@@ -30,6 +30,7 @@ import { callAiAssistant, listAvailableAiModels } from './ai/ai-client';
 import type { AiAskRequest, AiListModelsRequest, AiSettingsInput } from '../shared/ai-assistant';
 import { buildTableScript } from './sql/ddl-scripter';
 import type { ConfigStore } from './store/config-store';
+import { isSameAiEndpoint } from './store/config-store';
 
 export interface IpcMainLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -185,7 +186,9 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, deps: IpcDependencies)
       ...(req?.baseUrl ? { baseUrl: req.baseUrl } : {}),
       ...(req?.customHeaders ? { customHeaders: req.customHeaders } : {}),
     };
-    const effectiveKey = req?.apiKey?.trim() ? req.apiKey.trim() : stored.apiKey;
+    const effectiveKey =
+      req?.apiKey?.trim() ||
+      (isSameAiEndpoint(stored.config, effectiveConfig) ? stored.apiKey : undefined);
     return listAvailableAiModels({ config: effectiveConfig, apiKey: effectiveKey });
   });
 

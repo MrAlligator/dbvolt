@@ -75,10 +75,19 @@ export class OracleDriver implements DatabaseDriver {
     const host = this.profile.host || '127.0.0.1';
     const port = this.profile.port || 1521;
     const service = databaseOverride || this.profile.database || 'ORCLPDB1';
+    const { ssl, sslCaCert, sslRejectUnauthorized } = this.profile;
+    // oracledb loads the PEM as certificate and key at once, so a CA on its own is rejected
+    if (ssl && sslCaCert && !/PRIVATE KEY-----/.test(sslCaCert)) {
+      throw new Error(
+        'Oracle needs the full wallet PEM (ewallet.pem, including its private key) in the certificate field. Leave it empty if the server certificate comes from a public authority.'
+      );
+    }
     return {
       user: this.profile.username || 'system',
       password: this.password || '',
-      connectString: `${host}:${port}/${service}`,
+      connectString: `${ssl ? 'tcps://' : ''}${host}:${port}/${service}`,
+      ...(ssl ? { sslServerDNMatch: sslRejectUnauthorized !== false } : {}),
+      ...(ssl && sslCaCert ? { walletContent: sslCaCert } : {}),
     };
   }
 

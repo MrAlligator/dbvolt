@@ -1123,6 +1123,12 @@ export function ConnectionModal(): React.JSX.Element | null {
                     <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                       SQLite accesses local files directly and does not use network TLS / SSL sockets.
                     </p>
+                  ) : dialect === 'odbc' ? (
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {language === 'id'
+                        ? 'Enkripsi ODBC diatur di DSN atau driver ODBC, bukan di sini.'
+                        : 'ODBC encryption is set in the DSN or the ODBC driver, not here.'}
+                    </p>
                   ) : (
                     <>
                       <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
@@ -1164,8 +1170,17 @@ export function ConnectionModal(): React.JSX.Element | null {
                           </label>
                           <div>
                             <div className="mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              Custom SSL CA Certificate (PEM)
+                              {dialect === 'oracle'
+                                ? 'Oracle Wallet (ewallet.pem)'
+                                : 'Custom SSL CA Certificate (PEM)'}
                             </div>
+                            {dialect === 'oracle' && (
+                              <p className="mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                {language === 'id'
+                                  ? 'Sertifikat Oracle selalu diperiksa. Mematikan verifikasi hanya melewati pengecekan nama host.'
+                                  : 'Oracle certificates are always checked. Turning verification off only skips the host name check.'}
+                              </p>
+                            )}
                             <textarea
                               rows={3}
                               value={sslCaCert}

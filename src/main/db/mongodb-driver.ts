@@ -120,13 +120,23 @@ export class MongoDbDriver implements DatabaseDriver {
     return `mongodb://${auth}${host}:${port}/${db}`;
   }
 
+  private buildClientOptions(): Record<string, unknown> {
+    if (!this.profile.ssl) return {};
+    return {
+      tls: true,
+      // Only an explicit opt-out skips the certificate check
+      rejectUnauthorized: this.profile.sslRejectUnauthorized !== false,
+      ...(this.profile.sslCaCert ? { ca: this.profile.sslCaCert } : {}),
+    };
+  }
+
   private async getClient(): Promise<MongoClientLike> {
     if (!this.client) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { MongoClient } = require('mongodb') as {
-        MongoClient: new (uri: string) => MongoClientLike;
+        MongoClient: new (uri: string, options?: Record<string, unknown>) => MongoClientLike;
       };
-      const c = new MongoClient(this.buildUri());
+      const c = new MongoClient(this.buildUri(), this.buildClientOptions());
       await c.connect();
       this.client = c;
     }

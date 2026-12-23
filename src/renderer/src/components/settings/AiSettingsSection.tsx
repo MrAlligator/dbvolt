@@ -188,6 +188,9 @@ export function AiSettingsSection({
                   provider: nextProv,
                   model: meta.defaultModel,
                   baseUrl: meta.defaultBaseUrl,
+                  // The saved key and headers belong to the previous provider
+                  hasApiKey: false,
+                  customHeaders: [],
                 }));
               }}
               className="w-56 rounded-lg px-3 py-1.5 text-xs outline-none"
