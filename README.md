@@ -9,9 +9,10 @@
 [![Electron](https://img.shields.io/badge/Electron-35-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/Vitest-235%20tests%20passing-6E9F18?logo=vitest&logoColor=white)](#development--testing)
 
-**Supported Engines:** `SQL Server (MSSQL)` · `PostgreSQL` · `MySQL / MariaDB` · `SQLite`
+**Supported Engines:** `SQL Server (MSSQL)` · `PostgreSQL` · `MySQL / MariaDB` · `SQLite` · `Oracle` · `DuckDB` · `ClickHouse` · `MongoDB` · `ODBC`
+
+[**Download**](https://github.com/MrAlligator/dbvolt/releases/latest) · [**User Guide**](https://mralligator.github.io/dbvolt/guide.html) · [**Website**](https://mralligator.github.io/dbvolt/)
 
 </div>
 
@@ -22,6 +23,16 @@
 Most database clients force a trade-off: either heavy Java/web-server footprints that eat gigabytes of RAM, or bare-bones editors missing real DBA workflows.
 
 **DBVolt** is built from the ground up on a sandboxed Electron + CodeMirror 6 + TanStack Virtual architecture so you get **instant tab switching**, **smooth virtualized grids**, and **enterprise-grade DBA tools** without spinning up local HTTP ports or bloated background services.
+
+---
+
+## User Guide
+
+The [**DBVolt user guide**](https://mralligator.github.io/dbvolt/guide.html) covers everyday work in English and Bahasa Indonesia, with short video clips for connecting, running queries, editing data, building an `UPDATE`, and making a SQL dump.
+
+You can also open it from the app: press `Ctrl+P` and choose **User Guide**. The guide is still growing and does not cover every feature yet.
+
+*Panduan ini juga tersedia dalam Bahasa Indonesia. Klik **EN / ID** di bagian atas halaman.*
 
 ---
 
@@ -43,7 +54,7 @@ Most database clients force a trade-off: either heavy Java/web-server footprints
   - **Split Editor** & **Copy as Framework Query Builder** from right-click context menu.
 
 ### 3. Smart Result Grid & Exploration
-- **Virtualized Stacked Results + Split Result Panes:** Inspect multiple result sets side-by-side or stacked with configurable row limits and smooth skeleton loading.
+- **Virtualized Stacked Results + Split Result Panes:** Inspect multiple result sets side-by-side or stacked with configurable row limits, or switch to **Record View** and **Text View**.
 - **Inline Cell Editing & Bulk Paste:** Double-click any cell to edit, copy/paste across selected cells, preview generated `UPDATE ... WHERE PK`, or export selection as `IN (...)` clauses.
 - **Foreign Key Quick Jump (`↗`):** Peek or jump directly to referenced parent rows without writing manual `JOIN`s.
 - **Record Inspector, Summary & Charts:** Right-hand vertical JSON/value inspector, statistical column summary, visual charts, and **Explain Plan** viewer.
@@ -53,10 +64,10 @@ Most database clients force a trade-off: either heavy Java/web-server footprints
 Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
 - **Schema Sync (Structure Diff):** Compare tables, columns, indexes, and constraints between two databases and generate ordered `CREATE` / `ALTER` / `DROP` migration scripts.
 - **Data Transfer & PK Diff Sync:** Transfer rows across connections/dialects or compute `INSERT` / `UPDATE` diffs by Primary Key (with automatic truncation warnings).
-- **Visual Query Builder:** Drag-and-select tables, auto-detect `JOIN` relationships, configure `WHERE` / `ORDER BY`, and insert generated SQL straight into your editor.
+- **Visual Query Builder:** Pick tables, auto-detect `JOIN` relationships, and build a `SELECT` or `UPDATE`. For an `UPDATE`, preview the old and new values before you run it.
 - **ER Diagram Viewer:** Interactive entity-relationship diagrams from sidebar tables or directly from `JOIN` queries (showing selected columns).
 - **Data Import Wizard:** Parse and map **CSV** or **JSON** files into target tables with column auto-mapping.
-- **Backup / Dump & Restore:** Generate `.sql` schema + data dumps and restore SQL scripts transactionally.
+- **Backup / Dump & Restore:** Generate `.sql` schema + data dumps and restore SQL scripts transactionally, or use the native `pg_dump` / `mysqldump` tools for full PostgreSQL and MySQL backups.
 - **Data Dictionary:** One-click **HTML** and **Markdown** schema documentation generator.
 - **Global SQL Definition Search:** Search keywords across Stored Procedures, Views, Functions, and Triggers.
 
@@ -77,12 +88,15 @@ Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+Enter` / `F5` | Execute current statement / selection |
+| `Shift+F5` | Execute everything in the tab |
 | `Ctrl+\` | Execute in a new result tab |
 | `Ctrl+Shift+F` | Format SQL |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save script / Save As to disk |
 | `Ctrl+T` / `Ctrl+O` | New Query Tab / Open `.sql` file |
 | `Ctrl+P` | Open Command Palette (Quick Open tables, Vault, tools) |
+| `Ctrl+B` | Show or hide the left panel |
 | `Ctrl+K` | Toggle AI Assistant Sidebar |
+| `Ctrl+,` | Open Settings |
 
 ---
 
@@ -97,12 +111,23 @@ Accessible cleanly from the **Tools** menu or **Command Palette (`Ctrl+P`)**:
 # 1. Install dependencies
 npm install
 
-# 2. Run typecheck & unit tests (50 test files, 235 tests)
+# 2. Run typecheck & unit tests
 npm run typecheck
 npm test
 
 # 3. Start Electron app in development mode
 npm run dev
+```
+
+### Updating the User Guide
+The guide is [`docs/guide.html`](docs/guide.html). When the interface changes, re-record its clips from the current code. This uses a sample database and a temporary profile:
+
+```powershell
+# All clips, in both languages
+npm run guide:record
+
+# One clip: connect, query, edit, builder or backup
+npm run guide:record -- edit
 ```
 
 ---
@@ -129,8 +154,8 @@ npm run dist:mac
 Pushing a version tag automatically builds all three platforms via [`.github/workflows/release.yml`](.github/workflows/release.yml) and attaches the installers to a draft **GitHub Release**:
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 ---

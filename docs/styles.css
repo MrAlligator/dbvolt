@@ -580,3 +580,89 @@ h1 {
 .changelog-card li + li {
   margin-top: 0.35rem;
 }
+
+/* User guide */
+.nav-links a[aria-current='page'] { color: var(--text); }
+
+html[lang='en'] [data-guide-lang='id'],
+html[lang='id'] [data-guide-lang='en'] { display: none; }
+
+.guide { padding-top: 40px; padding-bottom: 72px; }
+
+.guide-lang {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 48px;
+}
+
+.guide-toc { font-size: 14px; }
+.guide-toc ul {
+  position: sticky;
+  top: 96px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-toc a {
+  display: block;
+  padding: 7px 0;
+  color: var(--muted);
+}
+.guide-toc a:hover { color: var(--text); }
+
+.guide-body { max-width: 760px; }
+.guide-body h1 { font-size: 2.25rem; margin-bottom: 12px; }
+.guide-body h2 { margin: 0 0 16px; font-size: 1.5rem; }
+.guide-body h3 { margin: 24px 0 8px; font-size: 1.05rem; }
+.guide-body section { padding-top: 48px; scroll-margin-top: 40px; }
+.guide-body li { margin-bottom: 8px; }
+.guide-body ol,
+.guide-body ul { padding-left: 1.4rem; }
+.guide-lead { margin: 0; color: var(--muted); font-size: 18px; }
+.guide-body p a,
+.guide-body li a { color: #a5b4fc; text-decoration: underline; }
+.guide-body dt { font-weight: 600; margin-top: 16px; }
+.guide-body dd { margin: 4px 0 0; color: #cbd5e1; }
+
+.guide-body code,
+.guide-body kbd {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--card);
+}
+.guide-body kbd { border: 1px solid var(--border); white-space: nowrap; }
+
+.guide-clip { margin: 0 0 20px; }
+.guide-clip video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #131724;
+}
+.guide-clip figcaption { margin-top: 8px; font-size: 14px; color: var(--muted); }
+
+.guide-note {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.guide-table { overflow-x: auto; }
+.guide-table table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.guide-table th,
+.guide-table td {
+  padding: 10px 12px 10px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 900px) {
+  .guide-lang { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .guide-toc ul { position: static; display: flex; flex-wrap: wrap; gap: 0 18px; }
+}

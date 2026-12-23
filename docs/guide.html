@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DBVolt User Guide</title>
+    <meta
+      name="description"
+      content="How to connect, run queries, edit data, use the Visual Query Builder and back up databases with DBVolt. In English and Indonesian."
+    />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="navbar">
+      <div class="container nav-inner">
+        <a href="./index.html" class="brand" aria-label="DBVolt Home">
+          <img src="./icon.svg" alt="DBVolt" width="28" height="28" />
+          <span>DBVolt</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="./index.html#databases" data-i18n="navDatabases">Databases</a>
+          <a href="./index.html#features" data-i18n="navFeatures">Features</a>
+          <a href="./index.html#download" data-i18n="navDownload">Download</a>
+          <a href="./guide.html" data-i18n="navGuide" aria-current="page">Guide</a>
+          <a
+            href="https://github.com/MrAlligator/dbvolt/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="navReleases"
+          >
+            Releases
+          </a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            id="lang-toggle"
+            class="btn-ghost"
+            aria-label="Switch language"
+          >
+            EN / ID
+          </button>
+          <a
+            href="https://github.com/MrAlligator/dbvolt"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-secondary"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+              />
+            </svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="container guide">
+        <div class="guide-lang" data-guide-lang="en" lang="en">
+          <nav class="guide-toc" aria-label="On this page">
+            <ul><li><a href="#start-en">Quick start</a></li><li><a href="#connections-en">Connection options</a></li><li><a href="#query-en">Write and run queries</a></li><li><a href="#edit-en">Edit data in the grid</a></li><li><a href="#builder-en">Visual Query Builder</a></li><li><a href="#backup-en">Back up, restore and move data</a></li><li><a href="#shortcuts-en">Keyboard shortcuts</a></li><li><a href="#help-en">Common problems</a></li></ul>
+          </nav>
+          <div class="guide-body">
+            <h1>DBVolt user guide</h1>
+            <p class="guide-lead">Short steps for everyday database work. Each clip is under 25 seconds and has no sound.</p>
+            <section id="start-en">
+            <h2>Quick start</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/connect-en.jpg" width="1200" height="750" aria-label="Create a connection and open the database (18 s)">
+                <source src="./guide/connect-en.webm" type="video/webm" />
+              </video>
+              <figcaption>Create a connection and open the database (18 s)</figcaption>
+            </figure>
+            <ol><li>Install DBVolt from the <a href="./index.html#download">download page</a> and open it.</li><li>Click <b>New Connection</b> and choose your database engine.</li><li>Fill in the host, user and password. SQLite and DuckDB only need a file.</li><li>Click <b>Test</b> to check the details, then <b>Save &amp; Connect</b>.</li><li>Open the database in the left panel to see its tables.</li></ol>
+            </section>
+            <section id="connections-en">
+            <h2>Connection options</h2>
+            <ul><li><b>TLS / SSL tab:</b> encrypt the connection and, if your server needs it, add a CA certificate.</li><li><b>SSH tunnel</b> (TLS / SSL tab): reach a database behind a jump host. It uses the OpenSSH client on your computer and a key file. SSH passwords are not supported.</li><li><b>Windows Authentication:</b> sign in to SQL Server with your Windows account.</li><li><b>Read-only mode</b> (Advanced tab): blocks every statement that is not recognised as a read. Turn it on for production databases you only need to look at.</li></ul><p class="guide-note">Oracle, MongoDB, ClickHouse and ODBC support is still in beta. Some features, such as opening table data or native backup, may not work there yet.</p>
+            </section>
+            <section id="query-en">
+            <h2>Write and run queries</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/query-en.jpg" width="1200" height="750" aria-label="Run a query and read the result (10 s)">
+                <source src="./guide/query-en.webm" type="video/webm" />
+              </video>
+              <figcaption>Run a query and read the result (10 s)</figcaption>
+            </figure>
+            <ul><li>Press <kbd>Ctrl</kbd>+<kbd>T</kbd> for a new query tab and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to run the statement under the cursor.</li><li>Select part of the text first to run only that part. Use <b>Run All</b> for the whole tab.</li><li>Results stop at 100 rows by default. Change this with the limit button at the top right of the editor.</li><li>DBVolt warns you before running a <code>DELETE</code> or <code>UPDATE</code> without <code>WHERE</code>, but it cannot catch every risky statement.</li></ul><h3>Transactions</h3><p>Run <code>BEGIN</code> (or <code>BEGIN TRAN</code> on SQL Server), make your changes, check them with a <code>SELECT</code>, then click <b>Commit</b> or <b>Rollback</b>. Each tab has its own session. Closing a tab rolls back whatever you have not committed.</p>
+            </section>
+            <section id="edit-en">
+            <h2>Edit data in the grid</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/edit-en.jpg" width="1200" height="750" aria-label="Change a cell, review the SQL, then save (14 s)">
+                <source src="./guide/edit-en.webm" type="video/webm" />
+              </video>
+              <figcaption>Change a cell, review the SQL, then save (14 s)</figcaption>
+            </figure>
+            <ol><li>Open a table from the left panel.</li><li>Double-click a cell, type the new value and press <kbd>Enter</kbd>. Nothing is saved yet.</li><li>Click <b>Preview &amp; Apply</b> and read the SQL.</li><li>Click <b>Execute Changes</b> to save.</li></ol><p class="guide-note">Updating or deleting rows needs a primary key, so DBVolt knows exactly which row to change. If the table has none, pick <b>Virtual Key</b> columns whose combined values are unique. If they are not unique, several rows will change.</p>
+            </section>
+            <section id="builder-en">
+            <h2>Visual Query Builder</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/builder-en.jpg" width="1200" height="750" aria-label="Build an UPDATE and preview its impact (22 s)">
+                <source src="./guide/builder-en.webm" type="video/webm" />
+              </video>
+              <figcaption>Build an UPDATE and preview its impact (22 s)</figcaption>
+            </figure>
+            <p>Open it from the <b>Tools</b> menu, or press <kbd>Ctrl</kbd>+<kbd>P</kbd> and type its name.</p><ol><li>Click the tables you need. Joins are filled in when the tables have a foreign key.</li><li>For a <b>SELECT</b>, tick the columns and add filters.</li><li>For an <b>UPDATE</b>, choose the target table, add <b>SET</b> fields, then add a <b>WHERE</b> filter.</li><li>Click <b>Preview Impact</b> and run it. You see up to 100 affected rows with old and new values, and nothing changes.</li><li>When it looks right, open the UPDATE in a new tab and run it.</li></ol><p class="guide-note">Choose a column in every SET row; the buttons stay off until you do. An empty value sets the column to <code>NULL</code>.</p>
+            </section>
+            <section id="backup-en">
+            <h2>Back up, restore and move data</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/backup-en.jpg" width="1200" height="750" aria-label="Create a SQL dump (9 s)">
+                <source src="./guide/backup-en.webm" type="video/webm" />
+              </video>
+              <figcaption>Create a SQL dump (9 s)</figcaption>
+            </figure>
+            <div class="guide-table"><table><thead><tr><th>I want to</th><th>Use</th></tr></thead><tbody><tr><td>Copy a small database or a few tables</td><td><b>Backup / Dump (.sql)</b></td></tr><tr><td>Make a full backup, or back up a large database</td><td><b>Native CLI Backup</b>. PostgreSQL needs <code>pg_dump</code> and MySQL needs <code>mysqldump</code>.</td></tr><tr><td>Load a <code>.sql</code> file</td><td><b>Restore (.sql)</b></td></tr><tr><td>Load a CSV or JSON file into a table</td><td><b>Data Import Wizard</b></td></tr><tr><td>Copy rows between two databases</td><td><b>Data Transfer</b>, up to 2,500 rows each time</td></tr></tbody></table></div><p class="guide-note">A SQL dump holds table columns, primary keys and rows. It leaves out indexes, foreign keys, views and procedures. For a backup you may need to rely on, use Native Backup and try restoring it once.</p>
+            </section>
+            <section id="shortcuts-en">
+            <h2>Keyboard shortcuts</h2>
+            <div class="guide-table"><table><thead><tr><th>Keys</th><th>Action</th></tr></thead><tbody><tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Run the current statement or selection</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td>Run in a new result tab</td></tr><tr><td><kbd>Shift</kbd>+<kbd>F5</kbd></td><td>Run everything in the tab</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>New query tab</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Find tables, tools and saved queries</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save the query</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Format SQL</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>Show or hide the left panel</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Show or hide the results</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>AI assistant</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Settings</td></tr></tbody></table></div><p>On macOS, use Cmd instead of Ctrl.</p>
+            </section>
+            <section id="help-en">
+            <h2>Common problems</h2>
+            <dl><dt>The connection fails</dt><dd>Check the host, port and user, and whether your VPN is on. Servers that require encryption need the TLS / SSL option.</dd><dt>“Write/DDL statements are blocked”</dt><dd>The connection is read-only. This also blocks <code>EXEC</code> and <code>CALL</code>, because a procedure can change data. Edit the connection to turn the mode off.</dd><dt>“Executable not found in PATH”</dt><dd>Native backup needs your database's client tools. Install them, or enter the full path to the program.</dd><dt>The SSH tunnel stopped working</dt><dd>Disconnect the connection in the left panel, then connect again.</dd><dt>The grid will not let me edit</dt><dd>Include the primary key in your <code>SELECT</code>, or choose Virtual Key columns.</dd></dl><p>Still stuck? <a href="https://github.com/MrAlligator/dbvolt/issues" target="_blank" rel="noopener noreferrer">Open an issue on GitHub</a>. Leave out passwords and private data.</p>
+            </section>
+          </div>
+        </div>
+        <div class="guide-lang" data-guide-lang="id" lang="id">
+          <nav class="guide-toc" aria-label="Isi halaman">
+            <ul><li><a href="#start-id">Mulai cepat</a></li><li><a href="#connections-id">Opsi koneksi</a></li><li><a href="#query-id">Menulis dan menjalankan query</a></li><li><a href="#edit-id">Mengedit data di grid</a></li><li><a href="#builder-id">Visual Query Builder</a></li><li><a href="#backup-id">Backup, restore, dan pindah data</a></li><li><a href="#shortcuts-id">Shortcut keyboard</a></li><li><a href="#help-id">Masalah umum</a></li></ul>
+          </nav>
+          <div class="guide-body">
+            <h1>Panduan pengguna DBVolt</h1>
+            <p class="guide-lead">Langkah singkat untuk pekerjaan database sehari-hari. Setiap klip kurang dari 25 detik dan tanpa suara.</p>
+            <section id="start-id">
+            <h2>Mulai cepat</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/connect-id.jpg" width="1200" height="750" aria-label="Membuat koneksi dan membuka database (18 detik)">
+                <source src="./guide/connect-id.webm" type="video/webm" />
+              </video>
+              <figcaption>Membuat koneksi dan membuka database (18 detik)</figcaption>
+            </figure>
+            <ol><li>Instal DBVolt dari <a href="./index.html#download">halaman unduhan</a>, lalu buka.</li><li>Klik <b>Koneksi Baru</b> dan pilih mesin database Anda.</li><li>Isi host, user, dan password. SQLite dan DuckDB hanya perlu file.</li><li>Klik <b>Uji</b> untuk memeriksa isian, lalu <b>Simpan &amp; Hubungkan</b>.</li><li>Buka database di panel kiri untuk melihat tabelnya.</li></ol>
+            </section>
+            <section id="connections-id">
+            <h2>Opsi koneksi</h2>
+            <ul><li><b>Tab TLS / SSL:</b> mengenkripsi koneksi dan, bila server memerlukannya, menambahkan sertifikat CA.</li><li><b>SSH tunnel</b> (tab TLS / SSL): menjangkau database di balik jump host. Fitur ini memakai OpenSSH di komputer Anda dan file kunci. Password SSH tidak didukung.</li><li><b>Windows Authentication:</b> masuk ke SQL Server dengan akun Windows Anda.</li><li><b>Mode baca-saja</b> (tab Lanjutan): memblokir semua perintah yang tidak dikenali sebagai perintah baca. Nyalakan untuk database production yang hanya perlu Anda lihat.</li></ul><p class="guide-note">Dukungan Oracle, MongoDB, ClickHouse, dan ODBC masih beta. Beberapa fitur, seperti membuka data tabel atau native backup, mungkin belum berfungsi.</p>
+            </section>
+            <section id="query-id">
+            <h2>Menulis dan menjalankan query</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/query-id.jpg" width="1200" height="750" aria-label="Menjalankan query dan membaca hasilnya (10 detik)">
+                <source src="./guide/query-id.webm" type="video/webm" />
+              </video>
+              <figcaption>Menjalankan query dan membaca hasilnya (10 detik)</figcaption>
+            </figure>
+            <ul><li>Tekan <kbd>Ctrl</kbd>+<kbd>T</kbd> untuk tab query baru dan <kbd>Ctrl</kbd>+<kbd>Enter</kbd> untuk menjalankan perintah di posisi kursor.</li><li>Pilih sebagian teks dulu untuk menjalankan bagian itu saja. Pakai <b>Jalankan Semua</b> untuk seluruh isi tab.</li><li>Hasil dibatasi 100 baris secara default. Ubah lewat tombol batas di kanan atas editor.</li><li>DBVolt memberi peringatan sebelum menjalankan <code>DELETE</code> atau <code>UPDATE</code> tanpa <code>WHERE</code>, tetapi tidak semua perintah berisiko bisa terdeteksi.</li></ul><h3>Transaksi</h3><p>Jalankan <code>BEGIN</code> (atau <code>BEGIN TRAN</code> di SQL Server), ubah data, periksa dengan <code>SELECT</code>, lalu klik <b>Commit</b> atau <b>Rollback</b>. Setiap tab punya sesi sendiri. Menutup tab akan membatalkan perubahan yang belum di-commit.</p>
+            </section>
+            <section id="edit-id">
+            <h2>Mengedit data di grid</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/edit-id.jpg" width="1200" height="750" aria-label="Mengubah sel, memeriksa SQL, lalu menyimpan (14 detik)">
+                <source src="./guide/edit-id.webm" type="video/webm" />
+              </video>
+              <figcaption>Mengubah sel, memeriksa SQL, lalu menyimpan (14 detik)</figcaption>
+            </figure>
+            <ol><li>Buka tabel dari panel kiri.</li><li>Klik dua kali sebuah sel, ketik nilai baru, lalu tekan <kbd>Enter</kbd>. Perubahan belum tersimpan.</li><li>Klik <b>Pratinjau &amp; Simpan</b> dan baca SQL-nya.</li><li>Klik <b>Jalankan Perubahan</b> untuk menyimpan.</li></ol><p class="guide-note">Mengubah atau menghapus baris memerlukan primary key supaya DBVolt tahu persis baris mana yang diubah. Jika tabel tidak punya, pilih kolom <b>Virtual Key</b> yang gabungan nilainya unik. Jika tidak unik, beberapa baris akan ikut berubah.</p>
+            </section>
+            <section id="builder-id">
+            <h2>Visual Query Builder</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/builder-id.jpg" width="1200" height="750" aria-label="Menyusun UPDATE dan melihat dampaknya (22 detik)">
+                <source src="./guide/builder-id.webm" type="video/webm" />
+              </video>
+              <figcaption>Menyusun UPDATE dan melihat dampaknya (22 detik)</figcaption>
+            </figure>
+            <p>Buka dari menu <b>Alat</b>, atau tekan <kbd>Ctrl</kbd>+<kbd>P</kbd> lalu ketik namanya.</p><ol><li>Klik tabel yang diperlukan. JOIN terisi otomatis jika tabelnya punya foreign key.</li><li>Untuk <b>SELECT</b>, centang kolom dan tambahkan filter.</li><li>Untuk <b>UPDATE</b>, pilih tabel target, tambahkan kolom <b>SET</b>, lalu tambahkan filter <b>WHERE</b>.</li><li>Klik <b>Preview Impact</b> dan jalankan. Anda melihat hingga 100 baris yang terdampak dengan nilai lama dan baru, tanpa mengubah apa pun.</li><li>Jika sudah benar, buka UPDATE di tab baru dan jalankan.</li></ol><p class="guide-note">Pilih kolom di setiap baris SET; tombolnya baru aktif setelah itu. Nilai yang kosong mengisi kolom dengan <code>NULL</code>.</p>
+            </section>
+            <section id="backup-id">
+            <h2>Backup, restore, dan pindah data</h2>
+            <figure class="guide-clip">
+              <video controls muted loop playsinline preload="none" poster="./guide/backup-id.jpg" width="1200" height="750" aria-label="Membuat SQL dump (9 detik)">
+                <source src="./guide/backup-id.webm" type="video/webm" />
+              </video>
+              <figcaption>Membuat SQL dump (9 detik)</figcaption>
+            </figure>
+            <div class="guide-table"><table><thead><tr><th>Saya ingin</th><th>Pakai</th></tr></thead><tbody><tr><td>Menyalin database kecil atau beberapa tabel</td><td><b>Backup / Dump (.sql)</b></td></tr><tr><td>Membuat backup lengkap, atau backup database besar</td><td><b>Native CLI Backup</b>. PostgreSQL memerlukan <code>pg_dump</code> dan MySQL memerlukan <code>mysqldump</code>.</td></tr><tr><td>Memuat file <code>.sql</code></td><td><b>Restore (.sql)</b></td></tr><tr><td>Memuat file CSV atau JSON ke tabel</td><td><b>Data Import Wizard</b></td></tr><tr><td>Menyalin baris antar dua database</td><td><b>Data Transfer</b>, hingga 2.500 baris setiap kali</td></tr></tbody></table></div><p class="guide-note">SQL dump berisi kolom tabel, primary key, dan baris data. Index, foreign key, view, dan procedure tidak ikut. Untuk backup yang harus bisa diandalkan, pakai Native Backup dan coba restore sekali.</p>
+            </section>
+            <section id="shortcuts-id">
+            <h2>Shortcut keyboard</h2>
+            <div class="guide-table"><table><thead><tr><th>Tombol</th><th>Fungsi</th></tr></thead><tbody><tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Menjalankan perintah saat ini atau seleksi</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td>Menjalankan di tab hasil baru</td></tr><tr><td><kbd>Shift</kbd>+<kbd>F5</kbd></td><td>Menjalankan seluruh isi tab</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Tab query baru</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Mencari tabel, alat, dan query tersimpan</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Menyimpan query</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Merapikan SQL</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>Menampilkan atau menyembunyikan panel kiri</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Menampilkan atau menyembunyikan hasil</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Asisten AI</td></tr><tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Pengaturan</td></tr></tbody></table></div><p>Di macOS, pakai Cmd sebagai ganti Ctrl.</p>
+            </section>
+            <section id="help-id">
+            <h2>Masalah umum</h2>
+            <dl><dt>Koneksi gagal</dt><dd>Periksa host, port, dan user, serta apakah VPN Anda menyala. Server yang mewajibkan enkripsi memerlukan opsi TLS / SSL.</dd><dt>“Write/DDL statements are blocked”</dt><dd>Koneksinya dalam mode baca-saja. <code>EXEC</code> dan <code>CALL</code> juga diblokir karena procedure bisa mengubah data. Edit koneksi untuk mematikan mode ini.</dd><dt>“Executable not found in PATH”</dt><dd>Native backup memerlukan client tools database Anda. Instal dulu, atau isi path lengkap programnya.</dd><dt>SSH tunnel berhenti bekerja</dt><dd>Putuskan koneksi di panel kiri, lalu hubungkan lagi.</dd><dt>Grid tidak bisa diedit</dt><dd>Sertakan primary key di <code>SELECT</code> Anda, atau pilih kolom Virtual Key.</dd></dl><p>Masih terkendala? <a href="https://github.com/MrAlligator/dbvolt/issues" target="_blank" rel="noopener noreferrer">Buat issue di GitHub</a>. Jangan sertakan password dan data pribadi.</p>
+            </section>
+          </div>
+        </div>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-left">
+          <img src="./icon.svg" alt="DBVolt" width="20" height="20" />
+          <span>DBVolt · MIT License</span>
+        </div>
+        <div class="footer-links">
+          <a href="./guide.html" data-i18n="navGuide">Guide</a>
+          <a href="https://github.com/MrAlligator/dbvolt" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/MrAlligator/dbvolt/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/MrAlligator/dbvolt/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

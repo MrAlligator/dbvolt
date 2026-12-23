@@ -5,6 +5,7 @@
       navFeatures: 'Features',
       navDownload: 'Download',
       navReleases: 'Releases',
+      navGuide: 'Guide',
       heroBadgeText: 'Open Source · Windows, macOS & Linux',
       heroTitle: 'The Fast, Lightweight SQL Studio Built for Daily Database Work',
       heroSubtitle:
@@ -47,6 +48,7 @@
       navFeatures: 'Fitur',
       navDownload: 'Unduh',
       navReleases: 'Rilis',
+      navGuide: 'Panduan',
       heroBadgeText: 'Open Source · Windows, macOS & Linux',
       heroTitle: 'SQL Studio Cepat dan Ringan untuk Pekerjaan Database Harian',
       heroSubtitle:
