@@ -62,6 +62,11 @@ const DefinitionSearchModal = lazy(() =>
     default: m.DefinitionSearchModal,
   }))
 );
+const GlobalDataSearchModal = lazy(() =>
+  import('./components/GlobalDataSearchModal').then((m) => ({
+    default: m.GlobalDataSearchModal,
+  }))
+);
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({
     default: m.CommandPaletteModal,
@@ -120,6 +125,7 @@ export function App(): React.JSX.Element {
   const dataImportOpen = useWorkspaceStore((s) => s.dataImportModal.open);
   const backupRestoreOpen = useWorkspaceStore((s) => s.backupRestoreModal.open);
   const definitionSearchOpen = useWorkspaceStore((s) => s.definitionSearchModal.open);
+  const globalDataSearchOpen = useWorkspaceStore((s) => s.globalDataSearchModal.open);
   const commandPaletteOpen = useWorkspaceStore((s) => s.commandPaletteOpen);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
@@ -669,6 +675,11 @@ export function App(): React.JSX.Element {
       {definitionSearchOpen && (
         <Suspense fallback={null}>
           <DefinitionSearchModal />
+        </Suspense>
+      )}
+      {globalDataSearchOpen && (
+        <Suspense fallback={null}>
+          <GlobalDataSearchModal />
         </Suspense>
       )}
       {commandPaletteOpen && (

@@ -47,6 +47,7 @@ export function CommandPaletteModal(): React.JSX.Element | null {
   const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
+  const openGlobalDataSearchModal = useWorkspaceStore((s) => s.openGlobalDataSearchModal);
   const toggleAiSidebar = useWorkspaceStore((s) => s.toggleAiSidebar);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
 
@@ -130,6 +131,14 @@ export function CommandPaletteModal(): React.JSX.Element | null {
         run: () => openDefinitionSearchModal(),
       },
       {
+        id: 'cmd-data-search',
+        title: 'Global Data Search',
+        subtitle: language === 'id' ? 'Cari nilai data di seluruh tabel dalam database' : 'Find a value across all tables in a database',
+        category: 'Tool',
+        icon: <Search className="h-3.5 w-3.5 text-emerald-400" />,
+        run: () => openGlobalDataSearchModal(),
+      },
+      {
         id: 'cmd-ai',
         title: 'AI SQL Assistant',
         subtitle: 'Ctrl+K',
@@ -205,6 +214,7 @@ export function CommandPaletteModal(): React.JSX.Element | null {
     openDataImportModal,
     openBackupRestoreModal,
     openDefinitionSearchModal,
+    openGlobalDataSearchModal,
     toggleAiSidebar,
     setSettingsOpen,
     openSavedQueryInTab,

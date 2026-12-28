@@ -339,6 +339,11 @@ export interface WorkspaceState {
     connectionId?: string;
     database?: string;
   };
+  globalDataSearchModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
   commandPaletteOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
@@ -478,6 +483,8 @@ export interface WorkspaceState {
   closeBackupRestoreModal(): void;
   openDefinitionSearchModal(opts?: { connectionId?: string; database?: string }): void;
   closeDefinitionSearchModal(): void;
+  openGlobalDataSearchModal(opts?: { connectionId?: string; database?: string }): void;
+  closeGlobalDataSearchModal(): void;
   setCommandPaletteOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
@@ -973,6 +980,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     dataImportModal: { open: false },
     backupRestoreModal: { open: false },
     definitionSearchModal: { open: false },
+    globalDataSearchModal: { open: false },
   });
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
@@ -1090,6 +1098,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     dataImportModal: { open: false },
     backupRestoreModal: { open: false },
     definitionSearchModal: { open: false },
+    globalDataSearchModal: { open: false },
     commandPaletteOpen: false,
     initialized: false,
     connections: [],
@@ -1623,6 +1632,21 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     closeDefinitionSearchModal(): void {
       set({ definitionSearchModal: { open: false } });
+    },
+
+    openGlobalDataSearchModal(opts): void {
+      set({
+        ...closedModalsState(),
+        globalDataSearchModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeGlobalDataSearchModal(): void {
+      set({ globalDataSearchModal: { open: false } });
     },
 
     setCommandPaletteOpen(open: boolean): void {

@@ -84,6 +84,7 @@ export function TopBar(): React.JSX.Element {
   const openDataImportModal = useWorkspaceStore((s) => s.openDataImportModal);
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
+  const openGlobalDataSearchModal = useWorkspaceStore((s) => s.openGlobalDataSearchModal);
   const setImportConnectionsModalOpen = useWorkspaceStore((s) => s.setImportConnectionsModalOpen);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
@@ -623,6 +624,14 @@ export function TopBar(): React.JSX.Element {
                         ? 'Cari Definisi SQL (SP/View/Func)'
                         : 'Global SQL Definition Search',
                     onClick: openDefinitionSearchModal,
+                  },
+                  {
+                    icon: Search,
+                    label:
+                      language === 'id'
+                        ? 'Global Data Search (Cari Isi Tabel)'
+                        : 'Global Data Search',
+                    onClick: openGlobalDataSearchModal,
                   },
                   {
                     icon: DatabaseZap,

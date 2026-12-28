@@ -7,6 +7,8 @@ import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
+  snippetCompletion,
+  type CompletionContext,
 } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MSSQL, MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
@@ -62,6 +64,13 @@ import {
   type SqlDiagnostic,
 } from '../../../shared/sql-diagnostics';
 import { formatSql, type SqlFormatStyle } from '../../../shared/sql-formatter';
+import {
+  extractSqlParameters,
+  type SqlParameterInfo,
+  type SqlParameterValue,
+} from '../../../shared/sql-parameters';
+import { SQL_SNIPPETS } from '../../../shared/sql-snippets';
+import { QueryParametersModal } from './QueryParametersModal';
 import {
   extractSqlStatementsWithRanges,
   findStatementAtOffset,
@@ -649,6 +658,14 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
   const cancelTabQuery = useWorkspaceStore((s) => s.cancelTabQuery);
 
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [paramPrompt, setParamPrompt] = useState<{
+    tabId: string;
+    sql: string;
+    startLine: number;
+    inNewResultTab: boolean;
+    params: SqlParameterInfo[];
+  } | null>(null);
+  const lastParamValuesRef = useRef<Record<string, SqlParameterValue>>({});
   const [multiDbOpen, setMultiDbOpen] = useState(false);
   const [multiDbAnchor, setMultiDbAnchor] = useState<DOMRect | null>(null);
   const [multiTargetsByTab, setMultiTargetsByTab] = useState<Record<string, MultiDbTargetSpec[]>>(
@@ -889,11 +906,28 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       }
       const inNewResultTab = Boolean(opts?.inNewResultTab);
 
+      const promptIfParameterized = (sqlSlice: string, startLine: number): boolean => {
+        const params = extractSqlParameters(sqlSlice);
+        if (params.length === 0) return false;
+        setParamPrompt({
+          tabId: tab.id,
+          sql: sqlSlice,
+          startLine,
+          inNewResultTab,
+          params,
+        });
+        return true;
+      };
+
       if (explicitStmt && view) {
         view.dispatch({
           selection: { anchor: explicitStmt.from, head: explicitStmt.to },
         });
         view.focus();
+        const docStr = view.state.doc.toString();
+        const explicitSlice = docStr.slice(explicitStmt.from, explicitStmt.to);
+        const startLine = docStr.slice(0, explicitStmt.from).split('\n').length;
+        if (promptIfParameterized(explicitSlice, startLine)) return;
         void store.runTabQuery(tab.id, {
           mode: 'smart',
           explicitRange: { from: explicitStmt.from, to: explicitStmt.to },
@@ -907,6 +941,8 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
       }
 
       if (mode === 'all') {
+        const fullSql = view ? view.state.doc.toString() : tab.sql;
+        if (promptIfParameterized(fullSql, 1)) return;
         void getWorkspaceStore().getState().runTabQuery(tab.id, {
           mode: 'all',
           inNewResultTab,
@@ -918,6 +954,9 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         const sel = view.state.selection.main;
         const docText = view.state.doc.toString();
         if (sel.to > sel.from && docText.slice(sel.from, sel.to).trim().length > 0) {
+          const selSql = docText.slice(sel.from, sel.to);
+          const startLine = docText.slice(0, sel.from).split('\n').length;
+          if (promptIfParameterized(selSql, startLine)) return;
           void getWorkspaceStore().getState().runTabQuery(tab.id, {
             mode: 'smart',
             explicitRange: { from: sel.from, to: sel.to },
@@ -930,6 +969,7 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         if (stmts.length > 1) {
           const hit = findStatementAtOffset(stmts, sel.head, docText);
           if (hit) {
+            if (promptIfParameterized(hit.sql, hit.startLine)) return;
             void getWorkspaceStore().getState().runTabQuery(tab.id, {
               mode: 'smart',
               explicitRange: { from: hit.from, to: hit.to },
@@ -938,6 +978,8 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
             return;
           }
         }
+
+        if (promptIfParameterized(docText, 1)) return;
       }
 
       void getWorkspaceStore().getState().runTabQuery(tab.id, {
@@ -1246,6 +1288,24 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
                         .loadLinkedObjects(conn.id, currentDb, serverName, catalog),
               };
             }),
+            (context: CompletionContext) => {
+              const word = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*/);
+              if (!word || (word.from === word.to && !context.explicit)) return null;
+              const charBefore = word.from > 0 ? context.state.doc.sliceString(word.from - 1, word.from) : '';
+              if (charBefore === '.') return null;
+              const dialect = activeDialectRef.current;
+              return {
+                from: word.from,
+                options: SQL_SNIPPETS.map((s) =>
+                  snippetCompletion(s.template(dialect), {
+                    label: s.label,
+                    detail: s.detail,
+                    type: 'keyword',
+                    boost: 2,
+                  })
+                ),
+              };
+            },
           ],
           activateOnTyping: true,
           icons: true,
@@ -2575,6 +2635,27 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
         onLoadDatabases={(connId) => void loadDatabases(connId, true)}
         onClose={() => setMultiDbOpen(false)}
         onExecuteTargets={executeMultiDbTargets}
+      />
+
+      <QueryParametersModal
+        open={paramPrompt !== null}
+        sql={paramPrompt?.sql ?? ''}
+        params={paramPrompt?.params ?? []}
+        initialValues={lastParamValuesRef.current}
+        language={language}
+        onClose={() => setParamPrompt(null)}
+        onExecute={(vals, substitutedSql) => {
+          lastParamValuesRef.current = { ...lastParamValuesRef.current, ...vals };
+          const pending = paramPrompt;
+          setParamPrompt(null);
+          if (!pending) return;
+          void getWorkspaceStore().getState().runTabQuery(pending.tabId, {
+            mode: 'smart',
+            overrideSql: substitutedSql,
+            overrideStartLine: pending.startLine,
+            inNewResultTab: pending.inNewResultTab,
+          });
+        }}
       />
     </section>
   );
