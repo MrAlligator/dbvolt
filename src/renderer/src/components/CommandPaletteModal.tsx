@@ -48,6 +48,10 @@ export function CommandPaletteModal(): React.JSX.Element | null {
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
   const openGlobalDataSearchModal = useWorkspaceStore((s) => s.openGlobalDataSearchModal);
+  const openDbAdvisorModal = useWorkspaceStore((s) => s.openDbAdvisorModal);
+  const openMockDataModal = useWorkspaceStore((s) => s.openMockDataModal);
+  const openUserPermissionsModal = useWorkspaceStore((s) => s.openUserPermissionsModal);
+  const openWorkspaceBundleModal = useWorkspaceStore((s) => s.openWorkspaceBundleModal);
   const toggleAiSidebar = useWorkspaceStore((s) => s.toggleAiSidebar);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
 
@@ -139,6 +143,38 @@ export function CommandPaletteModal(): React.JSX.Element | null {
         run: () => openGlobalDataSearchModal(),
       },
       {
+        id: 'cmd-db-advisor',
+        title: 'Index Advisor & Table Size Analyzer',
+        subtitle: language === 'id' ? 'Analisis ukuran tabel & saran index hilang' : 'Analyze table sizes & missing indexes',
+        category: 'Tool',
+        icon: <Sparkles className="h-3.5 w-3.5 text-amber-400" />,
+        run: () => openDbAdvisorModal(),
+      },
+      {
+        id: 'cmd-mock-data',
+        title: 'Mock / Dummy Data Generator',
+        subtitle: language === 'id' ? 'Generate data dummy INSERT otomatis untuk testing' : 'Generate mock INSERT rows for testing',
+        category: 'Tool',
+        icon: <Sparkles className="h-3.5 w-3.5 text-emerald-400" />,
+        run: () => openMockDataModal(),
+      },
+      {
+        id: 'cmd-user-perms',
+        title: 'User, Role & Permission Manager',
+        subtitle: language === 'id' ? 'Kelola user, role, dan GRANT / REVOKE hak akses' : 'Manage users, roles, and GRANT / REVOKE',
+        category: 'Tool',
+        icon: <Sparkles className="h-3.5 w-3.5 text-sky-400" />,
+        run: () => openUserPermissionsModal(),
+      },
+      {
+        id: 'cmd-workspace-bundle',
+        title: 'Encrypted Workspace Export / Import',
+        subtitle: language === 'id' ? 'Ekspor/impor koneksi & Query Vault terenkripsi (AES-256)' : 'Export/import encrypted connections & Query Vault',
+        category: 'Tool',
+        icon: <Sparkles className="h-3.5 w-3.5 text-violet-400" />,
+        run: () => openWorkspaceBundleModal(),
+      },
+      {
         id: 'cmd-ai',
         title: 'AI SQL Assistant',
         subtitle: 'Ctrl+K',
@@ -215,6 +251,10 @@ export function CommandPaletteModal(): React.JSX.Element | null {
     openBackupRestoreModal,
     openDefinitionSearchModal,
     openGlobalDataSearchModal,
+    openDbAdvisorModal,
+    openMockDataModal,
+    openUserPermissionsModal,
+    openWorkspaceBundleModal,
     toggleAiSidebar,
     setSettingsOpen,
     openSavedQueryInTab,

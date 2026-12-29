@@ -14,14 +14,17 @@ import {
   FileSearch,
   FileUp,
   FolderOpen,
+  Gauge,
   GitCompareArrows,
   HardDriveDownload,
+  Lock,
   Moon,
   MoreHorizontal,
   Repeat,
   Save,
   Search,
   Settings,
+  Shield,
   Sparkles,
   Sun,
   Workflow,
@@ -85,6 +88,10 @@ export function TopBar(): React.JSX.Element {
   const openBackupRestoreModal = useWorkspaceStore((s) => s.openBackupRestoreModal);
   const openDefinitionSearchModal = useWorkspaceStore((s) => s.openDefinitionSearchModal);
   const openGlobalDataSearchModal = useWorkspaceStore((s) => s.openGlobalDataSearchModal);
+  const openDbAdvisorModal = useWorkspaceStore((s) => s.openDbAdvisorModal);
+  const openMockDataModal = useWorkspaceStore((s) => s.openMockDataModal);
+  const openUserPermissionsModal = useWorkspaceStore((s) => s.openUserPermissionsModal);
+  const openWorkspaceBundleModal = useWorkspaceStore((s) => s.openWorkspaceBundleModal);
   const setImportConnectionsModalOpen = useWorkspaceStore((s) => s.setImportConnectionsModalOpen);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const requestAppClose = useWorkspaceStore((s) => s.requestAppClose);
@@ -632,6 +639,35 @@ export function TopBar(): React.JSX.Element {
                         ? 'Global Data Search (Cari Isi Tabel)'
                         : 'Global Data Search',
                     onClick: openGlobalDataSearchModal,
+                  },
+                  {
+                    icon: Gauge,
+                    label:
+                      language === 'id'
+                        ? 'Index Advisor & Ukuran Tabel'
+                        : 'Index Advisor & Table Sizes',
+                    onClick: openDbAdvisorModal,
+                  },
+                  {
+                    icon: Sparkles,
+                    label: 'Mock / Dummy Data Generator',
+                    onClick: openMockDataModal,
+                  },
+                  {
+                    icon: Shield,
+                    label:
+                      language === 'id'
+                        ? 'Manajer User, Role & Hak Akses'
+                        : 'User, Role & Permission Manager',
+                    onClick: openUserPermissionsModal,
+                  },
+                  {
+                    icon: Lock,
+                    label:
+                      language === 'id'
+                        ? 'Workspace Bundle Terenkripsi'
+                        : 'Encrypted Workspace Bundle',
+                    onClick: openWorkspaceBundleModal,
                   },
                   {
                     icon: DatabaseZap,

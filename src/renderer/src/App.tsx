@@ -67,6 +67,26 @@ const GlobalDataSearchModal = lazy(() =>
     default: m.GlobalDataSearchModal,
   }))
 );
+const DbAdvisorModal = lazy(() =>
+  import('./components/DbAdvisorModal').then((m) => ({
+    default: m.DbAdvisorModal,
+  }))
+);
+const MockDataModal = lazy(() =>
+  import('./components/MockDataModal').then((m) => ({
+    default: m.MockDataModal,
+  }))
+);
+const UserPermissionsModal = lazy(() =>
+  import('./components/UserPermissionsModal').then((m) => ({
+    default: m.UserPermissionsModal,
+  }))
+);
+const WorkspaceBundleModal = lazy(() =>
+  import('./components/WorkspaceBundleModal').then((m) => ({
+    default: m.WorkspaceBundleModal,
+  }))
+);
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({
     default: m.CommandPaletteModal,
@@ -126,6 +146,10 @@ export function App(): React.JSX.Element {
   const backupRestoreOpen = useWorkspaceStore((s) => s.backupRestoreModal.open);
   const definitionSearchOpen = useWorkspaceStore((s) => s.definitionSearchModal.open);
   const globalDataSearchOpen = useWorkspaceStore((s) => s.globalDataSearchModal.open);
+  const dbAdvisorOpen = useWorkspaceStore((s) => s.dbAdvisorModal.open);
+  const mockDataOpen = useWorkspaceStore((s) => s.mockDataModal.open);
+  const userPermissionsOpen = useWorkspaceStore((s) => s.userPermissionsModal.open);
+  const workspaceBundleOpen = useWorkspaceStore((s) => s.workspaceBundleModalOpen);
   const commandPaletteOpen = useWorkspaceStore((s) => s.commandPaletteOpen);
   const hasFkPeek = useWorkspaceStore((s) => s.fkPeek !== null);
   const bootstrap = useWorkspaceStore((s) => s.bootstrap);
@@ -680,6 +704,26 @@ export function App(): React.JSX.Element {
       {globalDataSearchOpen && (
         <Suspense fallback={null}>
           <GlobalDataSearchModal />
+        </Suspense>
+      )}
+      {dbAdvisorOpen && (
+        <Suspense fallback={null}>
+          <DbAdvisorModal />
+        </Suspense>
+      )}
+      {mockDataOpen && (
+        <Suspense fallback={null}>
+          <MockDataModal />
+        </Suspense>
+      )}
+      {userPermissionsOpen && (
+        <Suspense fallback={null}>
+          <UserPermissionsModal />
+        </Suspense>
+      )}
+      {workspaceBundleOpen && (
+        <Suspense fallback={null}>
+          <WorkspaceBundleModal />
         </Suspense>
       )}
       {commandPaletteOpen && (

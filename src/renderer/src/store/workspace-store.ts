@@ -344,6 +344,22 @@ export interface WorkspaceState {
     connectionId?: string;
     database?: string;
   };
+  dbAdvisorModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
+  mockDataModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
+  userPermissionsModal: {
+    open: boolean;
+    connectionId?: string;
+    database?: string;
+  };
+  workspaceBundleModalOpen: boolean;
   commandPaletteOpen: boolean;
   initialized: boolean;
   connections: ConnectionProfile[];
@@ -485,6 +501,14 @@ export interface WorkspaceState {
   closeDefinitionSearchModal(): void;
   openGlobalDataSearchModal(opts?: { connectionId?: string; database?: string }): void;
   closeGlobalDataSearchModal(): void;
+  openDbAdvisorModal(opts?: { connectionId?: string; database?: string }): void;
+  closeDbAdvisorModal(): void;
+  openMockDataModal(opts?: { connectionId?: string; database?: string }): void;
+  closeMockDataModal(): void;
+  openUserPermissionsModal(opts?: { connectionId?: string; database?: string }): void;
+  closeUserPermissionsModal(): void;
+  openWorkspaceBundleModal(): void;
+  closeWorkspaceBundleModal(): void;
   setCommandPaletteOpen(open: boolean): void;
   toggleInspectorDrawer(): void;
   openConnectionModal(editing?: ConnectionProfile | null, presetGroup?: string): void;
@@ -981,6 +1005,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     backupRestoreModal: { open: false },
     definitionSearchModal: { open: false },
     globalDataSearchModal: { open: false },
+    dbAdvisorModal: { open: false },
+    mockDataModal: { open: false },
+    userPermissionsModal: { open: false },
+    workspaceBundleModalOpen: false,
   });
 
   const persistDrafts = (tabs: WorkspaceTab[], immediate = false): void => {
@@ -1099,6 +1127,10 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
     backupRestoreModal: { open: false },
     definitionSearchModal: { open: false },
     globalDataSearchModal: { open: false },
+    dbAdvisorModal: { open: false },
+    mockDataModal: { open: false },
+    userPermissionsModal: { open: false },
+    workspaceBundleModalOpen: false,
     commandPaletteOpen: false,
     initialized: false,
     connections: [],
@@ -1647,6 +1679,62 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
 
     closeGlobalDataSearchModal(): void {
       set({ globalDataSearchModal: { open: false } });
+    },
+
+    openDbAdvisorModal(opts): void {
+      set({
+        ...closedModalsState(),
+        dbAdvisorModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeDbAdvisorModal(): void {
+      set({ dbAdvisorModal: { open: false } });
+    },
+
+    openMockDataModal(opts): void {
+      set({
+        ...closedModalsState(),
+        mockDataModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeMockDataModal(): void {
+      set({ mockDataModal: { open: false } });
+    },
+
+    openUserPermissionsModal(opts): void {
+      set({
+        ...closedModalsState(),
+        userPermissionsModal: {
+          open: true,
+          connectionId: opts?.connectionId,
+          database: opts?.database,
+        },
+      });
+    },
+
+    closeUserPermissionsModal(): void {
+      set({ userPermissionsModal: { open: false } });
+    },
+
+    openWorkspaceBundleModal(): void {
+      set({
+        ...closedModalsState(),
+        workspaceBundleModalOpen: true,
+      });
+    },
+
+    closeWorkspaceBundleModal(): void {
+      set({ workspaceBundleModalOpen: false });
     },
 
     setCommandPaletteOpen(open: boolean): void {

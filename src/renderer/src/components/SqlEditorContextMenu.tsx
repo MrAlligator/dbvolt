@@ -143,7 +143,7 @@ export function SqlEditorContextMenu({
       left: Math.max(8, Math.min(rawLeft, maxLeft)),
       top: Math.max(8, Math.min(triggerRect.top, maxTop)),
     });
-  }, [open, codeSubOpen, menuPos, hoveredTarget]);
+  }, [open, codeSubOpen, menuPos]);
 
   const hasTargetSql = targetSql.trim().length > 0;
   const canCountRows = useMemo(
@@ -434,7 +434,7 @@ export function SqlEditorContextMenu({
                   color: 'var(--text-secondary)',
                 }}
               >
-                <pre className="max-h-28 overflow-hidden whitespace-pre-wrap break-all">
+                <pre className="h-24 overflow-y-auto whitespace-pre-wrap break-all">
                   {previewSnippet.slice(0, 320)}
                   {previewSnippet.length > 320 ? '…' : ''}
                 </pre>
