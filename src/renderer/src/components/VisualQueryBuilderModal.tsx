@@ -392,7 +392,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
         )}
 
         {/* Main Workspace */}
-        <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
+        <div className="grid min-h-0 flex-1 grid-cols-[210px_minmax(0,1fr)] lg:grid-cols-[250px_minmax(0,1fr)]">
           {/* Left: Connection/DB + Table Picker */}
           <div
             className="flex min-h-0 flex-col border-r"
@@ -643,7 +643,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
 
             {/* Clauses Editor (JOIN / WHERE / ORDER & LIMIT) */}
             <div
-              className="flex h-[155px] shrink-0 flex-col border-b"
+              className="flex h-[120px] shrink-0 flex-col border-b xl:h-[150px]"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
               <div
@@ -1267,7 +1267,7 @@ export function VisualQueryBuilderModal(): React.JSX.Element | null {
             </div>
 
             {/* Bottom Live SQL Preview & Actions */}
-            <div className="flex h-[165px] shrink-0 flex-col">
+            <div className="flex h-[125px] shrink-0 flex-col xl:h-[160px]">
               <div
                 className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
                 style={{

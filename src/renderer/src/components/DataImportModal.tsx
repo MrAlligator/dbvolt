@@ -290,7 +290,7 @@ export function DataImportModal(): React.JSX.Element | null {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="dbvolt-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+              className="dbvolt-btn-primary inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>{fileName ? fileName : language === 'id' ? 'Pilih File CSV / JSON' : 'Choose CSV / JSON'}</span>
@@ -350,7 +350,7 @@ export function DataImportModal(): React.JSX.Element | null {
         )}
 
         {/* Body: Left Paste/Mapping, Right Row Preview */}
-        <div className="grid min-h-0 flex-1 grid-cols-[320px_1fr]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[310px_minmax(0,1fr)]">
           {/* Left: Raw Input or Column Mapping */}
           <div
             className="flex min-h-0 flex-col border-r p-3 text-xs space-y-2.5"

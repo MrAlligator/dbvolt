@@ -270,9 +270,9 @@ export function ImportConnectionsModal(): React.JSX.Element | null {
         )}
 
         {/* Body: Left Paste Box, Right Preview List */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_1.2fr]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)]">
           <div
-            className="flex min-h-0 flex-col border-b md:border-r md:border-b-0"
+            className="flex min-h-0 flex-col border-b max-md:max-h-[140px] md:border-r md:border-b-0"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div
@@ -311,7 +311,7 @@ export function ImportConnectionsModal(): React.JSX.Element | null {
             />
           </div>
 
-          <div className="flex min-h-0 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div
               className="flex items-center justify-between border-b px-4 py-2 text-[11px]"
               style={{

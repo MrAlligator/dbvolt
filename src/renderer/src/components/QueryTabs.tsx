@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   BookmarkCheck,
   Braces,
+  ChevronLeft,
+  ChevronRight,
   ChevronsRight,
   Columns2,
   Eye,
@@ -106,6 +108,37 @@ export function QueryTabs({
   const groupTabs = tabs.filter((tab) => (tab.groupId ?? 'left') === groupId);
   const isGroupFocused = !splitGroupOpen || activeGroupId === groupId;
 
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const syncScrollIndicators = (): void => {
+    const el = tabStripRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  };
+
+  useEffect(() => {
+    syncScrollIndicators();
+    const el = tabStripRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncScrollIndicators());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [groupTabs.length, sidebarCollapsed, splitGroupOpen]);
+
+  useEffect(() => {
+    const el = tabStripRef.current;
+    if (!el || !activeTabId) return;
+    const activeEl = el.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeTabId)}"]`);
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+    const timer = window.setTimeout(syncScrollIndicators, 180);
+    return () => window.clearTimeout(timer);
+  }, [activeTabId, groupTabs.length]);
+
   const pendingCloseTab = tabs.find((tab) => tab.id === pendingTxCloseTabId) ?? null;
   const pendingUnsavedTab =
     tabs.find((tab) => tab.id === pendingUnsavedCloseTabId) ?? null;
@@ -128,7 +161,36 @@ export function QueryTabs({
         }}
         role="tablist"
       >
-        <div className="dbvolt-no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {canScrollLeft && (
+          <button
+            type="button"
+            aria-label="Scroll tabs left"
+            onClick={() => {
+              tabStripRef.current?.scrollBy({ left: -200, behavior: 'smooth' });
+            }}
+            className="flex h-full w-6 shrink-0 items-center justify-center border-r transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <div
+          ref={tabStripRef}
+          onScroll={syncScrollIndicators}
+          onWheel={(e) => {
+            const el = tabStripRef.current;
+            if (!el || el.scrollWidth <= el.clientWidth) return;
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              el.scrollLeft += e.deltaY;
+              syncScrollIndicators();
+            }
+          }}
+          className="dbvolt-no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto"
+        >
         {sidebarCollapsed && groupId === 'left' && (
           <button
             type="button"
@@ -165,6 +227,7 @@ export function QueryTabs({
           return (
             <div
               key={tab.id}
+              data-tab-id={tab.id}
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
@@ -281,6 +344,23 @@ export function QueryTabs({
           <FilePlus2 className="h-3.5 w-3.5" />
         </button>
         </div>
+
+        {canScrollRight && (
+          <button
+            type="button"
+            aria-label="Scroll tabs right"
+            onClick={() => {
+              tabStripRef.current?.scrollBy({ left: 200, behavior: 'smooth' });
+            }}
+            className="flex h-full w-6 shrink-0 items-center justify-center border-l transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         {/* Right VS Code-style Group Split / Merge Actions */}
         <div

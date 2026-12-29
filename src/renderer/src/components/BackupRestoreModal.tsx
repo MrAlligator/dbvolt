@@ -378,9 +378,9 @@ export function BackupRestoreModal(): React.JSX.Element | null {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <div
-              className="flex rounded-lg p-0.5 text-[11px]"
+              className="flex shrink-0 rounded-lg p-0.5 text-[11px]"
               style={{
                 backgroundColor: 'var(--bg-control)',
                 border: '1px solid var(--border-hairline)',
@@ -388,9 +388,9 @@ export function BackupRestoreModal(): React.JSX.Element | null {
             >
               {(
                 [
-                  ['backup', 'Backup / Dump (.sql)'],
-                  ['restore', 'Restore (.sql)'],
-                  ['native', 'Native CLI Backup'],
+                  ['backup', 'Backup (.sql)'],
+                  ['restore', 'Restore'],
+                  ['native', 'Native CLI'],
                 ] as const
               ).map(([mId, label]) => (
                 <button
@@ -408,7 +408,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                     setMode(mId);
                     setStatus(null);
                   }}
-                  className="rounded-md px-2.5 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45"
+                  className="whitespace-nowrap rounded-md px-2.5 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: mode === mId ? 'var(--accent-soft)' : 'transparent',
                     color: mode === mId ? 'var(--accent-text)' : 'var(--text-muted)',
@@ -684,7 +684,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
             </div>
           </div>
         ) : mode === 'backup' ? (
-          <div className="grid min-h-0 flex-1 grid-cols-[310px_1fr]">
+          <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[290px_minmax(0,1fr)]">
             {/* Left: Table Checklist + Dump Options */}
             <div
               className="flex min-h-0 flex-col border-r p-3 text-xs space-y-3"
@@ -814,7 +814,7 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                   <span>{language === 'id' ? 'Buat SQL Dump' : 'Generate SQL Dump'}</span>
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={!dumpOutput}
@@ -827,13 +827,13 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                       });
                       closeModal();
                     }}
-                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] hover:bg-[var(--bg-hover)] disabled:opacity-45"
                     style={{
                       backgroundColor: 'var(--bg-control)',
                       border: '1px solid var(--border-hairline)',
                     }}
                   >
-                    <FilePlus2 className="h-3 w-3" />
+                    <FilePlus2 className="h-3 w-3 shrink-0" />
                     <span>{language === 'id' ? 'Buka di Tab' : 'Open in Tab'}</span>
                   </button>
 
@@ -841,9 +841,9 @@ export function BackupRestoreModal(): React.JSX.Element | null {
                     type="button"
                     disabled={!dumpOutput}
                     onClick={handleDownloadDump}
-                    className="dbvolt-btn-run inline-flex items-center gap-1 rounded-md px-3 py-1 text-[11px] font-semibold disabled:opacity-45"
+                    className="dbvolt-btn-run inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-3 py-1 text-[11px] font-semibold disabled:opacity-45"
                   >
-                    <Download className="h-3 w-3" />
+                    <Download className="h-3 w-3 shrink-0" />
                     <span>Download .sql</span>
                   </button>
                 </div>

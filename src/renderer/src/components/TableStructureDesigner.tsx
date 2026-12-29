@@ -878,13 +878,13 @@ export function TableStructureDesigner({
             <button
               type="button"
               onClick={handleAddColumnAtEnd}
-              className="flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90"
+              className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: 'var(--accent)',
                 color: 'var(--accent-fg)',
               }}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               <span>{t.objAddColumn}</span>
             </button>
           )}
@@ -893,7 +893,7 @@ export function TableStructureDesigner({
             type="button"
             onClick={() => void fetchStructure(true)}
             title={t.objRefresh}
-            className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
             style={{
               border: '1px solid var(--border-hairline)',
               color: 'var(--text-secondary)',

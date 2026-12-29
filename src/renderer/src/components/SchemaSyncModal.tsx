@@ -228,10 +228,10 @@ export function SchemaSyncModal(): React.JSX.Element | null {
 
         {/* Source & Target Picker Bar */}
         <div
-          className="grid grid-cols-[1fr_auto_1fr_auto] items-end gap-2.5 border-b px-5 py-3 text-xs"
+          className="grid grid-cols-1 items-end gap-2.5 border-b px-5 py-3 text-xs lg:grid-cols-[1fr_auto_1fr_auto]"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <div className="text-[10.5px] font-semibold uppercase tracking-wide text-emerald-400">
               Source (Acuan)
             </div>
@@ -296,7 +296,7 @@ export function SchemaSyncModal(): React.JSX.Element | null {
             <ArrowLeftRight className="h-3.5 w-3.5" />
           </button>
 
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <div className="text-[10.5px] font-semibold uppercase tracking-wide text-amber-400">
               Target (Tujuan Update)
             </div>

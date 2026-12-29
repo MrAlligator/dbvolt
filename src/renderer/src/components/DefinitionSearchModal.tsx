@@ -142,7 +142,7 @@ export function DefinitionSearchModal(): React.JSX.Element | null {
               setConnId(e.target.value);
               setDbName('');
             }}
-            className="rounded-lg px-2 py-1.5 outline-none"
+            className="min-w-0 max-w-[220px] rounded-lg px-2 py-1.5 outline-none"
             style={{
               backgroundColor: 'var(--bg-control)',
               border: '1px solid var(--border-hairline)',

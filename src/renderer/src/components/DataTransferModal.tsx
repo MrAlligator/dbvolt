@@ -327,9 +327,9 @@ export function DataTransferModal(): React.JSX.Element | null {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <div
-              className="flex rounded-lg p-0.5 text-[11px]"
+              className="flex shrink-0 rounded-lg p-0.5 text-[11px]"
               style={{
                 backgroundColor: 'var(--bg-control)',
                 border: '1px solid var(--border-hairline)',
@@ -337,15 +337,15 @@ export function DataTransferModal(): React.JSX.Element | null {
             >
               {(
                 [
-                  ['transfer', 'Transfer (Insert)'],
-                  ['sync', 'Data Sync (PK Diff)'],
+                  ['transfer', 'Transfer'],
+                  ['sync', 'Data Sync'],
                 ] as const
               ).map(([mId, label]) => (
                 <button
                   key={mId}
                   type="button"
                   onClick={() => setMode(mId)}
-                  className="rounded-md px-2.5 py-1 font-medium"
+                  className="whitespace-nowrap rounded-md px-2.5 py-1 font-medium"
                   style={{
                     backgroundColor: mode === mId ? 'var(--accent-soft)' : 'transparent',
                     color: mode === mId ? 'var(--accent-text)' : 'var(--text-muted)',
@@ -369,10 +369,10 @@ export function DataTransferModal(): React.JSX.Element | null {
 
         {/* Source & Target Selectors */}
         <div
-          className="grid grid-cols-[1fr_auto_1fr] items-start gap-3 border-b px-5 py-3 text-xs"
+          className="grid grid-cols-1 items-start gap-3 border-b px-5 py-3 text-xs lg:grid-cols-[1fr_auto_1fr]"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             <div className="text-[10.5px] font-semibold uppercase tracking-wide text-emerald-400">
               Source
             </div>
@@ -384,7 +384,7 @@ export function DataTransferModal(): React.JSX.Element | null {
                   setSrcDb('');
                   setSrcTableKey('');
                 }}
-                className="rounded-lg px-2 py-1.5 outline-none"
+                className="min-w-0 rounded-lg px-2 py-1.5 outline-none"
                 style={{
                   backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',
@@ -476,7 +476,7 @@ export function DataTransferModal(): React.JSX.Element | null {
                   setTgtDb('');
                   setTgtTableKey('');
                 }}
-                className="rounded-lg px-2 py-1.5 outline-none"
+                className="min-w-0 rounded-lg px-2 py-1.5 outline-none"
                 style={{
                   backgroundColor: 'var(--bg-control)',
                   border: '1px solid var(--border-hairline)',

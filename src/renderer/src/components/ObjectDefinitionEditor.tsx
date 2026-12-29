@@ -37,6 +37,7 @@ import {
   invalidateObjectViewCache,
   setCachedObjectDefinition,
 } from '../utils/object-view-cache';
+import { classifyToolbarDensity, useElementWidth } from '../utils/use-element-width';
 import { SqlPreviewModal } from './SqlPreviewModal';
 import { CodeDefinitionSkeleton, LoadingProgressBar } from './TableSkeleton';
 
@@ -91,6 +92,12 @@ export function ObjectDefinitionEditor({
   const [loading, setLoading] = useState<boolean>(() => initialDdl === null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const toolbarWidth = useElementWidth(toolbarRef, 720);
+  const toolbarDensity = classifyToolbarDensity(toolbarWidth, {
+    compactBelow: 540,
+    mediumBelow: 700,
+  });
   const [previewPlan, setPreviewPlan] = useState<{
     statements: string[];
     nonTransactionalWarning: boolean;
@@ -297,17 +304,20 @@ export function ObjectDefinitionEditor({
       style={{ backgroundColor: 'var(--bg-app)' }}
     >
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-3"
+        ref={toolbarRef}
+        className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-3"
         style={{
           backgroundColor: 'var(--bg-panel)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            title={copied ? t.objCopiedSql : t.objCopySql}
+            aria-label={copied ? t.objCopiedSql : t.objCopySql}
+            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
             style={{
               backgroundColor: 'var(--bg-control)',
               border: '1px solid var(--border-hairline)',
@@ -315,15 +325,19 @@ export function ObjectDefinitionEditor({
             }}
           >
             {copied ? (
-              <Check className="h-3.5 w-3.5" style={{ color: 'var(--status-ok)' }} />
+              <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-ok)' }} />
             ) : (
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span>{copied ? t.objCopiedSql : t.objCopySql}</span>
+            {toolbarDensity !== 'compact' && (
+              <span>{copied ? t.objCopiedSql : t.objCopySql}</span>
+            )}
           </button>
 
           <button
             type="button"
+            title={t.objOpenInSqlTab}
+            aria-label={t.objOpenInSqlTab}
             onClick={() =>
               openNewTab({
                 title: `${target.name}.sql`,
@@ -332,48 +346,54 @@ export function ObjectDefinitionEditor({
                 sql: draftDdl,
               })
             }
-            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <ExternalLink className="h-3.5 w-3.5" />
-            <span>{t.objOpenInSqlTab}</span>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            {toolbarDensity !== 'compact' && <span>{t.objOpenInSqlTab}</span>}
           </button>
 
           <button
             type="button"
+            title={t.objReloadDefinition}
+            aria-label={t.objReloadDefinition}
             onClick={() => void fetchDefinition()}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{t.objReloadDefinition}</span>
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+            {toolbarDensity === 'wide' && <span>{t.objReloadDefinition}</span>}
           </button>
         </div>
 
         {!readOnly && (
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {isDirty && (
               <button
                 type="button"
+                title={t.objDiscardChanges}
+                aria-label={t.objDiscardChanges}
                 onClick={() => setDraftDdl(originalDdl)}
-                className="flex h-7 items-center gap-1 rounded-md px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   border: '1px solid var(--border-hairline)',
                   color: 'var(--text-secondary)',
                 }}
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>{t.objDiscardChanges}</span>
+                <RotateCcw className="h-3 w-3 shrink-0" />
+                {toolbarDensity !== 'compact' && <span>{t.objDiscardChanges}</span>}
               </button>
             )}
 
             <button
               type="button"
               disabled={!draftDdl.trim()}
+              title={t.objPreviewAndApply}
+              aria-label={t.objPreviewAndApply}
               onClick={handlePreviewSave}
-              className="dbvolt-btn-primary flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-40"
+              className="dbvolt-btn-primary flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold disabled:opacity-40"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span>{t.objPreviewAndApply}</span>
             </button>
           </div>

@@ -109,8 +109,8 @@ export function TopBar(): React.JSX.Element {
   const toolsRef = useRef<HTMLDivElement | null>(null);
   const topBarWidth = useElementWidth(headerRef, 1280);
   const density = classifyToolbarDensity(topBarWidth, {
-    mediumBelow: 980,
-    compactBelow: 740,
+    mediumBelow: 1120,
+    compactBelow: 900,
   });
 
   useEffect(() => {
@@ -296,7 +296,7 @@ export function TopBar(): React.JSX.Element {
             aria-label={t.moreActions}
             title={t.moreActions}
             onClick={() => setMoreOpen((v) => !v)}
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
             {density === 'compact' ? (
@@ -549,7 +549,7 @@ export function TopBar(): React.JSX.Element {
               aria-haspopup="menu"
               aria-label={language === 'id' ? 'Alat Database' : 'Database Tools'}
               title={language === 'id' ? 'Alat Database' : 'Database Tools'}
-              className="flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{
                 backgroundColor: toolsOpen ? 'var(--bg-hover)' : undefined,
                 color: 'var(--text-secondary)',
