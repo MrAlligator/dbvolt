@@ -37,6 +37,7 @@ import { getTranslations } from '../i18n/translations';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { RowLimitControl } from './RowLimitControl';
 import { AiSettingsSection } from './settings/AiSettingsSection';
+import { CustomSqlSnippetsSection } from './settings/CustomSqlSnippetsSection';
 import { UpdatesSettingsSection } from './settings/UpdatesSettingsSection';
 
 type SettingsTabId = 'appearance' | 'editor' | 'results' | 'ai' | 'updates';
@@ -1046,6 +1047,8 @@ export function SettingsModal(): React.JSX.Element | null {
                     </div>
                   )}
                 </div>
+
+                <CustomSqlSnippetsSection language={language} />
               </div>
             )}
 

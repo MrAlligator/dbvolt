@@ -69,7 +69,7 @@ import {
   type SqlParameterInfo,
   type SqlParameterValue,
 } from '../../../shared/sql-parameters';
-import { SQL_SNIPPETS } from '../../../shared/sql-snippets';
+import { loadCustomSqlSnippets, SQL_SNIPPETS } from '../../../shared/sql-snippets';
 import { QueryParametersModal } from './QueryParametersModal';
 import {
   extractSqlStatementsWithRanges,
@@ -1294,16 +1294,29 @@ export function SqlEditor({ groupId }: { groupId?: EditorGroupId } = {}): React.
               const charBefore = word.from > 0 ? context.state.doc.sliceString(word.from - 1, word.from) : '';
               if (charBefore === '.') return null;
               const dialect = activeDialectRef.current;
+              const customSnippets = loadCustomSqlSnippets();
               return {
                 from: word.from,
-                options: SQL_SNIPPETS.map((s) =>
-                  snippetCompletion(s.template(dialect), {
-                    label: s.label,
-                    detail: s.detail,
-                    type: 'keyword',
-                    boost: 2,
-                  })
-                ),
+                options: [
+                  ...SQL_SNIPPETS.map((s) =>
+                    snippetCompletion(s.template(dialect), {
+                      label: s.label,
+                      detail: s.detail,
+                      type: 'keyword',
+                      boost: 2,
+                    })
+                  ),
+                  ...customSnippets
+                    .filter((s) => s.trigger.trim() && s.body.trim())
+                    .map((s) =>
+                      snippetCompletion(s.body, {
+                        label: s.trigger.trim(),
+                        detail: s.detail.trim() || 'Custom Snippet',
+                        type: 'keyword',
+                        boost: 3,
+                      })
+                    ),
+                ],
               };
             },
           ],

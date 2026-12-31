@@ -307,6 +307,8 @@ export interface ExplorerMenuBuilderDeps {
     sql?: string;
     title?: string;
   }) => string;
+  openDbAdvisorModal?: (opts?: { connectionId?: string; database?: string }) => void;
+  openMockDataModal?: (opts?: { connectionId?: string; database?: string; tableKey?: string }) => void;
   openAiWithContext?: (ctx: {
     sql?: string;
     label?: string;
@@ -914,6 +916,21 @@ export function buildExplorerMenuEntries(
               onSelect: () =>
                 deps.openDiagramTab?.({
                   mode: 'schema',
+                  connectionId: c.id,
+                  database: db,
+                }),
+            },
+          ]
+        : []),
+      ...(deps.openDbAdvisorModal
+        ? [
+            {
+              kind: 'item' as const,
+              id: 'db-advisor-db',
+              label: 'Index Advisor & Table Sizes',
+              icon: <Activity className="h-3.5 w-3.5" style={{ color: '#fbbf24' }} />,
+              onSelect: () =>
+                deps.openDbAdvisorModal?.({
                   connectionId: c.id,
                   database: db,
                 }),
@@ -1661,6 +1678,22 @@ export function buildExplorerMenuEntries(
           onSelect: () =>
             void deps.handleExportSingleTableDictionary(c, db, sch, obj.name),
         },
+        ...(deps.openMockDataModal
+          ? [
+              {
+                kind: 'item' as const,
+                id: 'gen-mock-data-tbl',
+                label: 'Generate Mock Data',
+                icon: <Sparkles className="h-3.5 w-3.5" style={{ color: '#34d399' }} />,
+                onSelect: () =>
+                  deps.openMockDataModal?.({
+                    connectionId: c.id,
+                    database: db,
+                    tableKey: `${sch}.${obj.name}`,
+                  }),
+              },
+            ]
+          : []),
         { kind: 'separator', compactHidden: true },
         {
           kind: 'item',

@@ -65,14 +65,27 @@ export function MockDataModal(): React.JSX.Element | null {
   );
 
   useEffect(() => {
+    if (modal.open && modal.tableKey) {
+      setTableKey(modal.tableKey);
+    }
+  }, [modal.open, modal.tableKey]);
+
+  useEffect(() => {
     if (tables.length === 0) {
-      setTableKey('');
+      if (!loadingSchema && !modal.tableKey) {
+        setTableKey('');
+      }
       return;
     }
-    if (!tableKey || !tables.some((t) => `${t.schema}.${t.name}` === tableKey)) {
-      setTableKey(`${tables[0].schema}.${tables[0].name}`);
+    if (tableKey && tables.some((t) => `${t.schema}.${t.name}` === tableKey)) {
+      return;
     }
-  }, [tables, tableKey]);
+    if (modal.tableKey && tables.some((t) => `${t.schema}.${t.name}` === modal.tableKey)) {
+      setTableKey(modal.tableKey);
+      return;
+    }
+    setTableKey(`${tables[0].schema}.${tables[0].name}`);
+  }, [tables, tableKey, loadingSchema, modal.tableKey]);
 
   const activeTable = useMemo(
     () => tables.find((t) => `${t.schema}.${t.name}` === tableKey) ?? null,

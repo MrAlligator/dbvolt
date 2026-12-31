@@ -1100,7 +1100,19 @@ export function ObjectDataGrid({
       <div
         tabIndex={0}
         onKeyDown={(e) => {
-          if (editingCell || !cellSelBounds) return;
+          if (editingCell) return;
+          if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+            if (rows.length > 0 && visibleColumns.length > 0) {
+              e.preventDefault();
+              setCellAnchor({ rIdx: 0, vIdx: 0 });
+              setCellFocus({
+                rIdx: rows.length - 1,
+                vIdx: visibleColumns.length - 1,
+              });
+            }
+            return;
+          }
+          if (!cellSelBounds) return;
           if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
             e.preventDefault();
             const lines: string[] = [];
@@ -1212,7 +1224,18 @@ export function ObjectDataGrid({
           >
             <tr>
               <th
-                className="w-12 border-b border-r px-2.5 py-1.5 text-center font-mono-tabular text-[11px] font-medium"
+                onClick={(e) => {
+                  if (rows.length > 0 && visibleColumns.length > 0) {
+                    setCellAnchor({ rIdx: 0, vIdx: 0 });
+                    setCellFocus({
+                      rIdx: rows.length - 1,
+                      vIdx: visibleColumns.length - 1,
+                    });
+                    (e.currentTarget.closest('[tabindex="0"]') as HTMLElement | null)?.focus();
+                  }
+                }}
+                title={language === 'id' ? 'Pilih Semua (Ctrl+A)' : 'Select All (Ctrl+A)'}
+                className="w-12 cursor-pointer border-b border-r px-2.5 py-1.5 text-center font-mono-tabular text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   borderColor: 'var(--border-hairline)',
                   color: 'var(--text-muted)',

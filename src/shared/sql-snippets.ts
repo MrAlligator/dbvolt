@@ -88,3 +88,41 @@ export const SQL_SNIPPETS: SqlSnippetDef[] = [
       'CASE\n  WHEN ${condition} THEN ${result1}\n  ELSE ${default_result}\nEND',
   },
 ];
+
+export interface CustomSqlSnippet {
+  id: string;
+  trigger: string;
+  detail: string;
+  body: string;
+}
+
+const CUSTOM_SNIPPETS_KEY = 'dbvolt.customSqlSnippets.v1';
+
+export function loadCustomSqlSnippets(): CustomSqlSnippet[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_SNIPPETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CustomSqlSnippet =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CustomSqlSnippet).id === 'string' &&
+        typeof (item as CustomSqlSnippet).trigger === 'string' &&
+        typeof (item as CustomSqlSnippet).body === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomSqlSnippets(items: CustomSqlSnippet[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(CUSTOM_SNIPPETS_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}

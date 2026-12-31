@@ -197,6 +197,7 @@ interface VirtualRowHandlers {
     colIdx: number
   ) => { val: CellValue; isEdited: boolean; origVal: CellValue };
   onGutterClick: (displayRowIdx: number, origRowIdx: number) => void;
+  onGutterContextMenu: (e: React.MouseEvent, displayRowIdx: number, origRowIdx: number) => void;
   onCellMouseDown: (
     e: React.MouseEvent,
     displayRowIdx: number,
@@ -331,7 +332,8 @@ const MemoizedVirtualRow = React.memo(function MemoizedVirtualRow({
       {/* Sticky Left Row Number Gutter */}
       <div
         onClick={() => h.onGutterClick(displayRowIdx, origRowIdx)}
-        className="sticky left-0 z-10 flex h-full shrink-0 cursor-pointer items-center justify-end border-r px-2.5 text-[11px]"
+        onContextMenu={(e) => h.onGutterContextMenu(e, displayRowIdx, origRowIdx)}
+        className="sticky left-0 z-10 flex h-full shrink-0 cursor-pointer items-center justify-end border-r px-2.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
         style={{
           width: `${GUTTER_WIDTH}px`,
           backgroundColor: isRowFocused ? 'var(--bg-elevated)' : 'var(--bg-panel)',
@@ -697,6 +699,12 @@ export function SmartResultGrid({
     x: number;
     y: number;
     colIdx: number;
+  } | null>(null);
+  const [rowGutterCtxMenu, setRowGutterCtxMenu] = useState<{
+    x: number;
+    y: number;
+    displayRowIdx: number;
+    origRowIdx: number;
   } | null>(null);
 
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(
@@ -1383,6 +1391,24 @@ export function SmartResultGrid({
         rowIndex: origRowIdx + 1,
         tableLabel: labelTable,
       });
+    },
+    onGutterContextMenu: (e, displayRowIdx, origRowIdx) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedDraftTempId(null);
+      const alreadyInMultiRow =
+        selectionBounds !== null &&
+        selectionBounds.maxRow > selectionBounds.minRow &&
+        displayRowIdx >= selectionBounds.minRow &&
+        displayRowIdx <= selectionBounds.maxRow;
+      if (!alreadyInMultiRow) {
+        setAnchorCell({ displayRowIdx, visColPos: 0 });
+        setFocusCell({
+          displayRowIdx,
+          visColPos: Math.max(0, orderedVisibleColIndices.length - 1),
+        });
+      }
+      setRowGutterCtxMenu({ x: e.clientX, y: e.clientY, displayRowIdx, origRowIdx });
     },
     onCellMouseDown: (e, displayRowIdx, visColPos, origRowIdx) => {
       if (e.button !== 0 || editingState) return;
@@ -2744,6 +2770,17 @@ export function SmartResultGrid({
           }}
           onKeyDown={(e) => {
             if (editingState) return;
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+              if (filteredRowIndices.length > 0 && orderedVisibleColIndices.length > 0) {
+                e.preventDefault();
+                setAnchorCell({ displayRowIdx: 0, visColPos: 0 });
+                setFocusCell({
+                  displayRowIdx: filteredRowIndices.length - 1,
+                  visColPos: orderedVisibleColIndices.length - 1,
+                });
+              }
+              return;
+            }
             if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
               if (selectionBounds) {
                 e.preventDefault();
@@ -2817,8 +2854,21 @@ export function SmartResultGrid({
               }}
             >
               <div className="flex">
-              <div
-                className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r px-2.5 py-1.5 text-[11px] font-medium"
+              <button
+                type="button"
+                onClick={() => {
+                  if (filteredRowIndices.length > 0 && orderedVisibleColIndices.length > 0) {
+                    setAnchorCell({ displayRowIdx: 0, visColPos: 0 });
+                    setFocusCell({
+                      displayRowIdx: filteredRowIndices.length - 1,
+                      visColPos: orderedVisibleColIndices.length - 1,
+                    });
+                    scrollParentRef.current?.focus();
+                  }
+                }}
+                title={language === 'id' ? 'Pilih Semua (Ctrl+A)' : 'Select All (Ctrl+A)'}
+                aria-label={language === 'id' ? 'Pilih Semua' : 'Select All'}
+                className="sticky left-0 z-30 flex shrink-0 items-center justify-end border-r px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   width: `${GUTTER_WIDTH}px`,
                   backgroundColor: 'var(--bg-elevated)',
@@ -2827,7 +2877,7 @@ export function SmartResultGrid({
                 }}
               >
                 #
-              </div>
+              </button>
 
               {orderedVisibleColIndices.map((colIdx) => {
                 const colMeta = enrichedColumns[colIdx];
@@ -4008,6 +4058,198 @@ export function SmartResultGrid({
                     {language === 'id'
                       ? `Tampilkan Semua Kolom (${hiddenColIndices.length})`
                       : `Show All Columns (${hiddenColIndices.length})`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
+
+      {rowGutterCtxMenu && (() => {
+        const { origRowIdx } = rowGutterCtxMenu;
+        const targetOrigRowIndices =
+          selectionBounds && selectionBounds.maxRow > selectionBounds.minRow
+            ? filteredRowIndices.slice(selectionBounds.minRow, selectionBounds.maxRow + 1)
+            : [origRowIdx];
+        const rowCountLabel =
+          targetOrigRowIndices.length > 1
+            ? ` (${targetOrigRowIndices.length} ${language === 'id' ? 'baris' : 'rows'})`
+            : ` #${origRowIdx + 1}`;
+        const copyRowsAs = (format: RowCopyFormat): void => {
+          const sliceSet: BatchResultSet = {
+            index: 0,
+            columns: orderedVisibleColIndices.map((i) => enrichedColumns[i]),
+            rows: targetOrigRowIndices.map((rIdx) =>
+              orderedVisibleColIndices.map((i) => getEffectiveCellValue(rIdx, i).val)
+            ),
+            sourceTable: activeTarget
+              ? { schema: activeTarget.schema, table: activeTarget.table }
+              : resultSet.sourceTable,
+            truncated: false,
+            elapsedMs: 0,
+          };
+          const text =
+            format === 'json'
+              ? formatResultSetJson(sliceSet)
+              : format === 'csv'
+                ? formatResultSetCsv(sliceSet)
+                : format === 'sql'
+                  ? formatResultSetSqlInsert(sliceSet, { dialect })
+                  : format === 'sql_update'
+                    ? formatResultSetSqlUpdate(sliceSet, {
+                        dialect,
+                        primaryKeyColumns: effectiveKeyDbCols,
+                      })
+                    : formatResultSetMarkdown(sliceSet);
+          void navigator.clipboard.writeText(text).catch(() => undefined);
+          setRowGutterCtxMenu(null);
+        };
+        const sigInfo = pkSigByOrigRow.get(origRowIdx);
+        const isRowMarkedDelete = Boolean(sigInfo && activeTargetDeletes[sigInfo.signature]);
+        const canDeleteThisRow = Boolean(
+          activeTarget &&
+            canMutateTargetRows &&
+            sigInfo &&
+            !isRowLockedGeneratedKey(resultSet.rows[origRowIdx])
+        );
+
+        return createPortal(
+          <div
+            className="fixed inset-0 z-[9998]"
+            onClick={() => setRowGutterCtxMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setRowGutterCtxMenu(null);
+            }}
+          >
+            <div
+              role="menu"
+              onClick={(e) => e.stopPropagation()}
+              className="fixed z-[9999] w-60 rounded-xl py-1.5 shadow-2xl"
+              style={{
+                left: `${Math.max(8, Math.min(rowGutterCtxMenu.x, window.innerWidth - 250))}px`,
+                top: `${Math.max(8, Math.min(rowGutterCtxMenu.y, window.innerHeight - 320))}px`,
+                backgroundColor: 'var(--bg-popover)',
+                border: '1px solid var(--border-popover)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div
+                className="px-3 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {language === 'id' ? 'Aksi Baris' : 'Row Actions'}
+                {rowCountLabel}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  inspectGridRow({
+                    columns: enrichedColumns,
+                    row: resultSet.rows[origRowIdx],
+                    rowIndex: origRowIdx + 1,
+                    tableLabel: labelTable,
+                  });
+                  setViewMode('record');
+                  setRowGutterCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+                <span>{language === 'id' ? 'Lihat di Record View' : 'Open in Record View'}</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+
+              <button
+                type="button"
+                onClick={() => copyRowsAs('json')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin sebagai JSON' : 'Copy as JSON'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyRowsAs('sql')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin sebagai SQL INSERT' : 'Copy as SQL INSERT'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyRowsAs('sql_update')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin sebagai SQL UPDATE' : 'Copy as SQL UPDATE'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyRowsAs('csv')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin sebagai CSV' : 'Copy as CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyRowsAs('markdown')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                <span>{language === 'id' ? 'Salin sebagai Markdown' : 'Copy as Markdown'}</span>
+              </button>
+
+              {(isSingleTableQuery || canDeleteThisRow) && (
+                <div className="my-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+              )}
+
+              {isSingleTableQuery && activeTarget && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDuplicateRow(origRowIdx);
+                    setRowGutterCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: '#34d399' }} />
+                  <span>{t.rowCtxDuplicateRow}</span>
+                </button>
+              )}
+
+              {canDeleteThisRow && activeTarget && sigInfo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStagedDeletesByTarget((prev) => {
+                      const cur = { ...(prev[activeTarget.id] ?? {}) };
+                      if (cur[sigInfo.signature]) {
+                        delete cur[sigInfo.signature];
+                      } else {
+                        cur[sigInfo.signature] = sigInfo.keyValues;
+                      }
+                      return { ...prev, [activeTarget.id]: cur };
+                    });
+                    setRowGutterCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: isRowMarkedDelete ? 'var(--status-ok)' : 'var(--status-err)' }}
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isRowMarkedDelete
+                      ? language === 'id'
+                        ? 'Batal Hapus Baris'
+                        : 'Undo Delete Row'
+                      : language === 'id'
+                        ? 'Hapus Baris Ini'
+                        : 'Delete Row'}
                   </span>
                 </button>
               )}

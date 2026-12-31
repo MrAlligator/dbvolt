@@ -353,6 +353,7 @@ export interface WorkspaceState {
     open: boolean;
     connectionId?: string;
     database?: string;
+    tableKey?: string;
   };
   userPermissionsModal: {
     open: boolean;
@@ -503,7 +504,7 @@ export interface WorkspaceState {
   closeGlobalDataSearchModal(): void;
   openDbAdvisorModal(opts?: { connectionId?: string; database?: string }): void;
   closeDbAdvisorModal(): void;
-  openMockDataModal(opts?: { connectionId?: string; database?: string }): void;
+  openMockDataModal(opts?: { connectionId?: string; database?: string; tableKey?: string }): void;
   closeMockDataModal(): void;
   openUserPermissionsModal(opts?: { connectionId?: string; database?: string }): void;
   closeUserPermissionsModal(): void;
@@ -1703,6 +1704,7 @@ export function createWorkspaceStore(injectedApi?: DbVoltApi): StoreApi<Workspac
           open: true,
           connectionId: opts?.connectionId,
           database: opts?.database,
+          tableKey: opts?.tableKey,
         },
       });
     },
